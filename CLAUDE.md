@@ -1,0 +1,67 @@
+# agdroid project notes
+
+agdroid is an unofficial Android client for agterm: Kotlin, Jetpack Compose, ssh through ConnectBot sshlib, and a
+trimmed Termux terminal view. It talks to the Mac only over what agterm already offers its iPhone app.
+`README.md` is the product synopsis; `docs/protocol/` holds the protocol notes traced from agterm's sources.
+
+## Working norms
+
+- The phone follows agterm's iPhone app: order, labels, icons, colors, status marks and behavior. A difference needs
+  a reason that comes from Android or from data the phone is not sent. Before building a feature, read how the iPhone
+  app does it in agterm's `ios/` and `agtermCore/` and name the source file you follow.
+- Never invent protocol. Announce a capability in `Presentation.PHONE_KINDS` only when the phone fully handles it;
+  an announced kind the phone cannot decode makes the Mac end the presentation.
+- Every UI behavior is consistent and unsurprising: a key or gesture acts on what the user sees, never on a layer
+  hidden behind it (typing must not reach the terminal under a page).
+- A control that exists elsewhere in the app looks and behaves the same in the new place: reuse its component.
+- Strings a user reads exist in English (`values`) and Russian (`values-ru`).
+- Security boundaries are code, not comments: the phone key stays in Android Keystore, the Mac host key is pinned,
+  page WebViews load nothing outside what the page was opened with, and pages never receive files.
+- Comments and docs are kept short: only non-obvious constraints, rejected alternatives, or why the obvious code fails.
+  Never narrate code or keep change history in comments; that belongs in the commit message.
+- Code a user sees on a real device is checked on a device or emulator before it is called done; say what was checked.
+
+## Toolchain and gates
+
+- Android SDK platform 37, Java 21 for the JVM tests (Robolectric). If Gradle does not find Java 21, set
+  `org.gradle.java.installations.paths` in `~/.gradle/gradle.properties`, never in the repository.
+- The gate for every code change: `./gradlew :app:testDebugUnitTest`, run once at the end, never narrowed to what changed.
+  `scripts/install-hooks.sh` makes it a pre-commit check; CI runs the same tests and `assembleDebug`.
+- `scripts/e2e.sh` and `app/src/androidTest` need a device and a real Mac running agterm. They are not in the gate or CI;
+  run the ones covering the change when it touches connection, terminal or page behavior, and only after asking.
+- A change a user would notice gets a line under `## [Unreleased]` in `CHANGELOG.md`, written for users.
+- Releases: rename `[Unreleased]` to `[X.Y.Z] - date` and open a new empty one, bump `versionCode` and `versionName` in
+  `app/build.gradle.kts`, commit, then push the tag `vX.Y.Z`. `.github/workflows/release.yml` checks the tag against
+  versionName, runs the tests, builds the signed APK and publishes the GitHub release with that CHANGELOG section as
+  its notes (the app shows them on its update screen). The app offers releases to users (`core/Updates.kt`),
+  so a tag is a release to everyone. `scripts/release.sh` builds the same APK locally into `dist/`.
+  R8 shrinks but does not rename; anything found by reflection needs a keep rule in `app/proguard-rules.pro`,
+  and a release build is checked on a device (`assembleRelease -Pr8check` installs over a debug build).
+
+## Tests
+
+Slow and worthless tests are a cost. Test what a user would suffer from and nothing else would show.
+
+- Add a test only when you can name that failure: lost or replayed input, a crossed security boundary, a break with
+  an agterm version, a race or hang, input reaching the wrong layer, or a shipped bug with a non-obvious cause.
+  Adding no test is a normal answer.
+- Never test wording, labels, defaults, layout numbers, that a call reached a mock, or encode then decode by the same code.
+- Prefer the cheapest layer: `core/` unit tests, then the fake ssh Mac (`FakeMac`, Apache MINA) for protocol flows,
+  then Robolectric for a Compose behavior. No fixed sleeps; every wait is bounded.
+- The whole JVM suite stays around a minute. A change that slows it speeds up or cuts tests before it ships.
+- A test that fails once and passes alone is a flake: find the cause before calling it one.
+
+## Module boundaries
+
+- `core/` is plain Kotlin: protocol frames, parsing and state, no Android views. Put logic here when it can live here.
+- `ssh/` owns connections, channels and streams; `hosts/` pairing and keys; `ui/` Compose screens and WebViews;
+  `service/` the background watcher and notifications.
+- `terminal/` is Termux code under Apache 2.0. Change it only where agdroid needs to, and mark every modified or added
+  file in its header and in `terminal/README.md`.
+- Third-party code keeps its license: a new bundled asset or library also goes into `NOTICE` and the in-app license list
+  (`ui/About.kt`).
+
+## Private data
+
+Never commit personal data: real host names, tailnet names, IP addresses, key fingerprints, user names, home paths,
+or real session and workspace names. Test fixtures use synthetic values (`mac.example.ts.net`, `/Users/me`).

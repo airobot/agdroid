@@ -1,0 +1,30 @@
+agdroid — an unofficial Android client for agterm
+Copyright (c) 2026 Viktor Usachev. Licensed under the MIT License (see LICENSE).
+
+agdroid is not affiliated with agterm or its author. "agterm" is the name of
+Umputun's terminal (https://github.com/umputun/agterm); it is used here only to
+say what this client connects to.
+
+This product includes third-party code:
+
+- terminal/ — Termux terminal-emulator and terminal-view v0.118.3
+  (https://github.com/termux/termux-app), Apache License 2.0, see terminal/LICENSE.
+  Modified: TerminalSession reads and writes through RemotePty (an ssh channel)
+  instead of a local process, JNI and native code are removed, zmx role reports
+  go to a listener, and TerminalView sends composed keyboard input at once.
+  Each modified or added file says so in its header.
+
+- app/src/main/assets/markdown/render.js, page.css — from agterm,
+  MIT License, Copyright (c) 2026 Umputun, see agterm-render.LICENSE.
+  The presentation and catalog protocol code follows agterm's sources (MIT).
+
+- highlight.js 11.11.1 — BSD 3-Clause, see assets/markdown/highlight-11.11.1.LICENSE.
+- markdown-it 14.1.0 — MIT, see assets/markdown/markdown-it-14.1.0.LICENSE.
+- JetBrains Mono Nerd Font — SIL Open Font License 1.1, see assets/fonts/OFL.txt;
+  Nerd Fonts glyphs, see assets/licenses/nerd-fonts.txt.
+
+Libraries (Apache License 2.0): ConnectBot sshlib, Tink, ZXing core (QR codes),
+Kotlin and kotlinx libraries, AndroidX (CameraX included) and Jetpack Compose.
+Test-only: Apache MINA SSHD (Apache 2.0), EdDSA-Java (CC0), Robolectric (MIT), JUnit (EPL 1.0).
+
+The app shows these licenses in Settings › About › Open-source licenses.

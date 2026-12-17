@@ -1,0 +1,39 @@
+# Протокол agterm для Android-клиента: сводка и решения
+
+Источник: исходники agterm @ 5ae6af0 (= установленная 0.47.2), разбор 17.12.2026. Подробности и ссылки file:line:
+
+- [01-catalog-and-channels.md](01-catalog-and-channels.md): SSH-каналы, список сессий (catalog), attach с захватом размера, проверки версий.
+- [02-presentation-and-asks.md](02-presentation-and-asks.md): поток событий сессии (`zmx present`), вопросы Claude.
+- [03-pairing-keys-push.md](03-pairing-keys-push.md): сопряжение по QR, ключ устройства, пуши.
+- [fixtures/](fixtures/): настоящие ответы мака (`version --json`, подписка на каталог).
+
+## Как телефон работает с маком
+
+1. Одно SSH-соединение на мак, на каждую команду отдельный session-канал (pty-req → exec, переменные через `/usr/bin/env` в exec-строке). Бюджет 9 каналов при `MaxSessions 10`.
+2. `agtermctl version --json` → тип хоста (Mac с `macCatalog.windows`).
+3. **Список сессий:** `exec agtermctl catalog subscribe`, NDJSON. Внешний hello `{activity, windows}` → список окон → hello на каждое окно → снапшот и дельты (13 видов, epoch/rev). Ping от хоста каждые 10 с, отвечать ack. С `activity` в строках есть `status`, `statusSince`, `context` и **`question`** — удержанный вопрос Claude.
+4. **Открыть панель:**
+   1. presence (`question.presence`) для панели;
+   2. поток событий `exec agtermctl zmx present <session>`: hello `mode:"mirror"`, `device`, список kinds → ответ хоста (нужен `asks.only`, иначе «обновите agterm»);
+   3. attach по pty: `/usr/bin/env ZMX_SESSION= ZMX_SESSION_PREFIX= ZMX_NO_DETACH_KEY=1 ZMX_DIR=<socketDirectory> ZMX_MANAGED=<nonce> ZMX_MANAGED_CLAIM=1 <zmx> attach <daemon> /bin/sh -c '…'`;
+   4. роль приходит в выводе: `ESC]2;zmx-role;<nonce>:<unowned|leader|follower>:<gen>ESC\`;
+   5. `lead.report [pane]`, `status.clear select`.
+5. **Закрыть панель:** `lead.report []` → `ask.rejected` для открытых карточек → закрыть attach и поток → presence `--close`.
+6. **Вопрос Claude (AskUserQuestion):** хук держит вопрос до ~3500 с и кладёт его в каталог (`CatalogQuestion`), только если телефон спарен, за маком никого и телефон эту панель не открыл. Ответ: `agtermctl question answer --pane-id P --json` с `PresentationAskAnswer` на stdin. Если панель открыта на телефоне, Claude спрашивает в самом терминале.
+7. **Сопряжение:** QR `agterm://host?h=&p=&u=&fp=&k=&c=` → вход одноразовым ed25519-ключом из `k` (живёт 300 с) → `phone redeem` с `{"key":"ecdsa-sha2-nistp256 …","name":…}` → вход ключом устройства, пиннинг ключа хоста по `SHA256:` отпечатку.
+
+## Решения для Android
+
+| Вопрос | Решение | Почему |
+|---|---|---|
+| `device` в hello | `"iphone"` | `"android"` хост принимает, но считает «как Мак»: нет шторки «In use from …», отключается удержание вопросов для панели. Позже предложить автору `android` |
+| Ключ устройства | Android Keystore EC P-256; свой signer: DER → SSH `mpint r, mpint s` | Хост принимает только `ecdsa-sha2-nistp256` |
+| Биометрия | Отпечаток при открытии приложения; ключ доступен фоновой службе без отпечатка | Иначе фоновое переподключение для уведомлений невозможно. Компромисс безопасности, записать в README приложения |
+| Уведомления | Foreground-служба держит catalog-стрим и показывает локальные уведомления по `question` и переходу в `blocked`; правило «мак в использовании» уже применяет хост для `question` | Relay пушей зашит под Apple App Attest. Запасной вариант: хук `on status` в `~/.config/agterm/hooks.conf` → ntfy |
+| Терминал | Библиотеки Termux `terminal-emulator`/`terminal-view` | Проверены на Android; libghostty-vt под NDK — позже при проблемах |
+| Перерисовка Claude | `Ctrl+L` после захвата и после возврата (как в `ag take`) | Claude не перерисовывается после смены размера (проверено 17.12) |
+| SSH-библиотека | Решить спайком на телефоне: Apache MINA SSHD или sshj | Нужно: pty-req с ожиданием ответа до exec, много каналов, свой signer для Keystore, пиннинг ключа хоста |
+
+## Первая версия (MVP) без
+
+Страниц (`page.*`), `pending.snapshot`, новых сессий с телефона, сплитов правой панели, agterm-server.

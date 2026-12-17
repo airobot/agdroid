@@ -1,0 +1,376 @@
+package dev.agdroid.ui
+
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TextField
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.FilterList
+import dev.agdroid.core.UiText
+import dev.agdroid.R
+import androidx.compose.ui.res.stringResource
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.ListAlt
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Sync
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.VerticalSplit
+import androidx.compose.material.icons.outlined.ViewAgenda
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.agdroid.core.CatalogSession
+import dev.agdroid.core.SessionRow
+import dev.agdroid.ssh.CatalogStream
+import kotlinx.serialization.json.JsonPrimitive
+
+/** Подпись и цвет статуса сессии: ждёт / готово / идёт. */
+fun statusLabel(s: CatalogSession): Pair<Int, Color>? = when {
+    s.question != null -> R.string.status_question to StatusColors.blocked
+    s.status?.state == "blocked" -> R.string.status_blocked to StatusColors.blocked
+    s.status?.state == "completed" -> R.string.status_completed to StatusColors.completed
+    s.status?.state == "active" -> R.string.status_active to StatusColors.active
+    !s.isLive -> R.string.status_ended to StatusColors.ended
+    else -> null
+}
+
+/** Сессия подходит под строку поиска: имя, родитель или контекст. */
+fun SessionRow.Item.matches(query: String): Boolean {
+    val q = query.trim()
+    if (q.isEmpty()) return true
+    return listOfNotNull(session.name, parentName, session.context).any { it.contains(q, ignoreCase = true) }
+}
+
+/** Отрезки фильтра «занятые или изменённые за последние N минут», как в iOS. */
+val recentSpans = listOf(5, 15, 60)
+
+/**
+ * Сессия занята или меняла статус после [cutoff] (epoch-секунды): статус не «простаивает»
+ * или `statusSince` не раньше отсечки. Как `isBusyOrChanged` в iOS.
+ */
+fun SessionRow.Item.busyOrChanged(cutoff: Double): Boolean =
+    (session.status != null && session.status.state != "idle") || (session.statusSince?.let { it >= cutoff } ?: false)
+
+/**
+ * Что показать после поиска, фильтра по времени и свёрнутых папок. Заголовок без видимых сессий убираем; свёрнутая папка
+ * остаётся заголовком (без поиска), чтобы её можно было развернуть. При поиске и фильтре папки не сворачиваются, как в iOS.
+ */
+fun visibleRows(rows: List<SessionRow>, query: String, folded: Set<String>, cutoff: Double? = null): List<SessionRow> {
+    val searching = query.isNotBlank() || cutoff != null
+    val out = mutableListOf<SessionRow>()
+    var window: SessionRow.Header? = null
+    var header: SessionRow.Header? = null
+    var hidden = false
+    for (r in rows) when (r) {
+        is SessionRow.Header -> when {
+            r.kind == SessionRow.Kind.WINDOW -> { window = r; header = null; hidden = false }
+            !searching && r.kind == SessionRow.Kind.WORKSPACE && r.title in folded -> {
+                window?.let { out += it }; window = null
+                out += r; header = null; hidden = true
+            }
+            else -> { header = r; hidden = false }
+        }
+        is SessionRow.Item -> {
+            if (hidden || !r.matches(query) || (cutoff != null && !r.busyOrChanged(cutoff))) continue
+            window?.let { out += it }; window = null
+            header?.let { out += it }; header = null
+            out += r
+        }
+    }
+    return out
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SessionsScreen(
+    title: String,
+    state: CatalogStream.State,
+    onOpen: (SessionRow.Item) -> Unit,
+    onRetry: () -> Unit,
+    onForget: () -> Unit,
+    onQuestion: (SessionRow.Item) -> Unit = onOpen,
+    onBack: (() -> Unit)? = null,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var folded by rememberSaveable { mutableStateOf(setOf<String>()) }
+    var menu by remember { mutableStateOf(false) }
+    var filterMenu by remember { mutableStateOf(false) }
+    var within by rememberSaveable { mutableStateOf<Int?>(null) }
+    // часы для фильтра: отсечка сдвигается, даже когда каталог молчит
+    val now by produceState(System.currentTimeMillis(), within) { while (within != null) { delay(30_000); value = System.currentTimeMillis() } }
+    val cutoff = within?.let { now / 1000.0 - it * 60 }
+    Scaffold(
+        modifier = Modifier.readableScreen(MaterialTheme.colorScheme.background),
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val sub = when (state.status) {
+                            CatalogStream.Status.Live -> stringResource(R.string.sessions_connected)
+                            CatalogStream.Status.Connecting -> stringResource(R.string.sessions_connecting)
+                            is CatalogStream.Status.Retrying -> stringResource(R.string.sessions_reconnecting)
+                            is CatalogStream.Status.Refused -> stringResource(R.string.sessions_refused_short)
+                        }
+                        Text(sub, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
+                navigationIcon = { onBack?.let { IconButton(onClick = it) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } } },
+                actions = {
+                    IconButton(onClick = { searching = !searching; if (!searching) query = "" }, modifier = Modifier.testTag("search-toggle")) {
+                        Icon(if (searching) Icons.Outlined.Close else Icons.Outlined.Search, stringResource(if (searching) R.string.search_close else R.string.search))
+                    }
+                    Box {
+                        IconButton(onClick = { filterMenu = true }, modifier = Modifier.testTag("filter")) {
+                            Icon(Icons.Outlined.FilterList, stringResource(R.string.filter),
+                                tint = if (within != null) StatusColors.blocked else LocalContentColor.current)
+                        }
+                        DropdownMenu(filterMenu, { filterMenu = false }) {
+                            (listOf<Int?>(null) + recentSpans).forEach { span ->
+                                DropdownMenuItem(
+                                    text = { Text(if (span == null) stringResource(R.string.filter_all) else spanLabel(span)) },
+                                    leadingIcon = { if (within == span) Icon(Icons.Outlined.Check, null) else Spacer(Modifier.size(24.dp)) },
+                                    onClick = { within = span; filterMenu = false },
+                                    modifier = Modifier.testTag("filter:${span ?: "all"}"),
+                                )
+                            }
+                        }
+                    }
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }
+                    DropdownMenu(menu, { menu = false }) {
+                        DropdownMenuItem(text = { Text(stringResource(R.string.refresh)) }, onClick = { menu = false; onRetry() })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.forget)) }, onClick = { menu = false; onForget() })
+                    }
+                },
+            )
+        },
+    ) { inner ->
+        PullToRefreshBox(isRefreshing = false, onRefresh = onRetry, modifier = Modifier.padding(inner).fillMaxSize()) {
+            val rows = visibleRows(state.rows, query, folded, cutoff)
+            Column(Modifier.fillMaxSize()) {
+            // поле поиска над списком: иначе список, прокрученный к первому разделу, прячет его выше экрана
+            if (searching) {
+                val focus = remember { FocusRequester() }
+                LaunchedEffect(Unit) { focus.requestFocus() }
+                TextField(query, { query = it }, singleLine = true, placeholder = { Text(stringResource(R.string.search_hint)) },
+                    leadingIcon = { Icon(Icons.Outlined.Search, null) }, shape = RoundedCornerShape(28.dp),
+                    colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest, unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).focusRequester(focus).testTag("search"))
+            }
+            LazyColumn(Modifier.fillMaxSize().readable().testTag("sessions")) {
+                statusBanner(state)?.let { (t, retry) ->
+                    item {
+                        val text = t.get(LocalContext.current)
+                        Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Icon(Icons.Outlined.Sync, null)
+                                Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).testTag("status"))
+                                if (retry) OutlinedButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
+                            }
+                        }
+                    }
+                }
+                if (state.status == CatalogStream.Status.Live && state.rows.none { it is SessionRow.Item }) {
+                    item { Text(stringResource(R.string.sessions_none), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+                if (query.isNotBlank() && rows.none { it is SessionRow.Item }) {
+                    item { Text(stringResource(R.string.search_nothing, query), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                } else if (within != null && state.rows.any { it is SessionRow.Item } && rows.none { it is SessionRow.Item }) {
+                    item { Text(stringResource(R.string.filter_nothing, spanLabel(within!!)), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+                val groups = groupPositions(rows)
+                itemsIndexed(rows, key = { i, r -> rowKey(rows, i, r) }) { i, row ->
+                    when (row) {
+                        is SessionRow.Header -> SectionHeader(row, row.title in folded) {
+                            folded = if (row.title in folded) folded - row.title else folded + row.title
+                        }
+                        is SessionRow.Item -> SessionItem(row, sectionOf(rows, i)?.kind == SessionRow.Kind.NEEDS_YOU, groups[i], onOpen, onQuestion)
+                    }
+                }
+            }
+            }
+        }
+    }
+}
+
+@Composable
+private fun spanLabel(minutes: Int): String = stringResource(when (minutes) { 5 -> R.string.filter_5; 15 -> R.string.filter_15; else -> R.string.filter_60 })
+
+/** Место строки в карточке-группе: подряд идущие сессии одного раздела — одна карточка. Для заголовков (0, 1). */
+fun groupPositions(rows: List<SessionRow>): List<Pair<Int, Int>> {
+    val out = MutableList(rows.size) { 0 to 1 }
+    var i = 0
+    while (i < rows.size) {
+        if (rows[i] !is SessionRow.Item) { i++; continue }
+        var j = i
+        while (j < rows.size && rows[j] is SessionRow.Item) j++
+        for (k in i until j) out[k] = (k - i) to (j - i)
+        i = j
+    }
+    return out
+}
+
+private fun statusBanner(state: CatalogStream.State): Pair<UiText, Boolean>? = when (val s = state.status) {
+    CatalogStream.Status.Connecting -> UiText.of(R.string.banner_connecting) to false
+    CatalogStream.Status.Live -> null
+    is CatalogStream.Status.Retrying -> UiText.of(R.string.banner_retrying, s.reason) to true
+    is CatalogStream.Status.Refused -> s.reason to true
+}
+
+private fun sectionOf(rows: List<SessionRow>, index: Int): SessionRow.Header? =
+    rows.subList(0, index + 1).lastOrNull { it is SessionRow.Header } as? SessionRow.Header
+
+@Composable
+private fun SectionHeader(h: SessionRow.Header, folded: Boolean, onToggle: () -> Unit) {
+    when (h.kind) {
+        SessionRow.Kind.NEEDS_YOU -> Text(
+            stringResource(R.string.needs_you).uppercase(), style = MaterialTheme.typography.labelLarge, color = StatusColors.blocked, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(start = 28.dp, top = 12.dp, bottom = 6.dp),
+        )
+        SessionRow.Kind.WINDOW -> Text(
+            h.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 4.dp),
+        )
+        SessionRow.Kind.WORKSPACE -> Row(
+            Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(start = 28.dp, end = 24.dp, top = 12.dp, bottom = 6.dp).testTag("workspace:${h.title}"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val tint = tintColor(h.tint)
+            Icon(Icons.Outlined.GridView, null, Modifier.size(14.dp), tint = tint ?: MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(8.dp))
+            Text(h.title, style = MaterialTheme.typography.labelLarge, color = tint ?: MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            Icon(Icons.Outlined.ExpandMore, stringResource(if (folded) R.string.expand else R.string.collapse), Modifier.size(20.dp).rotate(if (folded) -90f else 0f),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** Папка сессии для подписи; домашняя (`/Users/<имя>`) ничего не сообщает — её не показываем. */
+fun folderOf(cwd: String): String? {
+    val parts = cwd.trimEnd('/').split('/').filter { it.isNotEmpty() }
+    if (parts.size <= 2 && parts.firstOrNull() in setOf("Users", "home")) return null
+    return parts.lastOrNull()
+}
+
+private fun sessionIcon(s: CatalogSession): ImageVector = when {
+    s.page != null -> Icons.AutoMirrored.Outlined.ListAlt
+    s.panes.size > 1 && s.axis == "horizontal" -> Icons.Outlined.ViewAgenda
+    s.panes.size > 1 -> Icons.Outlined.VerticalSplit
+    else -> Icons.Outlined.Terminal
+}
+
+@Composable
+private fun SessionItem(row: SessionRow.Item, needs: Boolean, group: Pair<Int, Int>, onOpen: (SessionRow.Item) -> Unit, onQuestion: (SessionRow.Item) -> Unit) {
+    val s = row.session
+    val label = statusLabel(s)
+    val enabled = s.openable || s.isPage || s.question != null
+    val alpha = if (enabled) 1f else 0.5f
+    val tint = tintColor(s.tint)
+    // плотная строка, как в iOS: значок 20, имя 16 sp, подпись 13 sp, отступы 10 — вместо высокого ListItem
+    Row(
+        Modifier
+            .groupedItem(group.first, group.second, dividerInset = 48.dp)
+            .background(if (needs) StatusColors.blocked.copy(alpha = 0.12f) else Color.Transparent)
+            // сессия с удержанным вопросом открывает карточку, а не терминал: открытие панели вернуло бы вопрос в Claude
+            .clickable(enabled = enabled) { if (s.question != null) onQuestion(row) else onOpen(row) }
+            .heightIn(min = 48.dp)
+            .padding(start = 16.dp + (row.indent * 20).dp, end = 16.dp, top = 10.dp, bottom = 10.dp)
+            .testTag("session:${s.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(sessionIcon(s), null, Modifier.size(20.dp), tint = (tint ?: MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = alpha))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            val name = row.parentName?.let { "$it › ${s.name}" } ?: s.name
+            Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 16.sp,
+                color = (tint ?: MaterialTheme.colorScheme.onSurface).copy(alpha = alpha))
+            when {
+                s.question != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.AutoMirrored.Outlined.HelpOutline, null, Modifier.size(13.dp), tint = StatusColors.blocked)
+                    Spacer(Modifier.width(4.dp))
+                    val title = (s.question.ask["title"] as? JsonPrimitive)?.content ?: stringResource(R.string.claude_question)
+                    Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, color = StatusColors.blocked, fontSize = 13.sp)
+                }
+                !s.context.isNullOrBlank() || folderOf(s.cwd) != null -> {
+                    val sub = listOfNotNull(s.context?.takeIf { it.isNotBlank() }, folderOf(s.cwd)).joinToString(" · ")
+                    Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha))
+                }
+            }
+        }
+        label?.let { (id, color) ->
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(id), fontSize = 12.sp, color = color)
+            Spacer(Modifier.width(6.dp))
+            Box(Modifier.size(8.dp).background(color.copy(alpha = alpha), CircleShape))
+        }
+    }
+}
+
+/** Постоянный ключ строки: сессия может стоять и в «Ждут вас», и в своей папке — различаем по разделу. */
+private fun rowKey(rows: List<SessionRow>, index: Int, row: SessionRow): String {
+    val section = rows.subList(0, index + 1).indexOfLast { it is SessionRow.Header }
+    return when (row) {
+        is SessionRow.Header -> "h:${row.kind}:${row.title}:$index"
+        is SessionRow.Item -> "s:$section:${row.window}:${row.session.id}"
+    }
+}

@@ -1,0 +1,149 @@
+package dev.agdroid.core
+
+import dev.agdroid.R
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.util.Base64
+
+class CatalogTest {
+    private val fixture = File("../docs/protocol/fixtures/catalog-mac-live.ndjson").readLines()
+    private val win = "7AD05211-9E89-434B-BA33-41F431BE096D"
+
+    private fun feedFixture(): Pair<MacFeed, List<String>> {
+        val feed = MacFeed()
+        val sent = mutableListOf<String>()
+        fixture.forEach { sent += feed.onLine(it).send }
+        return feed to sent
+    }
+
+    private fun frame(inner: String) = """{"frame":$inner,"kind":"catalog.window","window":"$win"}"""
+
+    @Test fun liveFixtureGivesSessions() {
+        val (feed, sent) = feedFixture()
+        assertEquals(listOf(MacFeed.Window(win, "window 1")), feed.windows)
+        // после catalog.windows телефон просит окно обёрнутым hello с activity и pageRows
+        assertTrue(sent.first().contains("\"kind\":\"catalog.window\"") && sent.first().contains("\"pageRows\":true"))
+        val snap = feed.snapshot(win)!!
+        assertEquals(2L, snap.rev) // снапшот rev 0 и две дельты session.changed
+        val names = snap.workspaces.flatMap { it.sessions }.map { it.name }
+        assertEquals(2, names.size)
+        assertTrue(names.any { it.contains("Android client") })
+    }
+
+    @Test fun listPutsNamedWorkspacesAndSkipsEmpty() {
+        val (feed, _) = feedFixture()
+        val rows = SessionList.build(feed.windows.map { it to feed.snapshot(it.id)!! })
+        val headers = rows.filterIsInstance<SessionRow.Header>().map { it.title }
+        assertEquals(listOf("Releases", "Side projects"), headers)
+        assertEquals(2, rows.filterIsInstance<SessionRow.Item>().size)
+    }
+
+    @Test fun pingsAreAnswered() {
+        val feed = MacFeed()
+        assertEquals(listOf("""{"kind":"ack"}"""), feed.onLine("""{"kind":"ping"}""").send)
+        feedFixture().first.let { f ->
+            val r = f.onLine(frame("""{"kind":"ping"}"""))
+            assertEquals(1, r.send.size)
+            assertTrue(r.send[0].contains("\"ack\"") && r.send[0].contains(win))
+        }
+    }
+
+    @Test fun blockedAndQuestionGoToNeedsYou() {
+        val (feed, _) = feedFixture()
+        val s = feed.snapshot(win)!!.workspaces.flatMap { it.sessions }.first()
+        val ws = feed.snapshot(win)!!.workspaces.first { it.sessions.any { x -> x.id == s.id } }
+        val blocked = """{"epoch":"${feed.snapshot(win)!!.epoch}","kind":"session.changed","rev":3,"session":{"id":"${s.id}","name":"${s.name}","primary":"${s.primary}","lifecycle":"live","status":{"state":"blocked"}}}"""
+        assertTrue(feed.onLine(frame(blocked)).changed)
+        val rows = SessionList.build(feed.windows.map { it to feed.snapshot(it.id)!! })
+        assertEquals(SessionRow.Header("", SessionRow.Kind.NEEDS_YOU), rows[0])
+        assertEquals(s.id, (rows[1] as SessionRow.Item).session.id)
+        // session.changed не трогает панели
+        assertEquals(s.panes, feed.snapshot(win)!!.workspaces.first { it.id == ws.id }.sessions.first { it.id == s.id }.panes)
+        assertEquals(0, SessionList.worstRank(listOf(feed.snapshot(win)!!)))
+    }
+
+    @Test fun gapAndForeignEpochResubscribe() {
+        val (feed, _) = feedFixture()
+        val epoch = feed.snapshot(win)!!.epoch
+        // дубль ревизии — без изменений
+        assertFalse(feed.onLine(frame("""{"epoch":"$epoch","kind":"catalog.skip","rev":2}""")).changed)
+        // skip сдвигает rev
+        feed.onLine(frame("""{"epoch":"$epoch","kind":"catalog.skip","rev":3}"""))
+        assertEquals(3L, feed.snapshot(win)!!.rev)
+        // пропуск ревизии → новый запрос окна
+        val gap = feed.onLine(frame("""{"epoch":"$epoch","kind":"catalog.skip","rev":9}"""))
+        assertEquals(1, gap.send.size)
+        assertTrue(gap.send[0].contains("\"hello\""))
+        assertNull(feed.snapshot(win)) // курсор начат заново
+    }
+
+    @Test fun tailOfOldSubscriptionIsDropped() {
+        val (feed, _) = feedFixture()
+        val epoch = feed.snapshot(win)!!.epoch
+        feed.onLine(frame("""{"epoch":"$epoch","kind":"catalog.skip","rev":9}""")) // → переподписка
+        // старая дельта до нового hello игнорируется
+        assertFalse(feed.onLine(frame("""{"epoch":"$epoch","kind":"session.removed","rev":10,"id":"x"}""")).changed)
+        // новый hello + снапшот принимаются
+        fixture.drop(2).take(2).forEach { feed.onLine(it) }
+        assertNotNull(feed.snapshot(win))
+    }
+
+    @Test fun thirdUnreadableSnapshotRefusesWindow() {
+        val feed = MacFeed()
+        fixture.take(2).forEach { feed.onLine(it) }
+        repeat(3) {
+            feed.onLine(fixture[2])
+            feed.onLine(frame("""{"kind":"snapshot","snapshot":{"broken":true}}"""))
+        }
+        assertEquals(UiText.of(R.string.window_unreadable), feed.refusals[win])
+    }
+
+    @Test fun chunkedSnapshotIsAssembled() {
+        val snapJson = catalogJson.parseToJsonElement(fixture[3]).let {
+            (it as kotlinx.serialization.json.JsonObject)["frame"]!!.let { f -> (f as kotlinx.serialization.json.JsonObject)["snapshot"]!!.toString() }
+        }
+        val bytes = snapJson.toByteArray()
+        val half = bytes.size / 2
+        val parts = listOf(bytes.copyOfRange(0, half), bytes.copyOfRange(half, bytes.size)).map { Base64.getEncoder().encodeToString(it) }
+        val feed = MacFeed()
+        fixture.take(3).forEach { feed.onLine(it) }
+        parts.forEachIndexed { i, p -> feed.onLine(frame("""{"data":"$p","index":$i,"kind":"snapshot.chunk"}""")) }
+        val epoch = "D4A423C1-6A8D-4BE6-A6C1-D7B0ED2698C8.activity"
+        assertTrue(feed.onLine(frame("""{"chunks":2,"epoch":"$epoch","kind":"snapshot.commit","rev":0}""")).changed)
+        assertEquals(13, feed.snapshot(win)!!.workspaces.size)
+    }
+
+    @Test fun deltasMoveAndOrderSessions() {
+        val s = CatalogSnapshot("e", 0, workspaces = listOf(
+            CatalogWorkspace("W1", "a", sessions = listOf(CatalogSession("S1", "one"), CatalogSession("S2", "two"))),
+            CatalogWorkspace("W2", "b"),
+        ))
+        fun j(t: String) = catalogJson.parseToJsonElement(t) as kotlinx.serialization.json.JsonObject
+        val moved = CatalogDiff.apply(s, j("""{"kind":"session.moved","id":"s1","workspace":"W2","index":0}"""))!!
+        assertEquals(listOf("S2"), moved.workspaces[0].sessions.map { it.id })
+        assertEquals(listOf("S1"), moved.workspaces[1].sessions.map { it.id })
+        val ordered = CatalogDiff.apply(s, j("""{"kind":"session.order","workspace":"W1","ids":["S2"]}"""))!!
+        assertEquals(listOf("S2", "S1"), ordered.workspaces[0].sessions.map { it.id })
+        val wsOrder = CatalogDiff.apply(s, j("""{"kind":"workspace.order","ids":["W2","W1"]}"""))!!
+        assertEquals(listOf("W2", "W1"), wsOrder.workspaces.map { it.id })
+        val pane = CatalogDiff.apply(s, j("""{"kind":"pane.added","session":"S1","pane":{"identity":"P1","daemon":"agterm-1"}}"""))!!
+        assertTrue(pane.workspaces[0].sessions[0].openable)
+        val held = CatalogDiff.apply(pane, j("""{"kind":"pane.changed","session":"S1","pane":{"identity":"P1","daemon":"agterm-1","held":true}}"""))!!
+        assertFalse(held.workspaces[0].sessions[0].openable)
+        // ссылка на несуществующее — без изменений
+        assertEquals(s, CatalogDiff.apply(s, j("""{"kind":"session.removed","id":"nope"}""")))
+    }
+
+    @Test fun companionGoesUnderParent() {
+        val snap = CatalogSnapshot("e", 0, workspaces = listOf(CatalogWorkspace("W", "w", sessions = listOf(
+            CatalogSession("C", "child", parent = "P"), CatalogSession("X", "other"), CatalogSession("P", "parent"),
+        ))))
+        val items = SessionList.build(listOf(MacFeed.Window("1", "w1") to snap)).filterIsInstance<SessionRow.Item>()
+        assertEquals(listOf("X" to 0, "P" to 0, "C" to 1), items.map { it.session.id to it.indent })
+    }
+}

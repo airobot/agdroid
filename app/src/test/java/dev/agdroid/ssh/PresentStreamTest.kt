@@ -1,0 +1,306 @@
+package dev.agdroid.ssh
+
+import dev.agdroid.core.AskForm
+import dev.agdroid.core.Presentation
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Поток презентации против FakeMac: hello, ack, отчёт о лиде, вопросы и страницы панели (02, 04 §3). */
+class PresentStreamTest {
+    private val mac = FakeMac()
+    private val phone = ecKeyPair().also { mac.allowed += ecOpenSsh(it) }
+    private val pane = "11111111-1111-1111-1111-111111111111"
+    private val pageId = "6AC1F12D-6865-4A48-9E7D-51A055FFBBC1"
+    private var stream: PresentStream? = null
+    private var rev = 10
+
+    @After fun tearDown() { stream?.close(); Thread.sleep(200); mac.close() }
+
+    private fun connect() = HostConnection.open("127.0.0.1", mac.port, "me", HostCheck.Pinned(mac.hostKeyLine), HostConnection.Auth.Key(phone))
+
+    private fun start(silenceMs: Long = 30_000): PresentStream =
+        PresentStream(::connect, "SESSION-1", pane, silenceMs = silenceMs, backoffMs = { 50 }).also { stream = it; it.start() }
+
+    private fun live(s: PresentStream) = runBlocking { withTimeout(5000) { s.link.first { it == PresentStream.Link.LIVE } } }
+
+    /** Кадр мака со следующим rev. */
+    private fun send(kind: String, body: String) { mac.presentOut!!("""{"gen":7,"kind":"$kind","rev":${rev++},$body}""") }
+
+    private fun leading(): PresentStream {
+        val s = start(); live(s)
+        s.setLeading(true)
+        mac.awaitPresent { it.contains("lead.report") && it.contains(pane) }
+        return s
+    }
+
+    @Test fun helloFirstThenAckAndLeadReports() {
+        val s = start()
+        val hello = mac.awaitPresent { true }
+        assertTrue(hello, hello.contains("\"kind\":\"hello\"") && hello.contains("\"mode\":\"mirror\""))
+        assertTrue(mac.commands.any { it.contains("zmx present '\\''SESSION-1'\\''") })
+        live(s)
+        mac.awaitPresent { it == """{"gen":7,"kind":"lead.report","rev":0,"lead":{"leaders":[]}}""" }
+        send("ping", "\"ping\":{}")
+        mac.awaitPresent { it == """{"gen":7,"kind":"ack","rev":0}""" }
+        s.setLeading(true)
+        mac.awaitPresent { it == """{"gen":7,"kind":"lead.report","rev":0,"lead":{"leaders":["$pane"]}}""" }
+        s.setLeading(false)
+        mac.awaitPresent { it.contains("lead.report") && it.contains("\"leaders\":[]") }
+    }
+
+    @Test fun oldMacWithoutAsksOnlyNeedsUpdateAndIsNotRetried() {
+        mac.presentHello = """{"gen":7,"hello":{"kinds":["lead.report"],"mode":"mirror","version":1},"kind":"hello","rev":0}"""
+        val s = start()
+        runBlocking { withTimeout(5000) { s.link.first { it == PresentStream.Link.NEEDS_UPDATE } } }
+        Thread.sleep(300)
+        assertEquals(1, mac.presents.get())
+    }
+
+    @Test fun endedStopsForGood() {
+        val s = start(); live(s)
+        send("ended", "\"ended\":{}")
+        runBlocking { withTimeout(5000) { s.link.first { it == PresentStream.Link.ENDED } } }
+        mac.presentDrop!!()
+        Thread.sleep(300)
+        assertEquals(1, mac.presents.get())
+    }
+
+    @Test fun droppedStreamReconnectsAndReportsAgain() {
+        val s = leading()
+        mac.presentDrop!!()
+        runBlocking { withTimeout(5000) { s.link.first { it == PresentStream.Link.CONNECTING } } }
+        live(s)
+        assertEquals(2, mac.presents.get())
+        mac.awaitPresent { it.contains("lead.report") && it.contains(pane) } // новый hello — новый отчёт
+    }
+
+    /** На телефоне необработанное исключение фонового потока роняет приложение (E2E это поймал): тут их не должно быть. */
+    @Test fun noBackgroundThreadDiesOnDropAndClose() {
+        val died = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+        val old = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> died += e }
+        try {
+            val s = leading()
+            mac.presentDrop!!()
+            runBlocking { withTimeout(5000) { s.link.first { it == PresentStream.Link.CONNECTING } } }
+            live(s)
+            s.close()
+            Thread.sleep(1500) // сторож просыпается раз в секунду
+        } finally { Thread.setDefaultUncaughtExceptionHandler(old) }
+        assertTrue(died.joinToString { it.toString() }, died.isEmpty())
+    }
+
+    @Test fun silentMacIsDroppedByWatchdog() {
+        val s = start(silenceMs = 300); live(s)
+        runBlocking { withTimeout(5000) { s.link.first { it == PresentStream.Link.CONNECTING } } }
+        live(s)
+        assertTrue(mac.presents.get() >= 2)
+    }
+
+    @Test fun askIsShownOnlyWhileLeadingAndAnswered() {
+        val s = start(); live(s)
+        send("ask.request", """"ask":{"id":"A","owner":7,"offer":2,"title":"Q?","buttons":[{"id":"y","label":"Yes"}],"pane":"$pane"}""")
+        mac.awaitPresent { it == """{"gen":7,"kind":"ask.rejected","rev":0,"ask":{"id":"A","owner":7,"offer":2}}""" } // не ведём — отказ
+        s.setLeading(true)
+        send("ask.request", """"ask":{"id":"B","owner":7,"offer":3,"title":"Q?","buttons":[{"id":"y","label":"Yes"},{"id":"n","label":"No"}],"pane":"$pane"}""")
+        val a = runBlocking { withTimeout(5000) { s.ask.first { it != null }!! } }
+        s.answer(a, AskForm.Answer("n"))
+        mac.awaitPresent { it == """{"gen":7,"kind":"ask.resolve","rev":0,"ask":{"button":"n","id":"B","offer":3,"owner":7}}""" }
+        assertTrue(s.sent.value) // карточка ждёт, пока мак снимет вопрос
+        s.answer(a, AskForm.Answer("y")) // второй ответ не уходит
+        send("ask.dismiss", """"ask":{"id":"B","owner":7}""")
+        runBlocking { withTimeout(5000) { s.ask.first { it == null } } }
+        assertTrue(mac.presentReceived.none { it.contains("\"button\":\"y\"") })
+    }
+
+    @Test fun askForOtherPaneIsRejectedFormIsShown() {
+        val s = leading()
+        send("ask.request", """"ask":{"id":"C","owner":7,"title":"Q?","buttons":[{"id":"y"}],"pane":"22222222-2222-2222-2222-222222222222"}""")
+        mac.awaitPresent { it.contains("ask.rejected") && it.contains("\"id\":\"C\"") }
+        send("ask.request", """"ask":{"id":"D","owner":7,"title":"N?","buttons":[{"id":"ok"}],"input":{"mode":"line","value":""}}""")
+        val a = runBlocking { withTimeout(5000) { s.ask.first { it != null }!! } }
+        assertEquals("D", a.id); assertTrue(a.input != null)
+    }
+
+    @Test fun pendingBatchAppliesItsFramesOnCommit() {
+        val s = leading()
+        // пачка как у agterm-server: JSON-массив кадров с gen/rev 0, порезанный на base64-куски
+        val frames = """[{"ask":{"buttons":[{"id":"y","label":"Yes"}],"id":"P","owner":7,"title":"Held?"},"gen":0,"kind":"ask.request","rev":0}]""".toByteArray()
+        val mid = frames.size / 2
+        val enc = java.util.Base64.getEncoder()
+        send("pending.chunk", """"pending":{"data":"${enc.encodeToString(frames.copyOfRange(0, mid))}","index":0}""")
+        Thread.sleep(200)
+        assertEquals(null, s.ask.value) // до commit ничего не применяется
+        send("pending.chunk", """"pending":{"data":"${enc.encodeToString(frames.copyOfRange(mid, frames.size))}","index":1}""")
+        send("pending.commit", """"pending":{}""")
+        val a = runBlocking { withTimeout(5000) { s.ask.first { it != null }!! } }
+        assertEquals("P", a.id)
+    }
+
+    @Test fun answeredAskIsNotRefusedOnLeave() {
+        val s = leading()
+        send("ask.request", """"ask":{"id":"H","owner":7,"title":"Q?","buttons":[{"id":"y"}]}""")
+        val a = runBlocking { withTimeout(5000) { s.ask.first { it != null }!! } }
+        s.answer(a, AskForm.Answer("y"))
+        mac.awaitPresent { it.contains("ask.resolve") }
+        s.setLeading(false)
+        mac.awaitPresent { it.contains("lead.report") && it.contains("\"leaders\":[]") }
+        Thread.sleep(300)
+        assertTrue(mac.presentReceived.none { it.contains("ask.rejected") })
+    }
+
+    @Test fun losingLeadWithdrawsReportBeforeRejectingAsk() {
+        val s = leading()
+        send("ask.request", """"ask":{"id":"E","owner":7,"title":"Q?","buttons":[{"id":"y"}]}""")
+        runBlocking { withTimeout(5000) { s.ask.first { it != null } } }
+        s.setLeading(false)
+        val first = mac.awaitPresent { it.contains("lead.report") || it.contains("ask.rejected") }
+        assertTrue(first, first.contains("lead.report")) // отзыв раньше отказа (02 §4)
+        mac.awaitPresent { it.contains("ask.rejected") && it.contains("\"id\":\"E\"") }
+    }
+
+    @Test fun dismissRemovesAsk() {
+        val s = leading()
+        send("ask.request", """"ask":{"id":"F","owner":7,"offer":4,"title":"Q?","buttons":[{"id":"y"}]}""")
+        runBlocking { withTimeout(5000) { s.ask.first { it != null } } }
+        send("ask.dismiss", """"ask":{"id":"F","owner":7,"offer":4}""")
+        runBlocking { withTimeout(5000) { s.ask.first { it == null } } }
+    }
+
+    private fun pageRequest(token: String, source: String, paneField: String = ",\"pane\":\"$pane\"") =
+        send("page.request", """"page":{"page":"$pageId","offer":9,"token":"$token","identity":"r.md","javascript":false,"navigation":false,"browse":false,"persistent":false$paneField,"source":$source}""")
+
+    @Test fun forwardedPageOpensPhonePortThroughSshAndClosesIt() {
+        val s = leading()
+        val dev = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        kotlin.concurrent.thread(isDaemon = true) { runCatching { dev.accept().use { it.getOutputStream().write("HTTP/1.0 200 OK\r\n\r\nhi".toByteArray()) } } }
+        pageRequest("FT", """{"forwarded":{"_0":"http://localhost:${dev.localPort}/"}}""")
+        mac.awaitPresent { it.contains("page.state") && it.contains("\"offer\":9") }
+        val f = s.pages.shown.value.single().forward!!
+        assertEquals("http://localhost:${f.port}/", f.url)
+        val body = java.net.Socket("127.0.0.1", f.port).use { it.soTimeout = 5000; it.getInputStream().readBytes().toString(Charsets.UTF_8) }
+        assertTrue(body, body.endsWith("hi"))
+        send("page.close", """"page":{"page":"$pageId","reason":"closed"}""")
+        mac.awaitPresent { it.contains("page.closed") }
+        assertTrue(runCatching { java.net.Socket("127.0.0.1", f.port).close() }.isFailure) // слушатель снят
+        dev.close()
+    }
+
+    @Test fun forwardedPageToAnotherHostIsRejected() {
+        leading()
+        pageRequest("FX", """{"forwarded":{"_0":"http://example.com:80/"}}""")
+        mac.awaitPresent { it.contains("page.rejected") && it.contains("invalid url") }
+    }
+
+    @Test fun pageIsAcceptedServedCommandedAndClosed() {
+        val s = leading()
+        mac.pageTokens += "PT"
+        mac.pageFiles["/n/r.md"] = "text/markdown" to "# Hi".toByteArray()
+        pageRequest("PT", """{"markdown":{"path":"/n/r.md"}}""")
+        val st = mac.awaitPresent { it.contains("page.state") }
+        assertTrue(st, st.contains("\"load\":\"loading\"") && st.contains("\"offer\":9") && st.contains("\"appliedSeq\":0"))
+        assertEquals("# Hi", s.pages.fetch(pageId, "/n/r.md").body.toString(Charsets.UTF_8))
+        assertEquals(1, s.pages.shown.value.size)
+        s.pages.report(pageId) { it.copy(load = "loaded", title = "Hi") }
+        mac.awaitPresent { it.contains("page.state") && it.contains("\"load\":\"loaded\"") && it.contains("\"title\":\"Hi\"") }
+        val cmd = runBlocking {
+            val c = async(kotlinx.coroutines.Dispatchers.IO) { withTimeout(5000) { s.pages.commands.first() } }
+            Thread.sleep(200); send("page.command", """"page":{"page":"$pageId","seq":3,"action":"hide"}""")
+            c.await()
+        }
+        assertEquals(Presentation.PageCommand(pageId, 3, "hide"), cmd)
+        s.pages.applied(pageId, 3)
+        mac.awaitPresent { it.contains("page.state") && it.contains("\"appliedSeq\":3") }
+        send("page.close", """"page":{"page":"$pageId","reason":"closed"}""")
+        mac.awaitPresent { it == """{"gen":7,"kind":"page.closed","rev":0,"page":{"offer":9,"page":"$pageId","reason":"closed"}}""" }
+        assertTrue(s.pages.shown.value.isEmpty())
+    }
+
+    @Test fun logPageReadsTailThroughChannelAndAnswersTextCommands() {
+        val s = leading()
+        mac.pageTokens += "LT"
+        mac.pageLog = 100L to "tial\nb\nc\n".toByteArray()
+        send("page.request", """"page":{"page":"$pageId","offer":9,"token":"LT","identity":"b.log","javascript":false,"navigation":false,"browse":false,"persistent":false,"pane":"$pane","source":{"text":{"path":"/tmp/b.log"}},"textLog":{"tail":500,"follow":true}}""")
+        mac.awaitPresent { it.contains("page.state") }
+        assertEquals(dev.agdroid.core.TextLog(500, true), s.pages.shown.value.single().page.textLog)
+        val read = s.pages.tail(pageId, null)!!
+        assertEquals(100L, read.offset); assertEquals("tial\nb\nc\n", read.bytes.toString(Charsets.UTF_8))
+        assertNull(s.pages.tail(pageId, read.stamp)) // файл не менялся
+        assertTrue(mac.pageRequests.toString(), mac.pageRequests.any { it.contains("\"stamp\":{\"size\":109}") })
+        // ответ на текстовую команду уходит page.result с состоянием
+        s.pages.result(pageId, 4, true, "wrapped", state = dev.agdroid.core.TextState(wrap = true))
+        mac.awaitPresent { it == """{"gen":7,"kind":"page.result","rev":0,"page":{"offer":9,"ok":true,"page":"$pageId","seq":4,"state":{"revision":0,"wrap":true},"text":"wrapped"}}""" }
+    }
+
+    @Test fun textCommandForMissingPageIsAnsweredAtOnce() {
+        leading()
+        send("page.command", """"page":{"page":"$pageId","seq":6,"action":"search","query":"x"}""")
+        mac.awaitPresent { it == """{"gen":7,"kind":"page.result","rev":0,"page":{"error":"page not shown","ok":false,"page":"$pageId","seq":6}}""" }
+    }
+
+    @Test fun pageRejectionsAndOneSlot() {
+        val s = start(); live(s)
+        pageRequest("PT", """{"markdown":{"path":"/n/r.md"}}""")
+        mac.awaitPresent { it.contains("page.rejected") && it.contains("left this pane") } // не ведём
+        s.setLeading(true)
+        pageRequest("PT", """{"forwarded":{"port":5173}}""")
+        mac.awaitPresent { it.contains("page.rejected") && it.contains("cannot show a forwarded page") }
+        pageRequest("PT", """{"url":{"_0":"http://app.localhost:3000/"}}""")
+        mac.awaitPresent { it.contains("page.rejected") && it.contains("localhost") }
+        pageRequest("PT", """{"url":{"_0":"https://example.com/"}}""", paneField = ",\"pane\":\"22222222-2222-2222-2222-222222222222\"")
+        mac.awaitPresent { it.contains("page.rejected") && it.contains("not shown") }
+        pageRequest("PT", """{"url":{"_0":"https://example.com/"}}""")
+        mac.awaitPresent { it.contains("page.state") }
+        pageRequest("PT2", """{"url":{"_0":"https://example.org/"}}""")
+        mac.awaitPresent { it.contains("page.rejected") && it.contains("already open") }
+        assertEquals(1, s.pages.shown.value.size)
+    }
+
+    @Test fun lostChannelClosesPageWithChannelLost() {
+        val s = leading()
+        mac.pageTokens += "PT"
+        pageRequest("PT", """{"pdf":{"path":"/s.pdf"}}""")
+        mac.awaitPresent { it.contains("page.state") }
+        runBlocking { withTimeout(5000) { s.pages.shown.first { it.firstOrNull()?.client != null } } }
+        val until = System.currentTimeMillis() + 5000
+        while (mac.pageServeDrop == null && System.currentTimeMillis() < until) Thread.sleep(20)
+        mac.pageServeDrop!!()
+        mac.awaitPresent { it.contains("page.closed") && it.contains("channel-lost") }
+        assertTrue(s.pages.shown.value.isEmpty())
+    }
+
+    @Test fun usedTokenClosesPageAsChannelLost() {
+        leading()
+        pageRequest("NOPE", """{"text":{"path":"/l.log","line":3}}""")
+        mac.awaitPresent { it.contains("page.state") }
+        mac.awaitPresent { it.contains("page.closed") && it.contains("channel-lost") }
+    }
+
+    @Test fun userCloseAndLeavingPane() {
+        val s = leading()
+        pageRequest("PT", """{"url":{"_0":"https://example.com/"}}""")
+        mac.awaitPresent { it.contains("page.state") }
+        s.pages.closeByUser(pageId)
+        mac.awaitPresent { it == """{"gen":7,"kind":"page.closed","rev":0,"page":{"offer":9,"page":"$pageId"}}""" }
+        pageRequest("PT", """{"url":{"_0":"https://example.com/"}}""")
+        mac.awaitPresent { it.contains("page.state") }
+        s.setLeading(false)
+        runBlocking { withTimeout(5000) { s.pages.shown.first { it.isEmpty() } } } // уход снимает молча
+    }
+
+    @Test fun closeWithdrawsLeadAndRejectsAsk() {
+        val s = leading()
+        send("ask.request", """"ask":{"id":"G","owner":7,"title":"Q?","buttons":[{"id":"y"}]}""")
+        runBlocking { withTimeout(5000) { s.ask.first { it != null } } }
+        s.close()
+        mac.awaitPresent { it.contains("lead.report") && it.contains("\"leaders\":[]") }
+        mac.awaitPresent { it.contains("ask.rejected") && it.contains("\"id\":\"G\"") }
+    }
+}

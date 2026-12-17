@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# The JVM tests (unit, fake ssh Mac, Robolectric) before every commit; no device needed. Skip once with --no-verify.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+if git diff --cached --quiet -- app terminal gradle build.gradle.kts settings.gradle.kts gradle.properties; then exit 0; fi
+echo "pre-commit: ./gradlew :app:testDebugUnitTest"
+./gradlew --quiet :app:testDebugUnitTest

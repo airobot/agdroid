@@ -1,0 +1,343 @@
+package dev.agdroid.ssh
+
+import com.trilead.ssh2.Session
+import dev.agdroid.core.AskForm
+import dev.agdroid.core.PageSource
+import dev.agdroid.core.Presentation
+import dev.agdroid.core.Presentation.Frame
+import dev.agdroid.core.PresentationPage
+import dev.agdroid.core.Remote
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.io.OutputStream
+import java.util.UUID
+import kotlin.concurrent.thread
+
+/**
+ * Поток презентации одной сессии (docs/protocol/02, 04 §3): телефон — активное зеркало. Сообщает маку, какую
+ * панель ведёт (`lead.report`), получает вопросы с кнопками и страницы поверх панели.
+ * Порядок при уходе (02 §4 п.3): отзыв лида → отказ от неотвеченного вопроса → закрыть поток.
+ */
+class PresentStream(
+    private val connect: () -> HostConnection,
+    private val session: String,
+    private val pane: String,
+    private val silenceMs: Long = 30_000,
+    private val backoffMs: (Int) -> Long = { n -> (1000L shl (n - 1).coerceIn(0, 5)).coerceAtMost(30_000) },
+) : AutoCloseable {
+    enum class Link { CONNECTING, LIVE, NEEDS_UPDATE, ENDED }
+
+    private val _link = MutableStateFlow(Link.CONNECTING)
+    val link: StateFlow<Link> = _link
+    /** Вопрос на экране (только пока ведём панель). */
+    private val _ask = MutableStateFlow<Presentation.Ask?>(null)
+    val ask: StateFlow<Presentation.Ask?> = _ask
+    /** Ответ отправлен: карточка пишет «Ответ отправлен» и ждёт, пока мак её снимет (ask.dismiss). */
+    private val _sent = MutableStateFlow(false)
+    val sent: StateFlow<Boolean> = _sent
+    /** Страницы панели: слоты, состояние для мака, команды мака. */
+    val pages = PanePages(connect, ::send)
+
+    private val lock = Object()
+    @Volatile private var closing = false
+    @Volatile private var out: OutputStream? = null
+    @Volatile private var channel: Session? = null
+    @Volatile private var conn: HostConnection? = null
+    @Volatile var gen: Int? = null
+        private set
+    @Volatile private var leading = false
+    private var reported: List<String>? = null
+    @Volatile private var lastFrame = System.currentTimeMillis()
+
+    fun start() { thread(name = "present", isDaemon = true) { run(0) } }
+
+    private fun run(failures: Int) {
+        var fails = failures
+        while (!closing) {
+            val gate = Presentation.Gate()
+            var watchdog: Thread? = null
+            try {
+                val c = synchronized(lock) { conn?.takeIf { it.isAlive() } ?: connect().also { conn = it } }
+                val s = c.open(Remote.agtermctl(Presentation.cmd(session)))
+                channel = s; out = s.stdin
+                synchronized(lock) { reported = null; gen = null }
+                write(Presentation.hello())
+                lastFrame = System.currentTimeMillis()
+                // сторож тишины; его будят (interrupt) на выходе из потока — это не ошибка
+                watchdog = thread(name = "present-silence", isDaemon = true) {
+                    try {
+                        while (channel === s && !closing) {
+                            Thread.sleep(minOf(1000, silenceMs))
+                            if (System.currentTimeMillis() - lastFrame > silenceMs) { runCatching { s.close() }; break }
+                        }
+                    } catch (_: InterruptedException) {
+                    }
+                }
+                s.stdout.bufferedReader().useLines { lines ->
+                    for (line in lines) {
+                        lastFrame = System.currentTimeMillis()
+                        val f = Presentation.parse(line) ?: continue
+                        if (!gate.accept(f)) continue
+                        if (handle(f)) return // ended
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                watchdog?.interrupt() // при любом выходе, и после ended тоже
+            }
+            channel = null; out = null; gen = null
+            pages.takeDown() // мак сам разберётся по уходу зрителя
+            dropAsk(refuse = false)
+            if (closing || _link.value == Link.NEEDS_UPDATE || _link.value == Link.ENDED) return
+            if (_link.value == Link.LIVE) fails = 0
+            _link.value = Link.CONNECTING
+            fails++
+            try { Thread.sleep(backoffMs(fails)) } catch (_: InterruptedException) { return }
+            synchronized(lock) { conn?.takeIf { !it.isAlive() }?.let { runCatching { it.close() }; conn = null } }
+        }
+    }
+
+    /** true — поток окончен навсегда. */
+    private val batch = Presentation.PendingBatch()
+
+    private fun handle(f: Frame): Boolean {
+        when (f) {
+            is Frame.Hello -> {
+                gen = f.gen
+                if ("asks.only" !in f.kinds) {
+                    // старый мак маршрутизировал бы телефону overlay и pick, которые мы обязаны отклонять (02 §1.6)
+                    _link.value = Link.NEEDS_UPDATE
+                    runCatching { channel?.close() }
+                    return true
+                }
+                pages.enabled = Presentation.PAGE_KINDS.all { it in f.kinds }
+                pages.gen = f.gen
+                _link.value = Link.LIVE
+                report()
+            }
+            is Frame.Ping -> write(Presentation.ack(f.gen))
+            is Frame.Ended -> { _link.value = Link.ENDED; pages.takeDown(); dropAsk(refuse = false); return true }
+            is Frame.AskRequest -> {
+                val a = f.ask
+                if (!leading || (a.pane != null && !a.pane.equals(pane, true)) || a.buttons.isEmpty()) {
+                    gen?.let { write(Presentation.askRejected(it, a)) }
+                } else { _sent.value = false; _ask.value = a } // новый вопрос заменяет показанный
+            }
+            is Frame.AskDismiss -> _ask.value?.let { a ->
+                if (a.id == f.id && a.owner == f.owner && (f.offer == null || f.offer == a.offer)) { _ask.value = null; _sent.value = false }
+            }
+            is Frame.PageRequest -> pages.request(f, leading, pane)
+            is Frame.PageClose -> pages.closeFromOrigin(f.page, f.reason)
+            is Frame.Command -> pages.command(f.command)
+            is Frame.PendingChunk -> batch.add(f)
+            is Frame.PendingCommit -> batch.commit()?.forEach { if (handle(it)) return true }
+            is Frame.Other -> {}
+        }
+        return false
+    }
+
+    /** Телефон стал (или перестал быть) ведущим панели: отчёт маку; потеря лида — отказ от вопроса и снятие страниц. */
+    fun setLeading(value: Boolean) {
+        if (leading == value) return
+        leading = value
+        if (!value) {
+            report() // сначала отзыв, потом отказ: иначе мак отдал бы вопрос обратно нам же
+            dropAsk(refuse = true)
+            pages.takeDown()
+        } else report()
+    }
+
+    private fun report() {
+        val g = gen ?: return
+        val leaders = if (leading) listOf(pane) else emptyList()
+        synchronized(lock) {
+            if (reported == leaders) return
+            reported = leaders
+        }
+        write(Presentation.leadReport(g, leaders))
+    }
+
+    /** Ответ (кнопка и форма, уже проверенные по правилам хоста); после него карточка ждёт ask.dismiss. */
+    fun answer(ask: Presentation.Ask, answer: AskForm.Answer) {
+        if (_ask.value != ask || _sent.value) return
+        val g = gen ?: return
+        write(Presentation.askResolve(g, ask, answer))
+        _sent.value = true
+    }
+
+    /** Вопрос истёк по `remaining`: снимаем без отказа (02 §2.7). */
+    fun expire(ask: Presentation.Ask) { if (_ask.value == ask) { _ask.value = null; _sent.value = false } }
+
+    private fun dropAsk(refuse: Boolean) {
+        val a = _ask.value ?: return
+        val answered = _sent.value
+        _ask.value = null; _sent.value = false
+        // отвеченный вопрос не отдаём обратно: мак уже получил ответ
+        if (refuse && !answered) gen?.let { write(Presentation.askRejected(it, a)) }
+    }
+
+    private fun send(line: String) = write(line)
+
+    private fun write(line: String) {
+        val o = out ?: return
+        thread(isDaemon = true) { runCatching { synchronized(o) { o.write((line + "\n").toByteArray()); o.flush() } } }
+    }
+
+    override fun close() {
+        if (closing) return
+        closing = true
+        thread(name = "present-close", isDaemon = true) {
+            leading = false
+            val g = gen
+            val o = out
+            if (g != null && o != null) runCatching {
+                synchronized(o) {
+                    o.write((Presentation.leadReport(g, emptyList()) + "\n").toByteArray())
+                    _ask.value?.takeIf { !_sent.value }?.let { o.write((Presentation.askRejected(g, it) + "\n").toByteArray()) }
+                    o.flush()
+                }
+            }
+            _ask.value = null
+            pages.takeDown()
+            runCatching { channel?.close() }
+            runCatching { conn?.close() }
+        }
+    }
+
+    companion object {
+        fun isUuid(s: String) = runCatching { UUID.fromString(s) }.isSuccess && s.length == 36
+    }
+}
+
+/**
+ * Страницы поверх панели (04 §3.4–3.5): слот «вся сессия» и слот панели, по одной странице. Принятие —
+ * сразу `page.state` и канал `page-serve` по токену; закрытие — `page.closed`; команды мака применяет экран и
+ * подтверждает [applied]. Уход с панели снимает страницы молча.
+ */
+class PanePages(private val connect: () -> HostConnection, private val send: (String) -> Unit) {
+    data class Shown(
+        val page: PresentationPage, val offer: Int?, val slot: String, val client: PageServeClient?,
+        val state: Presentation.PageState,
+        /** Проброс dev-сервера: WebView грузит [PhoneForward.url], маку уходит адрес с его портом. */
+        val forward: PhoneForward? = null,
+    )
+
+    @Volatile var enabled = false
+    @Volatile var gen: Int = 0
+    private val _shown = MutableStateFlow<List<Shown>>(emptyList())
+    /** Открытые страницы, последняя — сверху. */
+    val shown: StateFlow<List<Shown>> = _shown
+    private val _commands = MutableSharedFlow<Presentation.PageCommand>(extraBufferCapacity = 16)
+    val commands: SharedFlow<Presentation.PageCommand> = _commands
+    private val lock = Object()
+    private var conn: HostConnection? = null
+
+    fun request(f: Frame.PageRequest, leading: Boolean, pane: String) {
+        fun reject(reason: String) = send(Presentation.pageRejected(gen, f.pageId, f.offer, reason))
+        val page = f.page
+        val slot = f.pane ?: "session"
+        when {
+            !leading -> return reject("the phone left this pane")
+            f.pane != null && !f.pane.equals(pane, true) -> return reject("the pane is not shown on the phone")
+            !PresentStream.isUuid(f.pageId) -> return reject("invalid page id")
+            page == null -> return reject("malformed page")
+            page.source is PageSource.Other -> return reject("the phone cannot show a ${(page.source as PageSource.Other).kind} page")
+            (page.source as? PageSource.Url)?.url?.let { runCatching { java.net.URI(it).host }.getOrNull()?.lowercase()?.endsWith(".localhost") } == true ->
+                return reject("a localhost name needs a forward")
+            _shown.value.any { it.slot == slot } -> return reject("a page is already open there")
+        }
+        page!!
+        val forward = (page.source as? PageSource.Forwarded)?.let { src ->
+            PhoneForward.start(src.url) { host, port ->
+                synchronized(lock) { conn?.takeIf { it.isAlive() } ?: connect().also { conn = it } }.tunnel(host, port)
+            } ?: return reject(if (dev.agdroid.core.ForwardedPage.of(src.url) == null) "invalid url" else "no free local port for the page's forward")
+        }
+        val first = Presentation.PageState(page.page, f.offer)
+        _shown.value = _shown.value + Shown(page, f.offer, slot, null, first, forward)
+        send(Presentation.pageState(gen, first)) // первый page.state — сразу, ещё до загрузки (04 §3.3.3)
+        if (page.source.usesChannel) thread(name = "page-serve", isDaemon = true) {
+            val client = try {
+                val c = synchronized(lock) { conn?.takeIf { it.isAlive() } ?: connect().also { conn = it } }
+                c.pageServe(page.token) { lost(page.page) }
+            } catch (_: Exception) { null }
+            if (client == null) return@thread lost(page.page)
+            update(page.page) { it.copy(client = client) }
+        }
+    }
+
+    private fun update(page: String, f: (Shown) -> Shown) = synchronized(lock) {
+        _shown.value = _shown.value.map { if (it.page.page == page) f(it) else it }
+    }
+
+    private fun remove(page: String): Shown? = synchronized(lock) {
+        val s = _shown.value.firstOrNull { it.page.page == page } ?: return null
+        _shown.value = _shown.value - s
+        runCatching { s.client?.close() }
+        s.forward?.stop()
+        s
+    }
+
+    /** Файл страницы с мака; ждёт канал, пока он поднимается. */
+    fun fetch(page: String, path: String, timeoutMs: Long = 30_000): PageServeClient.Response =
+        withClient(page, timeoutMs) { c, left -> c.fetch(path, left) }
+
+    /** Хвост лога страницы; null — файл не менялся. */
+    fun tail(page: String, stamp: kotlinx.serialization.json.JsonObject?, timeoutMs: Long = 30_000): PageServeClient.LogRead? =
+        withClient(page, timeoutMs) { c, left -> c.tail(stamp, left) }
+
+    private fun <T> withClient(page: String, timeoutMs: Long, call: (PageServeClient, Long) -> T): T {
+        val until = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            val s = _shown.value.firstOrNull { it.page.page == page } ?: throw PageServeClient.Failed("page closed")
+            val c = s.client
+            if (c != null && !c.closed) return call(c, (until - System.currentTimeMillis()).coerceAtLeast(1000))
+            if (System.currentTimeMillis() > until) throw PageServeClient.Failed("no channel")
+            Thread.sleep(100)
+        }
+    }
+
+    /** Ответ на текстовую команду: итог и состояние текста после неё. */
+    fun result(page: String, seq: Int, ok: Boolean, text: String? = null, error: String? = null, state: dev.agdroid.core.TextState? = null) {
+        val s = _shown.value.firstOrNull { it.page.page == page }
+        send(Presentation.pageResult(gen, page, s?.offer, seq, ok, text, error, state))
+    }
+
+    /** Экран сообщает изменения (загрузка, заголовок, навигация, скрытие): маку уходит последнее состояние. */
+    fun report(page: String, change: (Presentation.PageState) -> Presentation.PageState) {
+        var out: Presentation.PageState? = null
+        update(page) { s -> val n = change(s.state); if (n != s.state) out = n; s.copy(state = n) }
+        out?.let { send(Presentation.pageState(gen, it)) }
+    }
+
+    fun command(c: Presentation.PageCommand) {
+        if (_shown.value.none { it.page.page == c.page }) {
+            // текстовую команду мак ждёт 5 с: без страницы отвечаем сразу (04 §3.3.6)
+            if (c.isText) send(Presentation.pageResult(gen, c.page, null, c.seq, false, error = "page not shown"))
+            return
+        }
+        _commands.tryEmit(c)
+    }
+
+    /** Команда применена экраном (или проигнорирована, как resize): эхо seq в `appliedSeq`. */
+    fun applied(page: String, seq: Int) = report(page) { it.copy(appliedSeq = maxOf(it.appliedSeq, seq)) }
+
+    /** Пользователь закрыл страницу «×». */
+    fun closeByUser(page: String) { remove(page)?.let { send(Presentation.pageClosed(gen, page, it.offer)) } }
+
+    fun closeFromOrigin(page: String, reason: String?) {
+        remove(page)?.let { send(Presentation.pageClosed(gen, page, it.offer, reason)) }
+    }
+
+    /** Канал оборвался: мак один раз переоткроет страницу новым запросом. */
+    private fun lost(page: String) { remove(page)?.let { send(Presentation.pageClosed(gen, page, it.offer, "channel-lost")) } }
+
+    /** Уход с панели или конец потока: снять всё молча. */
+    fun takeDown() {
+        val all = synchronized(lock) { _shown.value.also { _shown.value = emptyList() } }
+        all.forEach { s -> runCatching { s.client?.close() }; s.forward?.stop() }
+    }
+
+    fun close() { takeDown(); synchronized(lock) { runCatching { conn?.close() }; conn = null } }
+}

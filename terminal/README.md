@@ -1,0 +1,11 @@
+# terminal
+
+The terminal emulator and view from Termux (`terminal-emulator`, `terminal-view`, tag v0.118.3), Apache License 2.0 (see LICENSE).
+
+Changes against the original:
+- `TerminalSession` does not start a local process through JNI: bytes go through `RemotePty` (in agdroid, an ssh channel with a pty).
+- `JNI.java` and the native code are removed.
+- zmx role reports (`OSC 2 zmx-role;…`) do not become the title: they go to the `RoleListener` of `TerminalSessionClient`.
+- `TerminalView` sends a keyboard's composed letters at once (`ComposingDiff`) instead of waiting for a space.
+
+Each modified or added file says so in its header.

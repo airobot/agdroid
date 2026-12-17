@@ -1,0 +1,124 @@
+package dev.agdroid.ui
+
+import org.robolectric.annotation.Config
+import dev.agdroid.core.UiText
+import dev.agdroid.R
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.platform.testTag
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.agdroid.ssh.PaneController
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+@Config(qualifiers = "ru") // тексты проверяем по-русски; английский — в LocalizationTest
+class TerminalChromeTest {
+    @get:Rule val rule = createComposeRule()
+
+    private val keys = mutableListOf<TerminalKey>()
+    private var takes = 0
+    private var ctrlTaps = 0
+    private val composed = mutableListOf<Pair<String, Boolean>>()
+
+    private fun show(phase: PaneController.Phase, ctrl: Boolean = false) {
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                TerminalChrome("agdroid-test", phase, ctrl, onTakeBack = { takes++ }, onKey = { keys += it }, onCtrl = { ctrlTaps++ },
+                    onCompose = { t, send -> composed += t to send }) { Box(it.testTag("term")) }
+            }
+        }
+    }
+
+    @Test fun liveHasNoBannerAndKeysWork() {
+        show(PaneController.Phase.Live)
+        rule.onNodeWithText("Забрать").assertDoesNotExist()
+        rule.onNodeWithText("Esc").performClick()
+        rule.onNodeWithText("Tab").performClick()
+        rule.onNodeWithText("Ctrl").performClick()
+        assertEquals(listOf(TerminalKey.ESC, TerminalKey.TAB), keys)
+        assertEquals(1, ctrlTaps)
+    }
+
+    @Test fun takenBackOffersTakeBack() {
+        show(PaneController.Phase.TakenBack)
+        rule.onNodeWithText("Сессию ведёт мак: смотрите, печатать нельзя").assertExists()
+        rule.onNodeWithText("Забрать").performClick()
+        assertEquals(1, takes)
+    }
+
+    @Test fun phasesHaveReadableText() {
+        assertEquals(UiText.of(R.string.phase_opening), phaseLabel(PaneController.Phase.Opening))
+        assertEquals(UiText.of(R.string.phase_reconnecting, UiText.of(R.string.link_dropped)), phaseLabel(PaneController.Phase.Reconnecting(UiText.of(R.string.link_dropped))))
+        assertEquals(UiText.of(R.string.session_gone), phaseLabel(PaneController.Phase.Gone(UiText.of(R.string.session_gone))))
+        assertEquals(null, phaseLabel(PaneController.Phase.Live))
+    }
+
+    @Test fun failedOffersRetry() {
+        show(PaneController.Phase.Failed(UiText.of(R.string.open_timeout)))
+        rule.onNodeWithText("Не получилось: Сессия не открылась вовремя").assertExists()
+        rule.onNodeWithText("Забрать").performClick()
+        assertEquals(1, takes)
+    }
+
+    @Test fun composeInsertsWithoutEnterOrSends() {
+        show(PaneController.Phase.Live)
+        rule.onNodeWithContentDescription("Текст").performClick()
+        rule.onNodeWithText("Вставить").assertIsNotEnabled() // пустой текст не уходит
+        rule.onNodeWithTag("compose-field").performTextInput("привет, Claude")
+        rule.onNodeWithText("Вставить").performClick()
+        rule.onNodeWithContentDescription("Текст").performClick()
+        rule.onNodeWithTag("compose-field").performTextInput("да")
+        rule.onNodeWithText("Отправить").performClick()
+        assertEquals(listOf("привет, Claude" to false, "да" to true), composed)
+    }
+
+    @Test fun arrowsAreTappable() {
+        show(PaneController.Phase.Live)
+        rule.onNodeWithContentDescription("Вверх").performClick()
+        rule.waitForIdle()
+        assertEquals(TerminalKey.UP, keys.firstOrNull())
+    }
+
+    @Test fun keyRowSendsKeys() {
+        show(PaneController.Phase.Live)
+        rule.onNodeWithText("^C").performClick()
+        rule.onNodeWithText("⇧Tab").performClick()
+        rule.onNodeWithContentDescription("Enter").performClick()
+        assertEquals(listOf(TerminalKey.CTRL_C, TerminalKey.SHIFT_TAB, TerminalKey.ENTER), keys)
+    }
+
+    @Test fun subtitleShowsHostAndPhase() {
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                TerminalChrome("agdroid-test", PaneController.Phase.TakenBack, false, onTakeBack = {}, onKey = {}, onCtrl = {}, subtitle = "macbook-pro") { Box(it) }
+            }
+        }
+        rule.onNodeWithText("macbook-pro · ведёт мак").assertExists()
+    }
+
+    @Test fun arrowsFormInvertedT() {
+        show(PaneController.Phase.Live)
+        val up = rule.onNodeWithContentDescription("Вверх").fetchSemanticsNode().boundsInRoot
+        val down = rule.onNodeWithContentDescription("Вниз").fetchSemanticsNode().boundsInRoot
+        val left = rule.onNodeWithContentDescription("Влево").fetchSemanticsNode().boundsInRoot
+        val right = rule.onNodeWithContentDescription("Вправо").fetchSemanticsNode().boundsInRoot
+        // ↑ ровно над ↓, ← и → в одной строке с ↓ по бокам
+        assertEquals(up.center.x, down.center.x, 1f)
+        assertTrue(up.bottom <= down.top)
+        assertEquals(left.center.y, down.center.y, 1f)
+        assertEquals(right.center.y, down.center.y, 1f)
+        assertTrue(left.right <= down.left && down.right <= right.left)
+    }
+}

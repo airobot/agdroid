@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Значок уведомления: тот же рисунок, что у иконки приложения (четыре квадрата), белым по прозрачному. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="40" android:viewportHeight="40">
+    <group android:translateX="-34" android:translateY="-34">
+        <path android:strokeColor="#FFFFFF" android:strokeWidth="2.41" android:fillColor="#00000000"
+            android:pathData="M40.88,38.41 h8.27 a2.47,2.47 0 0 1 2.47,2.47 v8.27 a2.47,2.47 0 0 1 -2.47,2.47 h-8.27 a2.47,2.47 0 0 1 -2.47,-2.47 v-8.27 a2.47,2.47 0 0 1 2.47,-2.47 z M40.88,56.38 h8.27 a2.47,2.47 0 0 1 2.47,2.47 v8.27 a2.47,2.47 0 0 1 -2.47,2.47 h-8.27 a2.47,2.47 0 0 1 -2.47,-2.47 v-8.27 a2.47,2.47 0 0 1 2.47,-2.47 z M58.85,38.41 h8.27 a2.47,2.47 0 0 1 2.47,2.47 v8.27 a2.47,2.47 0 0 1 -2.47,2.47 h-8.27 a2.47,2.47 0 0 1 -2.47,-2.47 v-8.27 a2.47,2.47 0 0 1 2.47,-2.47 z M58.85,56.38 h8.27 a2.47,2.47 0 0 1 2.47,2.47 v8.27 a2.47,2.47 0 0 1 -2.47,2.47 h-8.27 a2.47,2.47 0 0 1 -2.47,-2.47 v-8.27 a2.47,2.47 0 0 1 2.47,-2.47 z" />
+    </group>
+</vector>

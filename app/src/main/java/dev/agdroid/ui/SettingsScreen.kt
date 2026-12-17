@@ -1,0 +1,110 @@
+package dev.agdroid.ui
+
+import android.app.LocaleManager
+import android.os.Build
+import android.os.LocaleList
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import dev.agdroid.R
+
+/** Язык приложения: системный или выбранный (Android 13+ хранит выбор сам, LocaleManager). */
+enum class AppLanguage(val tag: String?) { SYSTEM(null), ENGLISH("en"), RUSSIAN("ru") }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(onBack: () -> Unit, notifications: @Composable () -> Unit = {}) {
+    val ctx = LocalContext.current
+    var licenses by remember { mutableStateOf(false) }
+    var license by remember { mutableStateOf<License?>(null) }
+    if (licenses) return LicensesScreen(license, { license = it }, onBack = { licenses = false })
+    Scaffold(modifier = Modifier.readableScreen(MaterialTheme.colorScheme.background), topBar = {
+        TopAppBar(title = { Text(stringResource(R.string.settings)) },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } })
+    }) { inner ->
+        Column(Modifier.padding(inner).fillMaxSize().readable().verticalScroll(rememberScrollState())) {
+            SectionTitle(stringResource(R.string.notifications))
+            notifications()
+            Text(stringResource(R.string.notifications_rule), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            SectionTitle(stringResource(R.string.settings_theme))
+            val theme = Appearance.theme.value
+            listOf(
+                ThemeMode.SYSTEM to R.string.theme_system, ThemeMode.LIGHT to R.string.theme_light,
+                ThemeMode.DARK to R.string.theme_dark, ThemeMode.BLACK to R.string.theme_black,
+            ).forEach { (mode, label) ->
+                Choice(stringResource(label), theme == mode, "theme:${mode.name}") { Appearance.setTheme(ctx, mode) }
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                SectionTitle(stringResource(R.string.settings_language))
+                val lm = ctx.getSystemService(LocaleManager::class.java)
+                var current by remember {
+                    mutableStateOf(lm.applicationLocales.get(0)?.language.let { l -> AppLanguage.entries.firstOrNull { it.tag == l } ?: AppLanguage.SYSTEM })
+                }
+                listOf(AppLanguage.SYSTEM to R.string.language_system, AppLanguage.ENGLISH to R.string.language_english,
+                    AppLanguage.RUSSIAN to R.string.language_russian).forEach { (lang, label) ->
+                    Choice(stringResource(label), current == lang, "language:${lang.name}") {
+                        current = lang
+                        // Android сам пересоздаст экран на новом языке
+                        lm.applicationLocales = lang.tag?.let { LocaleList.forLanguageTags(it) } ?: LocaleList.getEmptyLocaleList()
+                    }
+                }
+            }
+            SectionTitle(stringResource(R.string.about))
+            var updates by remember { mutableStateOf(UpdateCheck.enabled(ctx)) }
+            ListItem(modifier = Modifier.clickable { updates = !updates; UpdateCheck.setEnabled(ctx, updates) }.testTag("updates"),
+                headlineContent = { Text(stringResource(R.string.update_check)) },
+                supportingContent = { Text(stringResource(R.string.update_check_sub)) },
+                trailingContent = { androidx.compose.material3.Switch(updates, { updates = it; UpdateCheck.setEnabled(ctx, it) }) })
+            val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty() }
+            ListItem(headlineContent = { Text("${stringResource(R.string.app_name)} $version") },
+                supportingContent = { Text(stringResource(R.string.about_unofficial)) })
+            val uri = androidx.compose.ui.platform.LocalUriHandler.current
+            ListItem(modifier = Modifier.clickable { uri.openUri(SOURCE_URL) }.testTag("about-source"),
+                headlineContent = { Text(stringResource(R.string.about_source)) }, supportingContent = { Text(SOURCE_URL) })
+            ListItem(modifier = Modifier.clickable { licenses = true }.testTag("about-licenses"),
+                headlineContent = { Text(stringResource(R.string.about_licenses)) })
+        }
+    }
+}
+
+const val SOURCE_URL = "https://github.com/airobot/agdroid"
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 4.dp))
+}
+
+@Composable
+private fun Choice(text: String, selected: Boolean, tag: String, onClick: () -> Unit) {
+    ListItem(
+        modifier = Modifier.clickable(onClick = onClick).testTag(tag),
+        headlineContent = { Text(text) },
+        leadingContent = { RadioButton(selected, onClick) },
+    )
+}

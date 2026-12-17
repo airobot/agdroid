@@ -1,0 +1,43 @@
+package dev.agdroid.hosts
+
+import android.content.Context
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+/** Мак, с которым телефон сопряжён. `hostKey` — закреплённый ключ мака в форме `"<type> <base64>"`. */
+@Serializable
+data class Host(
+    val name: String,
+    val address: String,
+    val port: Int,
+    val user: String,
+    val hostKey: String,
+    val kind: String,
+    val phoneId: String? = null,
+)
+
+/** Хранилище маков; в тестах подменяется памятью. */
+interface HostRegistry {
+    fun all(): List<Host>
+    fun find(address: String, port: Int, user: String) =
+        all().firstOrNull { it.address.equals(address, ignoreCase = true) && it.port == port && it.user == user }
+    fun save(host: Host)
+    fun remove(host: Host)
+}
+
+class HostStore(context: Context) : HostRegistry {
+    private val prefs = context.getSharedPreferences("hosts", Context.MODE_PRIVATE)
+    private val json = Json { ignoreUnknownKeys = true }
+
+    override fun all(): List<Host> = prefs.getString("hosts", null)?.let { json.decodeFromString<List<Host>>(it) } ?: emptyList()
+
+    override fun save(host: Host) {
+        val rest = all().filterNot { it.address.equals(host.address, true) && it.port == host.port && it.user == host.user }
+        prefs.edit().putString("hosts", json.encodeToString(rest + host)).apply()
+    }
+
+    override fun remove(host: Host) {
+        prefs.edit().putString("hosts", json.encodeToString(all() - host)).apply()
+    }
+}

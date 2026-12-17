@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Четыре квадрата как у значка agterm (геометрия оттуда же), но залитые: в приглушённых тонах: синий agterm, тёмно-зелёный, белый, чёрный. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#012DA9" android:strokeColor="#B9BDC2" android:strokeWidth="1.72"
+        android:pathData="M40.88,38.41 h8.27 a2.47,2.47 0 0 1 2.47,2.47 v8.27 a2.47,2.47 0 0 1 -2.47,2.47 h-8.27 a2.47,2.47 0 0 1 -2.47,-2.47 v-8.27 a2.47,2.47 0 0 1 2.47,-2.47 z" />
+    <path android:fillColor="#1E4620" android:strokeColor="#B9BDC2" android:strokeWidth="1.72"
+        android:pathData="M58.85,38.41 h8.27 a2.47,2.47 0 0 1 2.47,2.47 v8.27 a2.47,2.47 0 0 1 -2.47,2.47 h-8.27 a2.47,2.47 0 0 1 -2.47,-2.47 v-8.27 a2.47,2.47 0 0 1 2.47,-2.47 z" />
+    <path android:fillColor="#DCDDD8" android:strokeColor="#B9BDC2" android:strokeWidth="1.72"
+        android:pathData="M40.88,56.38 h8.27 a2.47,2.47 0 0 1 2.47,2.47 v8.27 a2.47,2.47 0 0 1 -2.47,2.47 h-8.27 a2.47,2.47 0 0 1 -2.47,-2.47 v-8.27 a2.47,2.47 0 0 1 2.47,-2.47 z" />
+    <path android:fillColor="#141516" android:strokeColor="#B9BDC2" android:strokeWidth="1.72"
+        android:pathData="M58.85,56.38 h8.27 a2.47,2.47 0 0 1 2.47,2.47 v8.27 a2.47,2.47 0 0 1 -2.47,2.47 h-8.27 a2.47,2.47 0 0 1 -2.47,-2.47 v-8.27 a2.47,2.47 0 0 1 2.47,-2.47 z" />
+</vector>
