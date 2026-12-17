@@ -207,4 +207,9 @@
     <string name="update_skip">Пропустить версию</string>
     <string name="update_open">Скачать</string>
     <string name="update_no_notes">У релиза нет описания.</string>
+    <string name="pane_left">Левая</string>
+    <string name="pane_right">Правая</string>
+    <string name="pane_top">Верхняя</string>
+    <string name="pane_bottom">Нижняя</string>
+    <string name="pane_stopped">%1$s · остановлена</string>
 </resources>

@@ -174,7 +174,7 @@ class HostIntegrationTest {
         val w = HostWatch({ device() }, onAlert = { alerts += it }, awayEveryMs = 200)
         w.start()
         try {
-            val st = w.stream.await { items(it).size == 2 }
+            val st = w.stream!!.await { items(it).size == 2 }
             val target = items(st).first().session
             val epoch = "D4A423C1-6A8D-4BE6-A6C1-D7B0ED2698C8.activity"
             mac.catalogOut!!("""{"frame":{"epoch":"$epoch","kind":"session.changed","rev":3,"session":{"id":"${target.id}","name":"${target.name}","primary":"${target.primary}","lifecycle":"live","status":{"state":"blocked"}}},"kind":"catalog.window","window":"7AD05211-9E89-434B-BA33-41F431BE096D"}""")

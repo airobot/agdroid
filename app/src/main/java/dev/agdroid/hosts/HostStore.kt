@@ -15,7 +15,10 @@ data class Host(
     val hostKey: String,
     val kind: String,
     val phoneId: String? = null,
-)
+) {
+    /** Ключ общего потока каталога ([dev.agdroid.ssh.CatalogHub]): адрес и пиннинг. */
+    val streamKey get() = "$user@$address:$port#$hostKey"
+}
 
 /** Хранилище маков; в тестах подменяется памятью. */
 interface HostRegistry {

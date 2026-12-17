@@ -5,6 +5,12 @@ Write for people who use the app: what they can do now, what works better, what 
 
 ## [Unreleased]
 
+### Added
+- Split sessions: switch between the left and right (or top and bottom) pane above the terminal, as in the iPhone app.
+
+### Changed
+- The session list and the background watcher share one connection to each Mac instead of two.
+
 ## [0.1.0] - 2026-12-17
 
 First public build.

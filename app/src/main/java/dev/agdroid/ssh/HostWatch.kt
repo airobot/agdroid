@@ -25,9 +25,12 @@ class HostWatch(
     private val awayEveryMs: Long = 5_000,
     private val clock: () -> Long = System::currentTimeMillis,
     rules: AlertRules = AlertRules(),
+    private val acquire: () -> CatalogStream = { CatalogStream(connect).also { it.start() } },
+    private val release: (CatalogStream) -> Unit = { it.stop() },
 ) {
     private val rules = rules
-    val stream = CatalogStream(connect)
+    var stream: CatalogStream? = null
+        private set
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     @Volatile private var items: List<SessionRow.Item> = emptyList()
@@ -35,7 +38,7 @@ class HostWatch(
     private var probeConn: HostConnection? = null
 
     fun start() {
-        stream.start()
+        val stream = acquire().also { stream = it }
         scope.launch {
             stream.state.collect { st ->
                 items = st.rows.filterIsInstance<SessionRow.Item>()
@@ -52,7 +55,7 @@ class HostWatch(
 
     fun stop() {
         scope.cancel()
-        stream.stop()
+        stream?.let(release); stream = null
         runCatching { probeConn?.close() }
     }
 

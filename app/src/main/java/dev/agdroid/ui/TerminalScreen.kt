@@ -129,6 +129,7 @@ fun TerminalChrome(
     onPaste: () -> Unit = {},
     onKeyboard: () -> Unit = {},
     overlay: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {},
+    header: @Composable () -> Unit = {},
     terminal: @Composable (Modifier) -> Unit,
 ) {
     var composing by remember { mutableStateOf(false) }
@@ -147,6 +148,7 @@ fun TerminalChrome(
         },
     ) { inner ->
         Column(Modifier.padding(inner).consumeWindowInsets(inner).imePadding().fillMaxSize()) {
+            header() // переключатель половин разделённой сессии
             val label = phaseLabel(phase)?.get(LocalContext.current)
             if (label != null && phase != PaneController.Phase.Opening) {
                 Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
@@ -273,7 +275,8 @@ enum class TerminalKey(val label: String, val keyCode: Int = 0, val bytes: Strin
 
 /** Экран терминала одной сессии: эмулятор Termux поверх [PaneController]. */
 @Composable
-fun TerminalScreen(title: String, controller: PaneController, subtitle: String? = null, onBack: (() -> Unit)? = null, stream: dev.agdroid.ssh.PresentStream? = null) {
+fun TerminalScreen(title: String, controller: PaneController, subtitle: String? = null, onBack: (() -> Unit)? = null, stream: dev.agdroid.ssh.PresentStream? = null,
+                   header: @Composable () -> Unit = {}) {
     val context = LocalContext.current
     val phase by controller.state.collectAsState()
     var ctrl by remember { mutableStateOf(false) }
@@ -314,6 +317,7 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
     TerminalChrome(
         title = title, phase = phase, ctrl = ctrl, subtitle = subtitle, onBack = onBack,
         overlay = { if (stream != null) PaneOverlay(stream.pages) },
+        header = header,
         onTakeBack = { controller.takeBack() },
         onPaste = { SessionClient(context) { holder[0] }.onPasteTextFromClipboard(session) },
         onKeyboard = {

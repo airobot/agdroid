@@ -208,4 +208,9 @@
     <string name="update_skip">Skip this version</string>
     <string name="update_open">Download</string>
     <string name="update_no_notes">The release has no description.</string>
+    <string name="pane_left">Left</string>
+    <string name="pane_right">Right</string>
+    <string name="pane_top">Top</string>
+    <string name="pane_bottom">Bottom</string>
+    <string name="pane_stopped">%1$s · stopped</string>
 </resources>

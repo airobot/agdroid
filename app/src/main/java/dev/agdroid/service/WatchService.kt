@@ -13,6 +13,7 @@ import dev.agdroid.R
 import dev.agdroid.core.AlertRules
 import dev.agdroid.hosts.Host
 import dev.agdroid.hosts.HostStore
+import dev.agdroid.ssh.CatalogHub
 import dev.agdroid.ssh.DeviceKey
 import dev.agdroid.ssh.HostCheck
 import dev.agdroid.ssh.HostConnection
@@ -42,8 +43,11 @@ class WatchService : Service() {
             watches.values.forEach { it.stop() }
             watches.clear()
             hosts.forEach { h ->
+                val connect = { HostConnection.open(h.address, h.port, h.user, HostCheck.Pinned(h.hostKey), DeviceKey.auth()) }
                 val w = HostWatch(
-                    connect = { HostConnection.open(h.address, h.port, h.user, HostCheck.Pinned(h.hostKey), DeviceKey.auth()) },
+                    connect = connect,
+                    acquire = { CatalogHub.shared.acquire(h.streamKey, connect) },
+                    release = { CatalogHub.shared.release(h.streamKey, it) },
                     onAlert = { notify(h, it) },
                     watching = { Watching.session },
                     assumeAway = assumeAway,

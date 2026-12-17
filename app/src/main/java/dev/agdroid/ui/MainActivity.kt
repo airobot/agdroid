@@ -75,6 +75,7 @@ import androidx.compose.ui.platform.LocalContext
 import android.widget.Toast
 import androidx.compose.runtime.LaunchedEffect
 import dev.agdroid.ssh.CatalogStream
+import dev.agdroid.ssh.CatalogHub
 import dev.agdroid.ssh.PaneController
 import dev.agdroid.ssh.PageLink
 import dev.agdroid.ssh.answerQuestion
@@ -92,6 +93,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
@@ -335,8 +337,16 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun PaneScreen(host: Host, session: CatalogSession, onBack: () -> Unit) {
-        val pane = session.attachPane()
-        if (pane == null) { Text(stringResource(R.string.no_pane)); return }
+        val first = session.attachPane()
+        if (first == null) { Text(stringResource(R.string.no_pane)); return }
+        // разделённая сессия: какая половина на экране; смена отпускает одну панель и берёт другую (как iOS switchPane)
+        var shown by remember(host, session.id) { mutableStateOf(first.identity) }
+        val pane = session.panes.firstOrNull { it.identity == shown && it.held != true && it.endpoint != null } ?: first
+        key(pane.identity) { PaneTerminal(host, session, pane, onBack) { if (session.panes.size > 1) PaneSwitcher(session, pane.identity) { shown = it } } }
+    }
+
+    @Composable
+    private fun PaneTerminal(host: Host, session: CatalogSession, pane: dev.agdroid.core.CatalogPane, onBack: () -> Unit, header: @Composable () -> Unit) {
         val controller = remember(host, session.id) {
             PaneController({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth()) }, pane, session.hasAgent)
         }
@@ -344,15 +354,16 @@ class MainActivity : ComponentActivity() {
         val stream = remember(host, session.id) {
             dev.agdroid.ssh.PresentStream({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth()) }, session.id, pane.identity)
         }
-        TerminalScreen(session.name, controller, subtitle = host.name, onBack = onBack, stream = stream)
+        TerminalScreen(session.name, controller, subtitle = host.name, onBack = onBack, stream = stream, header = header)
     }
 
     @Composable
     private fun HostDetailScreen(host: Host, focus: String?, onBack: () -> Unit, onOpen: (SessionRow.Item) -> Unit, onRemoved: () -> Unit) {
+        // тот же поток, что у фоновой службы: второй catalog subscribe на тот же мак не открываем
         val stream = remember(host) {
-            CatalogStream({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth()) })
+            CatalogHub.shared.acquire(host.streamKey) { HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth()) }
         }
-        DisposableEffect(stream) { stream.start(); onDispose { stream.stop() } }
+        DisposableEffect(stream) { onDispose { CatalogHub.shared.release(host.streamKey, stream) } }
         val state by stream.state.collectAsState()
         var confirmForget by remember { mutableStateOf(false) }
         val context = LocalContext.current
