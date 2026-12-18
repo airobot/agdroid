@@ -6,6 +6,8 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-18
+
 ### Added
 - New Session starts a session on the Mac in any workspace, or in a new workspace by name, and opens it, as in the iPhone app.
 - Long-press a live session to rename it, duplicate it in the same folder, or start a companion for it. On an agterm new enough to check what closes along with it, the menu can also close it; the confirmation names its companions.
