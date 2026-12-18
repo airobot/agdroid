@@ -24,6 +24,7 @@ class PhoneForward private constructor(val page: ForwardedPage, private val list
     val url: String get() = page.local(port)
     private val open = Collections.synchronizedSet(mutableSetOf<Closeable>())
     @Volatile private var stopped = false
+    private val acceptors = mutableListOf<Thread>()
 
     private fun accept(server: ServerSocket) = thread(name = "forward-accept", isDaemon = true) {
         while (!stopped) {
@@ -53,6 +54,8 @@ class PhoneForward private constructor(val page: ForwardedPage, private val list
     fun stop() {
         stopped = true
         listeners.forEach { runCatching { it.close() } }
+        // на Linux порт перестаёт принимать, только когда поток в accept() выйдет, а не на close()
+        acceptors.forEach { it.join(1_000) }
         synchronized(open) { open.toList() }.forEach { runCatching { it.close() } }
         open.clear()
     }
@@ -66,7 +69,7 @@ class PhoneForward private constructor(val page: ForwardedPage, private val list
             val v6 = if (page.host == "127.0.0.1") null else runCatching {
                 ServerSocket().apply { bind(InetSocketAddress(InetAddress.getByName("::1"), v4.localPort), 50) }
             }.getOrNull()
-            return PhoneForward(page, listOfNotNull(v4, v6), tunnel).also { f -> f.listeners.forEach { f.accept(it) } }
+            return PhoneForward(page, listOfNotNull(v4, v6), tunnel).also { f -> f.listeners.forEach { f.acceptors += f.accept(it) } }
         }
     }
 }
