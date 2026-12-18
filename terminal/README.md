@@ -7,5 +7,6 @@ Changes against the original:
 - `JNI.java` and the native code are removed.
 - zmx role reports (`OSC 2 zmx-role;…`) do not become the title: they go to the `RoleListener` of `TerminalSessionClient`.
 - `TerminalView` sends a keyboard's composed letters at once (`ComposingDiff`) instead of waiting for a space.
+- `TerminalEmulator` draws kitty graphics placeholders (U+10EEEE with its diacritics) as blanks: the view shows no images.
 
 Each modified or added file says so in its header.

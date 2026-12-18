@@ -39,6 +39,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -250,7 +252,14 @@ private fun ComposeDialog(onDismiss: () -> Unit, onDone: (String, Boolean) -> Un
     var text by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.compose_title)) },
+        // как ComposeSheet в iOS: Cancel всегда под рукой, а набранное не теряется от случайного тапа мимо окна
+        properties = DialogProperties(dismissOnClickOutside = text.isEmpty()),
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onDismiss, Modifier.testTag("compose-cancel")) { Icon(Icons.Filled.Close, stringResource(R.string.cancel)) }
+                Text(stringResource(R.string.compose_title))
+            }
+        },
         text = {
             OutlinedTextField(text, { text = it }, minLines = 3, maxLines = 8, modifier = Modifier.fillMaxWidth().testTag("compose-field"),
                 placeholder = { Text(stringResource(R.string.compose_hint)) })

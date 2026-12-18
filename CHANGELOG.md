@@ -5,6 +5,12 @@ Write for people who use the app: what they can do now, what works better, what 
 
 ## [Unreleased]
 
+### Added
+- The "Text for the terminal" window has a close button, as in the iPhone app. A tap outside it no longer drops text you typed.
+
+### Fixed
+- Images an agent shows in the terminal (Claude Code reading a picture) no longer turn into a block of odd symbols on the phone; their place stays blank, since the phone does not draw terminal images.
+
 ## [0.2.0] - 2026-12-18
 
 ### Added
