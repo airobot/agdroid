@@ -7,20 +7,24 @@ sealed interface SessionRow {
     /**
      * [parentName] показывается перед именем у строки, стоящей отдельно от родителя («Ждут вас», фильтр Flagged);
      * [companionOf] — имя родителя компаньона, где бы родитель ни стоял (iOS `SessionList.Row.companionOf`).
+     * [place] — где сессия в «Ждут вас»: окно (если окон несколько) и папка через « · », как в списке внимания мака.
      */
     data class Item(
         val session: CatalogSession, val workspace: String, val window: String, val indent: Int,
-        val parentName: String? = null, val companionOf: String? = null,
+        val parentName: String? = null, val companionOf: String? = null, val place: String? = null,
     ) : SessionRow
 }
 
 object SessionList {
     fun build(windows: List<Pair<MacFeed.Window, CatalogSnapshot>>): List<SessionRow> {
         val rows = mutableListOf<SessionRow>()
+        // iOS SessionList.build (#1273): «окно · папка · родитель › сессия», каждая часть — только когда она есть
         val needs = windows.flatMap { (win, snap) ->
-            snap.workspaces.flatMap { w ->
-                val names = w.sessions.associate { it.id.uppercase() to it.name }
-                w.sessions.filter { it.needsYou }.map { SessionRow.Item(it, w.name, win.id, 0, it.parent?.let { p -> names[p.uppercase()] }) }
+            val names = snap.workspaces.flatMap { it.sessions }.associate { it.id.uppercase() to it.name }
+            snap.workspaces.sortedBy { if (it.root == true) 0 else 1 }.flatMap { w ->
+                val place = listOfNotNull(win.name.takeIf { windows.size > 1 && it.isNotBlank() }, w.name.takeIf { w.root != true && it.isNotBlank() })
+                    .joinToString(" · ").ifEmpty { null }
+                w.sessions.filter { it.needsYou }.map { SessionRow.Item(it, w.name, win.id, 0, it.parent?.let { p -> names[p.uppercase()] }, place = place) }
             }
         }
         if (needs.isNotEmpty()) { rows += SessionRow.Header("", SessionRow.Kind.NEEDS_YOU); rows += needs }
