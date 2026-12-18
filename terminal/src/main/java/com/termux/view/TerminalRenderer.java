@@ -17,7 +17,8 @@ import com.termux.terminal.WcWidth;
  * Saves font metrics, so needs to be recreated each time the typeface or font size changes.
  * <p/>
  * Modified by the agdroid authors (2026): with {@link #sReadable} text too close to its background is raised to a
- * readable contrast ({@link ContrastFloor}); {@code render} can draw one extra row for history shown between rows.
+ * readable contrast ({@link ContrastFloor}); {@code render} can draw one extra row for history shown between rows;
+ * symbols Android would draw as emoji or not at all are drawn as text shapes ({@link TextGlyphs}).
  */
 public final class TerminalRenderer {
 
@@ -209,6 +210,11 @@ public final class TerminalRenderer {
         float left = startColumn * mFontWidth;
         float right = left + runWidthColumns * mFontWidth;
 
+        if (TextGlyphs.any(text, startCharIndex, runWidthChars)) {
+            text = TextGlyphs.replace(text, startCharIndex, runWidthChars);
+            startCharIndex = 0;
+            mes = mTextPaint.measureText(text, 0, runWidthChars);
+        }
         mes = mes / mFontWidth;
         boolean savedMatrix = false;
         if (Math.abs(mes - runWidthColumns) > 0.01) {

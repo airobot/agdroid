@@ -6,6 +6,9 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Fixed
+- The ⏺ that Claude Code puts before each reply shows as a plain dot instead of a squeezed emoji, and the ⏵⏵ of its mode line no longer shows as empty boxes.
+
 ## [0.4.0] - 2026-12-18
 
 ### Added
