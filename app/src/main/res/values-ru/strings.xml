@@ -273,4 +273,5 @@
     <string name="update_bad_digest">Скачанный файл не совпал с контрольной суммой релиза, поэтому не установлен.</string>
     <string name="update_other_key">Эта копия agdroid подписана другим ключом (отладочная сборка?), Android её не обновит. Поставьте релиз со страницы релиза.</string>
     <string name="update_install_failed">Android не установил обновление: %1$s</string>
+    <string name="clear">Очистить</string>
 </resources>

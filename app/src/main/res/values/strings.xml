@@ -274,4 +274,5 @@
     <string name="update_bad_digest">The download does not match the release checksum, so it was not installed.</string>
     <string name="update_other_key">This copy of agdroid is signed with another key (a debug build?), so Android will not update it. Install the release from the release page.</string>
     <string name="update_install_failed">Android did not install the update: %1$s</string>
+    <string name="clear">Clear</string>
 </resources>

@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.AlertDialog
@@ -125,13 +126,14 @@ private fun SheetTitle(text: String) {
 
 @Composable
 fun RenameDialog(current: String, onRename: (String) -> Unit, onDismiss: () -> Unit) {
-    var name by remember { mutableStateOf(TextFieldValue(current, TextRange(0, current.length))) }
+    var name by remember { mutableStateOf(TextFieldValue(current, TextRange(current.length))) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.session_rename_title, current)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it }, singleLine = true, label = { Text(stringResource(R.string.session_name)) },
+                    trailingIcon = { ClearButton(name.text) { name = TextFieldValue("") } },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { onRename(name.text.trim()) }),
                     modifier = Modifier.focusOnShow().testTag("rename-field"))
                 Text(stringResource(R.string.session_rename_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -204,13 +206,14 @@ fun CustomCommandsSheet(host: String, names: List<String>?, failure: String?, on
 
 @Composable
 fun HostNameDialog(current: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
-    var name by remember { mutableStateOf(TextFieldValue(current, TextRange(0, current.length))) }
+    var name by remember { mutableStateOf(TextFieldValue(current, TextRange(current.length))) }
     val trimmed = name.text.trim()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.host_rename_title)) },
         text = {
             OutlinedTextField(name, { name = it }, singleLine = true, label = { Text(stringResource(R.string.session_name)) },
+                trailingIcon = { ClearButton(name.text) { name = TextFieldValue("") } },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { if (trimmed.isNotEmpty()) onSave(trimmed) }),
                 modifier = Modifier.focusOnShow().testTag("host-name-field"))
         },
@@ -219,10 +222,20 @@ fun HostNameDialog(current: String, onSave: (String) -> Unit, onDismiss: () -> U
     )
 }
 
-/** Поле окна в фокусе с первого кадра: имя уже выделено, можно сразу печатать новое. */
+/**
+ * Поле окна в фокусе с первого кадра, курсор в конце имени. Выделять имя нельзя: клавиатура Яндекса не видит
+ * выделение, поставленное до её подключения, и вставляет текст в начало. Стереть целиком — кнопкой ✕.
+ */
 @Composable
 private fun Modifier.focusOnShow(): Modifier {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     return focusRequester(focus)
+}
+
+@Composable
+private fun ClearButton(text: String, onClear: () -> Unit) {
+    if (text.isNotEmpty()) androidx.compose.material3.IconButton(onClick = onClear, modifier = Modifier.testTag("field-clear")) {
+        Icon(androidx.compose.material.icons.Icons.Filled.Clear, stringResource(R.string.clear))
+    }
 }
