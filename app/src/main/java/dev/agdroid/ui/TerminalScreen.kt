@@ -39,7 +39,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Scaffold
@@ -254,18 +253,19 @@ private fun ComposeDialog(onDismiss: () -> Unit, onDone: (String, Boolean) -> Un
         onDismissRequest = onDismiss,
         // как ComposeSheet в iOS: Cancel всегда под рукой, а набранное не теряется от случайного тапа мимо окна
         properties = DialogProperties(dismissOnClickOutside = text.isEmpty()),
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onDismiss, Modifier.testTag("compose-cancel")) { Icon(Icons.Filled.Close, stringResource(R.string.cancel)) }
-                Text(stringResource(R.string.compose_title))
-            }
-        },
+        title = { Text(stringResource(R.string.compose_title)) },
         text = {
             OutlinedTextField(text, { text = it }, minLines = 3, maxLines = 8, modifier = Modifier.fillMaxWidth().testTag("compose-field"),
                 placeholder = { Text(stringResource(R.string.compose_hint)) })
         },
         confirmButton = { TextButton(enabled = text.isNotEmpty(), onClick = { onDone(text, true) }) { Text(stringResource(R.string.btn_send)) } },
-        dismissButton = { TextButton(enabled = text.isNotEmpty(), onClick = { onDone(text, false) }) { Text(stringResource(R.string.compose_insert)) } },
+        // Material 3: отменяющее действие — текстовая кнопка слева от подтверждающих
+        dismissButton = {
+            Row {
+                TextButton(onClick = onDismiss, Modifier.testTag("compose-cancel")) { Text(stringResource(R.string.cancel)) }
+                TextButton(enabled = text.isNotEmpty(), onClick = { onDone(text, false) }) { Text(stringResource(R.string.compose_insert)) }
+            }
+        },
     )
 }
 
