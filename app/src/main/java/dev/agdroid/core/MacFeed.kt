@@ -36,6 +36,10 @@ class MacFeed {
 
     fun snapshot(window: String): CatalogSnapshot? = cursors[window]?.snapshot
 
+    /** Версии из hello потока: что умеет мак. */
+    var versions: CatalogVersions? = null
+        private set
+
     fun hello(): String = buildJsonObject {
         putJsonObject("hello") { put("activity", true); put("version", CatalogCursor.CODEC_VERSION); put("windows", true) }
         put("kind", "hello")
@@ -47,6 +51,7 @@ class MacFeed {
             "hello" -> {
                 val versions = (frame["hello"] as? JsonObject)?.get("versions")
                     ?.let { runCatching { catalogJson.decodeFromJsonElement<CatalogVersions>(it) }.getOrNull() }
+                this.versions = versions
                 if (versions != null && versions.catalog < 1) Result(hostRefused = UiText.of(R.string.mac_unknown_format)) else Result()
             }
             "ping" -> Result(send = listOf("""{"kind":"ack"}"""))

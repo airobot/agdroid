@@ -20,6 +20,7 @@ import dev.agdroid.R
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.ListAlt
@@ -169,8 +171,12 @@ fun SessionsScreen(
     onOpen: (SessionRow.Item) -> Unit,
     onRetry: () -> Unit,
     onForget: () -> Unit,
+    onRenameHost: (() -> Unit)? = null,
     onQuestion: (SessionRow.Item) -> Unit = onOpen,
     onBack: (() -> Unit)? = null,
+    rowActions: (SessionRow.Item) -> List<RowAction> = { emptyList() },
+    onRowAction: (RowAction, SessionRow.Item) -> Unit = { _, _ -> },
+    onNewSession: (() -> Unit)? = null,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -228,10 +234,17 @@ fun SessionsScreen(
                     IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem(text = { Text(stringResource(R.string.refresh)) }, onClick = { menu = false; onRetry() })
+                        onRenameHost?.let { rename -> DropdownMenuItem(text = { Text(stringResource(R.string.host_rename)) }, onClick = { menu = false; rename() },
+                            modifier = Modifier.testTag("host-rename")) }
                         DropdownMenuItem(text = { Text(stringResource(R.string.forget)) }, onClick = { menu = false; onForget() })
                     }
                 },
             )
+        },
+        floatingActionButton = {
+            if (onNewSession != null) androidx.compose.material3.ExtendedFloatingActionButton(onClick = onNewSession,
+                icon = { Icon(Icons.Outlined.Add, null) }, text = { Text(stringResource(R.string.new_session)) },
+                modifier = Modifier.testTag("sessions-new"))
         },
     ) { inner ->
         PullToRefreshBox(isRefreshing = false, onRefresh = onRetry, modifier = Modifier.padding(inner).fillMaxSize()) {
@@ -247,7 +260,9 @@ fun SessionsScreen(
                         focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest, unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).focusRequester(focus).testTag("search"))
             }
-            LazyColumn(Modifier.fillMaxSize().readable().testTag("sessions")) {
+            // место под кнопку «Новая сессия»: она не закрывает последнюю строку
+            LazyColumn(Modifier.fillMaxSize().readable().testTag("sessions"),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = if (onNewSession != null) 88.dp else 0.dp)) {
                 statusBanner(state)?.let { (t, retry) ->
                     item {
                         val text = t.get(LocalContext.current)
@@ -281,7 +296,8 @@ fun SessionsScreen(
                         is SessionRow.Item -> {
                             val needs = sectionOf(rows, i)?.kind == SessionRow.Kind.NEEDS_YOU
                             // под Flagged отмечены все строки: без флажка, как на маке; «Ждут вас» свой держит
-                            SessionItem(row, needs, groups[i], onOpen, onQuestion, plainIcon = flaggedOnly && !needs)
+                            SessionItem(row, needs, groups[i], onOpen, onQuestion, plainIcon = flaggedOnly && !needs,
+                                actions = rowActions(row), onAction = { onRowAction(it, row) })
                         }
                     }
                 }
@@ -359,7 +375,32 @@ private fun sessionIcon(s: CatalogSession): ImageVector = when {
 
 @Composable
 private fun SessionItem(row: SessionRow.Item, needs: Boolean, group: Pair<Int, Int>, onOpen: (SessionRow.Item) -> Unit, onQuestion: (SessionRow.Item) -> Unit,
-                        plainIcon: Boolean = false) {
+                        plainIcon: Boolean = false, actions: List<RowAction> = emptyList(), onAction: (RowAction) -> Unit = {}) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+    SessionItemRow(row, needs, group, onOpen, onQuestion, plainIcon, onLongClick = if (actions.isEmpty()) null else ({ menu = true }))
+    // долгое нажатие на живой сессии: действия с ней на маке (iOS contextMenu)
+    DropdownMenu(menu, { menu = false }) {
+        actions.forEach { a ->
+            DropdownMenuItem(
+                text = { Text(stringResource(when (a) {
+                    RowAction.RENAME -> R.string.session_rename
+                    RowAction.DUPLICATE -> R.string.session_duplicate
+                    RowAction.COMPANION -> R.string.session_companion
+                    RowAction.CLOSE -> R.string.session_close
+                }), color = if (a == RowAction.CLOSE) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified) },
+                onClick = { menu = false; onAction(a) },
+                modifier = Modifier.testTag("row-action:$a"),
+            )
+        }
+    }
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun SessionItemRow(row: SessionRow.Item, needs: Boolean, group: Pair<Int, Int>, onOpen: (SessionRow.Item) -> Unit, onQuestion: (SessionRow.Item) -> Unit,
+                           plainIcon: Boolean, onLongClick: (() -> Unit)?) {
     val s = row.session
     val label = statusLabel(s)
     val enabled = s.openable || s.isPage || s.question != null
@@ -371,7 +412,7 @@ private fun SessionItem(row: SessionRow.Item, needs: Boolean, group: Pair<Int, I
             .groupedItem(group.first, group.second, dividerInset = 48.dp)
             .background(if (needs) StatusColors.blocked.copy(alpha = 0.12f) else Color.Transparent)
             // сессия с удержанным вопросом открывает карточку, а не терминал: открытие панели вернуло бы вопрос в Claude
-            .clickable(enabled = enabled) { if (s.question != null) onQuestion(row) else onOpen(row) }
+            .combinedClickable(enabled = enabled, onLongClick = onLongClick) { if (s.question != null) onQuestion(row) else onOpen(row) }
             .heightIn(min = 48.dp)
             .padding(start = 16.dp + (row.indent * 20).dp, end = 16.dp, top = 10.dp, bottom = 10.dp)
             .testTag("session:${s.id}"),

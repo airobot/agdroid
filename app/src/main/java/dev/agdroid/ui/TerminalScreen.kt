@@ -131,6 +131,7 @@ fun TerminalChrome(
     onKeyboard: () -> Unit = {},
     overlay: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {},
     header: @Composable () -> Unit = {},
+    actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
     terminal: @Composable (Modifier) -> Unit,
 ) {
     var composing by remember { mutableStateOf(false) }
@@ -145,6 +146,7 @@ fun TerminalChrome(
                     }
                 },
                 navigationIcon = { onBack?.let { IconButton(onClick = it) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } } },
+                actions = actions,
             )
         },
     ) { inner ->
@@ -285,7 +287,7 @@ enum class TerminalKey(val label: String, val keyCode: Int = 0, val bytes: Strin
 /** Экран терминала одной сессии: эмулятор Termux поверх [PaneController]. */
 @Composable
 fun TerminalScreen(title: String, controller: PaneController, subtitle: String? = null, onBack: (() -> Unit)? = null, stream: dev.agdroid.ssh.PresentStream? = null,
-                   header: @Composable () -> Unit = {}) {
+                   header: @Composable () -> Unit = {}, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {}) {
     val context = LocalContext.current
     val phase by controller.state.collectAsState()
     var ctrl by remember { mutableStateOf(false) }
@@ -329,6 +331,7 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
         title = title, phase = phase, ctrl = ctrl, subtitle = subtitle, onBack = onBack,
         overlay = { if (stream != null) PaneOverlay(stream.pages) },
         header = header,
+        actions = actions,
         onTakeBack = { controller.takeBack() },
         onPaste = { SessionClient(context) { holder[0] }.onPasteTextFromClipboard(session) },
         onKeyboard = {

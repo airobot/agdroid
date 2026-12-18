@@ -1,5 +1,12 @@
 package dev.agdroid.ui
 
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.foundation.layout.Box
+import dev.agdroid.ssh.sessionAction
+import dev.agdroid.core.SessionAction
+import dev.agdroid.core.ActionReply
 import dev.agdroid.core.UiText
 import dev.agdroid.R
 import androidx.compose.runtime.SideEffect
@@ -119,7 +126,8 @@ class MainActivity : ComponentActivity() {
         data object Settings : Screen
         /** [focus] — сессия из уведомления: открыть её вопрос или терминал, когда придёт список. */
         data class HostDetail(val host: Host, val focus: String? = null) : Screen
-        data class Terminal(val host: Host, val session: CatalogSession) : Screen
+        /** [window] — окно каталога сессии: его ждут команды мака (`keymap run --window`). */
+        data class Terminal(val host: Host, val session: CatalogSession, val window: String? = null) : Screen
         data class Page(val host: Host, val session: CatalogSession) : Screen
     }
 
@@ -185,9 +193,10 @@ class MainActivity : ComponentActivity() {
                         Screen.Settings -> SettingsScreen(onBack = back, notifications = { NotificationsRow() })
                         Screen.AddHost -> AddHostScreen(onBack = back, onDone = { screen = Screen.HostDetail(it); hosts = store.all() })
                         is Screen.HostDetail -> HostDetailScreen(s.host, s.focus, onBack = back,
-                            onOpen = { screen = if (it.session.isPage) Screen.Page(s.host, it.session) else Screen.Terminal(s.host, it.session) },
-                            onRemoved = { store.remove(s.host); hosts = store.all(); screen = Screen.Hosts })
-                        is Screen.Terminal -> PaneScreen(s.host, s.session, onBack = back)
+                            onOpen = { screen = if (it.session.isPage) Screen.Page(s.host, it.session) else Screen.Terminal(s.host, it.session, it.window) },
+                            onRemoved = { store.remove(s.host); hosts = store.all(); screen = Screen.Hosts },
+                            onRenamed = { renamed -> store.save(renamed); hosts = store.all(); screen = s.copy(host = renamed) })
+                        is Screen.Terminal -> PaneScreen(s.host, s.session, s.window, onBack = back)
                         is Screen.Page -> {
                             val link = remember(s.host, s.session.id) {
                                 PageLink({ HostConnection.open(s.host.address, s.host.port, s.host.user, HostCheck.Pinned(s.host.hostKey), DeviceKey.auth()) }, s.session.id)
@@ -342,17 +351,17 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun PaneScreen(host: Host, session: CatalogSession, onBack: () -> Unit) {
+    private fun PaneScreen(host: Host, session: CatalogSession, window: String?, onBack: () -> Unit) {
         val first = session.attachPane()
         if (first == null) { Text(stringResource(R.string.no_pane)); return }
         // разделённая сессия: какая половина на экране; смена отпускает одну панель и берёт другую (как iOS switchPane)
         var shown by remember(host, session.id) { mutableStateOf(first.identity) }
         val pane = session.panes.firstOrNull { it.identity == shown && it.held != true && it.endpoint != null } ?: first
-        key(pane.identity) { PaneTerminal(host, session, pane, onBack) { if (session.panes.size > 1) PaneSwitcher(session, pane.identity) { shown = it } } }
+        key(pane.identity) { PaneTerminal(host, session, window, pane, onBack) { if (session.panes.size > 1) PaneSwitcher(session, pane.identity) { shown = it } } }
     }
 
     @Composable
-    private fun PaneTerminal(host: Host, session: CatalogSession, pane: dev.agdroid.core.CatalogPane, onBack: () -> Unit, header: @Composable () -> Unit) {
+    private fun PaneTerminal(host: Host, session: CatalogSession, window: String?, pane: dev.agdroid.core.CatalogPane, onBack: () -> Unit, header: @Composable () -> Unit) {
         val controller = remember(host, session.id) {
             PaneController({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth()) }, pane, session.hasAgent)
         }
@@ -360,11 +369,55 @@ class MainActivity : ComponentActivity() {
         val stream = remember(host, session.id) {
             dev.agdroid.ssh.PresentStream({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth()) }, session.id, pane.identity)
         }
-        TerminalScreen(session.name, controller, subtitle = host.name, onBack = onBack, stream = stream, header = header)
+        // свои команды мака (iOS CustomCommands, #1272): в разделённой сессии — в показанной половине (`--pane-id`, новый мак)
+        var commands by remember { mutableStateOf(false) }
+        var names by remember { mutableStateOf<List<String>?>(null) }
+        var failure by remember { mutableStateOf<String?>(null) }
+        var commandOutcome by remember { mutableStateOf<String?>(null) }
+        var menu by remember { mutableStateOf(false) }
+        fun request(arguments: List<String>, operands: List<String> = emptyList(), done: (ActionReply) -> Unit) = thread {
+            val reply = runCatching {
+                val c = HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth())
+                try { c.sessionAction(arguments, operands) } finally { c.close() }
+            }.getOrElse { ActionReply.Unanswered }
+            runOnUiThread { done(reply) }
+        }
+        TerminalScreen(session.name, controller, subtitle = host.name, onBack = onBack, stream = stream, header = header, actions = {
+            if (host.kind != "server" && window != null) Box {
+                IconButton(onClick = { menu = true }, modifier = Modifier.testTag("terminal-more")) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.custom_commands)) }, modifier = Modifier.testTag("custom-commands-open"), onClick = {
+                        menu = false; commands = true; names = null; failure = null
+                        request(listOf("keymap", "list")) { r ->
+                            when (r) {
+                                is ActionReply.Ok -> names = ActionReply.commandNames(r.result)
+                                is ActionReply.Refused -> failure = r.reason.get(this@MainActivity)
+                                ActionReply.TooOld -> failure = getString(R.string.action_too_old, host.name)
+                                ActionReply.Unanswered -> failure = getString(R.string.custom_commands_unanswered, host.name)
+                            }
+                        }
+                    })
+                }
+            }
+        })
+        if (commands) CustomCommandsSheet(host.name, names, failure, onDismiss = { commands = false }, onRun = { name ->
+            commands = false
+            if (window == null) return@CustomCommandsSheet
+            request(SessionAction.runArguments(session.id, window, pane.identity.takeIf { session.panes.size > 1 }), listOf(name)) { r ->
+                commandOutcome = when (r) {
+                    is ActionReply.Ok -> null
+                    is ActionReply.Refused -> r.reason.get(this@MainActivity)
+                    ActionReply.TooOld -> getString(R.string.action_too_old, host.name)
+                    ActionReply.Unanswered -> getString(R.string.custom_command_unanswered, host.name, name)
+                }
+            }
+        })
+        commandOutcome?.let { OutcomeDialog(host.name, it) { commandOutcome = null } }
     }
 
     @Composable
-    private fun HostDetailScreen(host: Host, focus: String?, onBack: () -> Unit, onOpen: (SessionRow.Item) -> Unit, onRemoved: () -> Unit) {
+    private fun HostDetailScreen(host: Host, focus: String?, onBack: () -> Unit, onOpen: (SessionRow.Item) -> Unit, onRemoved: () -> Unit,
+                                 onRenamed: (Host) -> Unit = {}) {
         // тот же поток, что у фоновой службы: второй catalog subscribe на тот же мак не открываем
         val stream = remember(host) {
             CatalogHub.shared.acquire(host.streamKey) { HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth()) }
@@ -372,19 +425,92 @@ class MainActivity : ComponentActivity() {
         DisposableEffect(stream) { onDispose { CatalogHub.shared.release(host.streamKey, stream) } }
         val state by stream.state.collectAsState()
         var confirmForget by remember { mutableStateOf(false) }
+        var renamingHost by remember { mutableStateOf(false) }
         val context = LocalContext.current
         // карточка вопроса: id сессии, отправка, итог
         var asking by remember { mutableStateOf<String?>(null) }
         var busy by remember { mutableStateOf(false) }
         var note by remember { mutableStateOf<String?>(null) }
+        // действия с сессиями (iOS SessionsView, #1272): один запрос за раз, без повтора — мак мог его уже выполнить
+        var creating by remember { mutableStateOf(false) }
+        var renaming by remember { mutableStateOf<SessionRow.Item?>(null) }
+        var closingGroup by remember { mutableStateOf<Closing?>(null) }
+        var working by remember { mutableStateOf<String?>(null) }
+        var outcome by remember { mutableStateOf<String?>(null) }
+        var created by remember { mutableStateOf<String?>(null) }
+        val acting = state.status == CatalogStream.Status.Live && state.fresh && working == null
+        fun perform(label: String, unanswered: String, arguments: List<String>, operands: List<String> = emptyList(), onOk: (ActionReply.Ok) -> Unit = {},
+                    onRefused: (ActionReply.Refused) -> Unit = { outcome = it.reason.get(this@MainActivity) }) {
+            working = label
+            thread {
+                val reply = runCatching {
+                    val c = HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth())
+                    try { c.sessionAction(arguments, operands) } finally { c.close() }
+                }.getOrElse { ActionReply.Unanswered }
+                runOnUiThread {
+                    working = null
+                    when (reply) {
+                        is ActionReply.Ok -> onOk(reply)
+                        is ActionReply.Refused -> onRefused(reply)
+                        ActionReply.TooOld -> outcome = getString(R.string.action_too_old, host.name)
+                        ActionReply.Unanswered -> outcome = unanswered
+                    }
+                }
+            }
+        }
+        fun create(action: SessionAction, window: String) = perform(getString(R.string.working_creating),
+            getString(R.string.action_unanswered_create, host.name), action.arguments(window),
+            onOk = { ok -> ok.id?.let { created = it } ?: run { outcome = getString(R.string.action_not_yet) } })
+        fun close(group: Closing) = perform(getString(R.string.working_closing, group.name),
+            getString(R.string.action_unanswered_close, host.name, group.name),
+            SessionAction.closeArguments(group.id, group.catalog, group.companions.map { it.id }),
+            onRefused = { refused ->
+                // группа могла измениться, пока спрашивали: тогда спросить заново с новым списком компаньонов
+                val now = closing(stream.state.value.windows, group.id, group.window)
+                if (now != null && now.companions.map { it.id } != group.companions.map { it.id }) closingGroup = now
+                else outcome = refused.reason.get(this@MainActivity)
+            })
         SessionsScreen(
             title = host.name, state = state,
             onOpen = onOpen,
             onRetry = { stream.retryNow() },
             onForget = { confirmForget = true },
+            onRenameHost = { renamingHost = true },
             onQuestion = { asking = it.session.id; note = null },
             onBack = onBack,
+            rowActions = { row ->
+                if (!acting || !row.session.isLive) emptyList()
+                else listOf(RowAction.RENAME, RowAction.DUPLICATE, RowAction.COMPANION) + if (state.checkedClose) listOf(RowAction.CLOSE) else emptyList()
+            },
+            onRowAction = { action, row ->
+                when (action) {
+                    RowAction.RENAME -> renaming = row
+                    RowAction.DUPLICATE -> create(SessionAction.Duplicate(row.session.id, row.session.cwd), row.window)
+                    RowAction.COMPANION -> create(SessionAction.CompanionOf(row.session.id), row.window)
+                    RowAction.CLOSE -> closingGroup = closing(state.windows, row.session.id, row.window)
+                        ?: run { outcome = getString(R.string.action_catching_up, host.name); null }
+                }
+            },
+            onNewSession = if (acting) ({ creating = true }) else null,
         )
+        if (creating) NewSessionSheet(state.windows, onPick = { action, window -> creating = false; create(action, window) }, onDismiss = { creating = false })
+        renaming?.let { row ->
+            RenameDialog(row.session.name, onDismiss = { renaming = null }, onRename = { name ->
+                renaming = null
+                perform(getString(R.string.working_renaming, row.session.name), getString(R.string.action_unanswered_rename, host.name, row.session.name),
+                    SessionAction.renameArguments(row.session.id, row.window), listOf(name))
+            })
+        }
+        closingGroup?.let { group -> CloseDialog(group, host.name, onClose = { closingGroup = null; close(group) }, onDismiss = { closingGroup = null }) }
+        // созданная сессия открывается, как только каталог покажет её живой; не дождались за 10 с — говорим об этом
+        created?.let { id ->
+            WorkingDialog(stringResource(R.string.working_creating))
+            val item = state.rows.firstOrNull { it is SessionRow.Item && it.session.id.equals(id, ignoreCase = true) && it.session.openable } as? SessionRow.Item
+            LaunchedEffect(item != null) { if (item != null) { created = null; onOpen(item) } }
+            LaunchedEffect(id) { kotlinx.coroutines.delay(10_000); if (created == id) { created = null; outcome = getString(R.string.action_not_yet) } }
+        }
+        working?.let { WorkingDialog(it) }
+        outcome?.let { OutcomeDialog(host.name, it) { outcome = null } }
         // из уведомления: как только сессия появится в списке — её вопрос или терминал
         var focusDone by remember(focus) { mutableStateOf(focus == null) }
         if (!focusDone) {
@@ -429,6 +555,8 @@ class MainActivity : ComponentActivity() {
             onOpenSession = { asking = null; onOpen(row) },
             onDismiss = { asking = null },
         )
+        // имя хоста живёт только на телефоне (на iPhone оно задаётся при добавлении): мак об этом не знает
+        if (renamingHost) HostNameDialog(host.name, onDismiss = { renamingHost = false }, onSave = { renamingHost = false; onRenamed(host.copy(name = it)) })
         if (confirmForget) AlertDialog(
             onDismissRequest = { confirmForget = false },
             title = { Text(stringResource(R.string.forget_title, host.name)) },

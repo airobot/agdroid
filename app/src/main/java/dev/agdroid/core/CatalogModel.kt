@@ -15,6 +15,8 @@ data class CatalogVersions(
     val live: Boolean? = null,
     val statusSince: Boolean? = null,
     val windows: Boolean? = null,
+    /** Мак принимает закрытие с проверкой компаньонов (`session.close.checked`); старый не присылает. */
+    val checkedClose: Boolean? = null,
 )
 
 @Serializable

@@ -18,3 +18,11 @@ fun HostConnection.questionPresence(paneId: String, viewer: String, close: Boole
     val cmd = "question presence --pane-id ${Remote.shQuote(paneId)} --viewer ${Remote.shQuote(viewer)}" + (if (close) " --close" else "") + " --json"
     presenceAccepted(run(Remote.agtermctl(cmd), timeoutMs = 5000).stdout)
 }.getOrDefault(false)
+
+/** Действие с сессией (core/SessionActions.kt): один запрос, без повтора — мак мог его уже выполнить. */
+fun HostConnection.sessionAction(arguments: List<String>, operands: List<String> = emptyList()): dev.agdroid.core.ActionReply = try {
+    val r = run(Remote.agtermctl(dev.agdroid.core.SessionAction.command(arguments, operands)), timeoutMs = 15_000)
+    dev.agdroid.core.ActionReply.parse(r.status, r.stdout)
+} catch (e: Exception) {
+    dev.agdroid.core.ActionReply.Unanswered
+}

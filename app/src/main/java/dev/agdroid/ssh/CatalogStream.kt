@@ -2,6 +2,7 @@ package dev.agdroid.ssh
 
 import dev.agdroid.core.UiText
 import dev.agdroid.R
+import dev.agdroid.core.CatalogSnapshot
 import dev.agdroid.core.MacFeed
 import dev.agdroid.core.Remote
 import dev.agdroid.core.SessionList
@@ -34,7 +35,14 @@ class CatalogStream(
         data class Refused(val reason: UiText) : Status
     }
 
-    data class State(val status: Status = Status.Connecting, val rows: List<SessionRow> = emptyList(), val fresh: Boolean = false)
+    /**
+     * [windows] — каталоги окон, из которых собраны строки (папки для новой сессии, группы для закрытия);
+     * [checkedClose] — мак умеет закрывать с проверкой компаньонов, только тогда телефон предлагает «Закрыть».
+     */
+    data class State(
+        val status: Status = Status.Connecting, val rows: List<SessionRow> = emptyList(), val fresh: Boolean = false,
+        val windows: List<Pair<MacFeed.Window, CatalogSnapshot>> = emptyList(), val checkedClose: Boolean = false,
+    )
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
@@ -122,7 +130,8 @@ class CatalogStream(
                 if (r.changed) {
                     val ready = feed.windows.mapNotNull { w -> feed.snapshot(w.id)?.let { w to it } }
                     if (ready.isNotEmpty()) onSnapshot()
-                    _state.value = State(Status.Live, SessionList.build(ready), fresh = true)
+                    _state.value = State(Status.Live, SessionList.build(ready), fresh = true, windows = ready,
+                        checkedClose = feed.versions?.checkedClose == true)
                 }
             }
         } finally {

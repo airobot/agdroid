@@ -36,8 +36,11 @@ class HostStore(context: Context) : HostRegistry {
     override fun all(): List<Host> = prefs.getString("hosts", null)?.let { json.decodeFromString<List<Host>>(it) } ?: emptyList()
 
     override fun save(host: Host) {
-        val rest = all().filterNot { it.address.equals(host.address, true) && it.port == host.port && it.user == host.user }
-        prefs.edit().putString("hosts", json.encodeToString(rest + host)).apply()
+        // тот же хост остаётся на своём месте в списке (переименование), новый — в конец
+        val all = all()
+        val at = all.indexOfFirst { it.address.equals(host.address, true) && it.port == host.port && it.user == host.user }
+        val next = if (at < 0) all + host else all.toMutableList().also { it[at] = host }
+        prefs.edit().putString("hosts", json.encodeToString(next)).apply()
     }
 
     override fun remove(host: Host) {
