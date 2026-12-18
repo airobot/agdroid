@@ -1,5 +1,7 @@
 package dev.agdroid.ui
 
+import dev.agdroid.core.TerminalFontSize
+
 import android.app.LocaleManager
 import android.os.Build
 import android.os.LocaleList
@@ -67,6 +69,20 @@ fun SettingsScreen(onBack: () -> Unit, notifications: @Composable () -> Unit = {
                 headlineContent = { Text(stringResource(R.string.keep_awake)) },
                 supportingContent = { Text(stringResource(R.string.keep_awake_sub)) },
                 trailingContent = { androidx.compose.material3.Switch(awake, { Appearance.setKeepAwake(ctx, it) }) })
+            // iOS SettingsView (#1268): тот же размер, что меняет щипок, 8–20 с шагом 1 и сброс к 11
+            SectionTitle(stringResource(R.string.settings_terminal))
+            var size by remember { mutableStateOf(storedFontSize(ctx)) }
+            ListItem(headlineContent = { Text(stringResource(R.string.text_size)) },
+                trailingContent = { Text(stringResource(R.string.text_size_value, size.toInt())) })
+            androidx.compose.material3.Slider(
+                value = size, onValueChange = { size = TerminalFontSize.clamped(it); saveFontSize(ctx, size) },
+                valueRange = TerminalFontSize.MIN..TerminalFontSize.MAX, steps = (TerminalFontSize.MAX - TerminalFontSize.MIN).toInt() - 1,
+                modifier = Modifier.padding(horizontal = 16.dp).testTag("text-size"),
+            )
+            androidx.compose.material3.TextButton(onClick = { size = TerminalFontSize.STANDARD; saveFontSize(ctx, size) },
+                enabled = size != TerminalFontSize.STANDARD, modifier = Modifier.padding(horizontal = 4.dp)) {
+                Text(stringResource(R.string.text_size_reset, TerminalFontSize.STANDARD.toInt()))
+            }
             if (Build.VERSION.SDK_INT >= 33) {
                 SectionTitle(stringResource(R.string.settings_language))
                 val lm = ctx.getSystemService(LocaleManager::class.java)

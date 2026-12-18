@@ -15,6 +15,10 @@
     <string name="settings_screen">Screen</string>
     <string name="keep_awake">Keep screen awake</string>
     <string name="keep_awake_sub">The screen stays on while agdroid is the app in front. The power button still locks the phone.</string>
+    <string name="settings_terminal">Terminal</string>
+    <string name="text_size">Text size</string>
+    <string name="text_size_value">%1$d pt</string>
+    <string name="text_size_reset">Reset to %1$d pt</string>
     <string name="settings_language">Language</string>
     <string name="language_system">Same as system</string>
     <string name="language_english">English</string>

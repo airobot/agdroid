@@ -9,6 +9,7 @@ Write for people who use the app: what they can do now, what works better, what 
 - The session list can show only flagged sessions, as in the iPhone app; a flagged companion is listed on its own as `parent › companion`. Flagged sessions carry a small flag, and the filter you pick is remembered.
 - Needs You names where each session sits, `window · workspace · parent › session`, so sessions with the same name tell apart, as in the iPhone app.
 - Settings › Screen › Keep screen awake: the screen stays on while agdroid is in front, as in the iPhone app.
+- Settings › Terminal › Text size: the same size a pinch sets, 8 to 20 pt with a reset to 11, as in the iPhone app.
 - Scrolling through history follows the finger smoothly instead of jumping a row at a time, and a flick glides and settles on a whole row, as in the iPhone app.
 
 ### Fixed

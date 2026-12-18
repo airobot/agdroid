@@ -14,6 +14,10 @@
     <string name="settings_screen">Экран</string>
     <string name="keep_awake">Не гасить экран</string>
     <string name="keep_awake_sub">Экран не гаснет, пока agdroid на переднем плане. Кнопка питания по-прежнему блокирует телефон.</string>
+    <string name="settings_terminal">Терминал</string>
+    <string name="text_size">Размер текста</string>
+    <string name="text_size_value">%1$d pt</string>
+    <string name="text_size_reset">Сбросить до %1$d pt</string>
     <string name="settings_language">Язык</string>
     <string name="language_system">Как в системе</string>
     <string name="language_english">English</string>

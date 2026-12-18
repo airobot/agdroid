@@ -400,6 +400,10 @@ private const val FONT_KEY = "terminalFontSize"
 fun storedFontSize(c: Context): Float =
     c.getSharedPreferences(FONT_PREFS, Context.MODE_PRIVATE).getFloat(FONT_KEY, TerminalFontSize.STANDARD).let(TerminalFontSize::clamped)
 
+/** Размер из настроек: тот же, что меняет щипок; открытый терминал берёт его при следующем открытии. */
+fun saveFontSize(c: Context, sp: Float) =
+    c.getSharedPreferences(FONT_PREFS, Context.MODE_PRIVATE).edit().putFloat(FONT_KEY, TerminalFontSize.clamped(sp)).apply()
+
 private class ViewClient(private val view: TerminalView, private val readCtrl: () -> Boolean, private val zoomable: () -> Boolean) : TerminalViewClient {
     private var sp = storedFontSize(view.context)
     /** Накопленный масштаб жеста: шаг — целый пункт, как в iOS. */
