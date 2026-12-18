@@ -14,6 +14,10 @@ trimmed Termux terminal view. It talks to the Mac only over what agterm already 
 - Every UI behavior is consistent and unsurprising: a key or gesture acts on what the user sees, never on a layer
   hidden behind it (typing must not reach the terminal under a page).
 - A control that exists elsewhere in the app looks and behaves the same in the new place: reuse its component.
+- Where it sits and how it looks follow Material 3, not iOS: the iPhone app decides what a screen offers, Material 3
+  decides the Android form. A basic dialog closes with a text "Cancel" action to the left of the confirming ones, never
+  a close icon; an X at the top is only for full-screen dialogs and pages. Check a new control against the Material 3
+  component guidelines before calling it done.
 - Strings a user reads exist in English (`values`) and Russian (`values-ru`).
 - Security boundaries are code, not comments: the phone key stays in Android Keystore, the Mac host key is pinned,
   page WebViews load nothing outside what the page was opened with, and pages never receive files.
