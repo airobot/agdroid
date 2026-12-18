@@ -1,5 +1,6 @@
 package dev.agdroid.ssh
 
+import dev.agdroid.ssh.sessionAction
 import dev.agdroid.core.UiText
 import dev.agdroid.R
 import com.google.crypto.tink.subtle.Ed25519Sign
@@ -156,6 +157,14 @@ class HostIntegrationTest {
     private fun device(): HostConnection {
         mac.allowed += ecOpenSsh(phone)
         return HostConnection.open("127.0.0.1", mac.port, "me", HostCheck.Pinned(mac.hostKeyLine), HostConnection.Auth.Key(phone))
+    }
+
+    @Test fun aNonLatinNameReachesTheMacIntact() {
+        // sshlib пишет команду exec в ISO-8859-1: без перекодировки кириллица доходила до мака вопросами
+        val c = device()
+        c.sessionAction(dev.agdroid.core.SessionAction.renameArguments("S1", null), listOf("Проект №1 ✳"))
+        assertTrue(mac.commands.last(), mac.commands.last().contains("Проект №1 ✳"))
+        c.close()
     }
 
     @Test fun questionAnswerReachesMac() {

@@ -76,7 +76,7 @@ class HostConnection private constructor(private val conn: Connection, val hostK
     fun run(command: String, stdin: String? = null, timeoutMs: Long = 15_000): Result {
         val s = conn.openSession()
         try {
-            s.execCommand(command)
+            s.execCommand(wire(command))
             if (stdin != null) s.stdin.use { it.write(stdin.toByteArray()) } else s.stdin.close()
             val out = s.stdout.readBytes().toString(Charsets.UTF_8)
             val err = s.stderr.readBytes().toString(Charsets.UTF_8)
@@ -89,11 +89,17 @@ class HostConnection private constructor(private val conn: Connection, val hostK
     fun open(command: String, pty: Pty? = null): Session {
         val s = conn.openSession()
         if (pty != null) s.requestPTY("xterm-256color", pty.cols, pty.rows, 0, 0, null)
-        s.execCommand(command)
+        s.execCommand(wire(command))
         return s
     }
 
     data class Pty(val cols: Int, val rows: Int)
+
+    /**
+     * sshlib кодирует команду exec в ISO-8859-1, и кириллица в имени сессии или папки доходила до мака вопросами.
+     * Отдаём ей байты UTF-8 по одному на символ: ISO-8859-1 переводит их обратно без потерь.
+     */
+    private fun wire(command: String) = String(command.toByteArray(Charsets.UTF_8), Charsets.ISO_8859_1)
 
     /** Канал `direct-tcpip` к [host]:[port] на стороне мака (проброс dev-сервера, 04 §6). */
     fun tunnel(host: String, port: Int): PhoneForward.Tunnel {

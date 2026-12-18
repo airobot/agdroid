@@ -8,6 +8,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ### Fixed
 - The ⏺ that Claude Code puts before each reply shows as a plain dot instead of a squeezed emoji, and the ⏵⏵ of its mode line no longer shows as empty boxes.
+- Names in Cyrillic or other non-Latin letters reach the Mac intact when renaming a session or naming a new workspace; they used to arrive as question marks.
 
 ## [0.4.0] - 2026-12-18
 
