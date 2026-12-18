@@ -42,6 +42,18 @@ trimmed Termux terminal view. It talks to the Mac only over what agterm already 
   R8 shrinks but does not rename; anything found by reflection needs a keep rule in `app/proguard-rules.pro`,
   and a release build is checked on a device (`assembleRelease -Pr8check` installs over a debug build).
 
+## Following agterm
+
+agterm moves fast and its phone protocol is not a public API: until agterm 1.0 anything can change, and the iPhone app
+gains features first. Before every push:
+
+- Compare the latest agterm release (`gh release view -R umputun/agterm`) with the version in
+  `docs/protocol/README.md`. A newer one: upgrade the Mac, rerun `scripts/e2e.sh` (after asking) and check the hello's
+  negotiated `kinds` still match `Presentation.PHONE_KINDS`.
+- In a local clone of umputun/agterm, `git fetch` and read `git log <checked>..origin/master -- ios agtermCore` since
+  the commit in `docs/protocol/README.md`: new iPhone features and changed frames become work here.
+- Update the checked release and commit in `docs/protocol/README.md` in the same push.
+
 ## Tests
 
 Slow and worthless tests are a cost. Test what a user would suffer from and nothing else would show.
