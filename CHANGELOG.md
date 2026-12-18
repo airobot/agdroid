@@ -5,6 +5,8 @@ Write for people who use the app: what they can do now, what works better, what 
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-18
+
 ### Added
 - The "Text for the terminal" window has a Cancel button, as in the iPhone app. A tap outside it no longer drops text you typed.
 
