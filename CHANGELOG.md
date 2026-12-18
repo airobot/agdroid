@@ -8,6 +8,7 @@ Write for people who use the app: what they can do now, what works better, what 
 ### Added
 - The session list can show only flagged sessions, as in the iPhone app; a flagged companion is listed on its own as `parent › companion`. Flagged sessions carry a small flag, and the filter you pick is remembered.
 - Needs You names where each session sits, `window · workspace · parent › session`, so sessions with the same name tell apart, as in the iPhone app.
+- Settings › Screen › Keep screen awake: the screen stays on while agdroid is in front, as in the iPhone app.
 
 ### Fixed
 - Typing in a pane pauses whenever the Mac stops confirming that the phone shows it, as in the iPhone app, so a key cannot reach an agent whose question waits in the list.

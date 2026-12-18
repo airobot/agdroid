@@ -12,6 +12,9 @@
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
     <string name="theme_black">Black</string>
+    <string name="settings_screen">Screen</string>
+    <string name="keep_awake">Keep screen awake</string>
+    <string name="keep_awake_sub">The screen stays on while agdroid is the app in front. The power button still locks the phone.</string>
     <string name="settings_language">Language</string>
     <string name="language_system">Same as system</string>
     <string name="language_english">English</string>

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -59,6 +60,13 @@ fun SettingsScreen(onBack: () -> Unit, notifications: @Composable () -> Unit = {
             ).forEach { (mode, label) ->
                 Choice(stringResource(label), theme == mode, "theme:${mode.name}") { Appearance.setTheme(ctx, mode) }
             }
+            SectionTitle(stringResource(R.string.settings_screen))
+            val awake = Appearance.keepAwake.value
+            ListItem(modifier = Modifier.clickable { Appearance.setKeepAwake(ctx, !awake) }.testTag("keep-awake"),
+                leadingContent = { Icon(Icons.Outlined.LightMode, null) },
+                headlineContent = { Text(stringResource(R.string.keep_awake)) },
+                supportingContent = { Text(stringResource(R.string.keep_awake_sub)) },
+                trailingContent = { androidx.compose.material3.Switch(awake, { Appearance.setKeepAwake(ctx, it) }) })
             if (Build.VERSION.SDK_INT >= 33) {
                 SectionTitle(stringResource(R.string.settings_language))
                 val lm = ctx.getSystemService(LocaleManager::class.java)

@@ -11,6 +11,9 @@
     <string name="theme_light">Светлая</string>
     <string name="theme_dark">Тёмная</string>
     <string name="theme_black">Чёрная</string>
+    <string name="settings_screen">Экран</string>
+    <string name="keep_awake">Не гасить экран</string>
+    <string name="keep_awake_sub">Экран не гаснет, пока agdroid на переднем плане. Кнопка питания по-прежнему блокирует телефон.</string>
     <string name="settings_language">Язык</string>
     <string name="language_system">Как в системе</string>
     <string name="language_english">English</string>

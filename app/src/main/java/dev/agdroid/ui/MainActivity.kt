@@ -165,6 +165,12 @@ class MainActivity : ComponentActivity() {
                 // смена языка пересоздаёт экран: настройки остаются открытыми
                 var screen by remember { mutableStateOf<Screen>(if (savedInstanceState?.getBoolean("settings") == true) Screen.Settings else Screen.Hosts) }
                 SideEffect { onSettings = screen == Screen.Settings }
+                // флаг окна действует, только пока окно видно: ушли из приложения — экран снова гаснет сам
+                val awake = Appearance.keepAwake.value
+                SideEffect {
+                    if (awake) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
                 LaunchedEffect(notified) { notified?.let { screen = it; notified = null } }
                 LaunchedEffect(Unit) { UpdateCheck.run(this@MainActivity) }
                 var hosts by remember { mutableStateOf(store.all()) }

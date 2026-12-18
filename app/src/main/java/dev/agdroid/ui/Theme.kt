@@ -22,10 +22,18 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK, BLACK }
 object Appearance {
     private const val PREFS = "settings"
     val theme = mutableStateOf(ThemeMode.SYSTEM)
+    /** Не гасить экран, пока приложение на переднем плане (iOS `KeepAwake`, #1268); по умолчанию выключено. */
+    val keepAwake = mutableStateOf(false)
 
     fun load(c: Context) {
-        theme.value = runCatching { ThemeMode.valueOf(c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("theme", null)!!) }
-            .getOrDefault(ThemeMode.SYSTEM)
+        val prefs = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        theme.value = runCatching { ThemeMode.valueOf(prefs.getString("theme", null)!!) }.getOrDefault(ThemeMode.SYSTEM)
+        keepAwake.value = prefs.getBoolean("keepScreenAwake", false)
+    }
+
+    fun setKeepAwake(c: Context, on: Boolean) {
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("keepScreenAwake", on).apply()
+        keepAwake.value = on
     }
 
     fun setTheme(c: Context, mode: ThemeMode) {
