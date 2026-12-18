@@ -5,6 +5,8 @@ Write for people who use the app: what they can do now, what works better, what 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-18
+
 ### Added
 - The session list can show only flagged sessions, as in the iPhone app; a flagged companion is listed on its own as `parent › companion`. Flagged sessions carry a small flag, and the filter you pick is remembered.
 - Needs You names where each session sits, `window · workspace · parent › session`, so sessions with the same name tell apart, as in the iPhone app.
