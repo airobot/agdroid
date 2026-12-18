@@ -5,6 +5,9 @@ Write for people who use the app: what they can do now, what works better, what 
 
 ## [Unreleased]
 
+### Fixed
+- Typing in a pane pauses whenever the Mac stops confirming that the phone shows it, as in the iPhone app, so a key cannot reach an agent whose question waits in the list.
+
 ## [0.2.1] - 2026-12-18
 
 ### Added
