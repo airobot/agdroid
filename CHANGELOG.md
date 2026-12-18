@@ -5,6 +5,8 @@ Write for people who use the app: what they can do now, what works better, what 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-18
+
 ### Added
 - Split sessions: switch between the left and right (or top and bottom) pane above the terminal, as in the iPhone app.
 
