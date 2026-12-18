@@ -8,5 +8,6 @@ Changes against the original:
 - zmx role reports (`OSC 2 zmx-role;…`) do not become the title: they go to the `RoleListener` of `TerminalSessionClient`.
 - `TerminalView` sends a keyboard's composed letters at once (`ComposingDiff`) instead of waiting for a space.
 - `TerminalEmulator` draws kitty graphics placeholders (U+10EEEE with its diacritics) as blanks: the view shows no images.
+- `TerminalRenderer` raises text below a 7:1 contrast with its background (`ContrastFloor`, added), as agterm's iPhone app does, since programs pick colors for the Mac's dark background.
 
 Each modified or added file says so in its header.

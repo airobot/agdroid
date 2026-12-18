@@ -11,6 +11,7 @@ Write for people who use the app: what they can do now, what works better, what 
 - Settings › Screen › Keep screen awake: the screen stays on while agdroid is in front, as in the iPhone app.
 
 ### Fixed
+- Terminal text stays readable in the light theme: colors programs picked for the Mac's dark background, such as Claude Code's lavender, yellow and gray, are darkened or lightened until they read, as in the iPhone app. Block shapes and hidden text keep their color.
 - Typing in a pane pauses whenever the Mac stops confirming that the phone shows it, as in the iPhone app, so a key cannot reach an agent whose question waits in the list.
 
 ## [0.2.1] - 2026-12-18

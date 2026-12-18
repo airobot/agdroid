@@ -15,8 +15,14 @@ import com.termux.terminal.WcWidth;
  * Renderer of a {@link TerminalEmulator} into a {@link Canvas}.
  * <p/>
  * Saves font metrics, so needs to be recreated each time the typeface or font size changes.
+ * <p/>
+ * Modified by the agdroid authors (2026): with {@link #sReadable} text too close to its background is raised to a
+ * readable contrast ({@link ContrastFloor}).
  */
 public final class TerminalRenderer {
+
+    /** Raise text that does not read on its background; set while the palette is the phone's own, not the program's. */
+    public static volatile boolean sReadable = false;
 
     final int mTextSize;
     final Typeface mTypeface;
@@ -90,6 +96,7 @@ public final class TerminalRenderer {
             int lastRunStartColumn = -1;
             int lastRunStartIndex = 0;
             boolean lastRunFontWidthMismatch = false;
+            boolean lastRunFill = false;
             int currentCharIndex = 0;
             float measuredWidthForRun = 0.f;
 
@@ -111,7 +118,10 @@ public final class TerminalRenderer {
                     currentCharIndex, charsForCodePoint);
                 final boolean fontWidthMismatch = Math.abs(measuredCodePointWidth / mFontWidth - codePointWcWidth) > 0.01;
 
-                if (style != lastRunStyle || insideCursor != lastRunInsideCursor || insideSelection != lastRunInsideSelection || fontWidthMismatch || lastRunFontWidthMismatch) {
+                // a fill glyph runs apart from text of its style, so the text next to it can still be raised
+                final boolean fill = ContrastFloor.isFill(codePoint);
+                if (style != lastRunStyle || insideCursor != lastRunInsideCursor || insideSelection != lastRunInsideSelection || fontWidthMismatch || lastRunFontWidthMismatch
+                    || fill != lastRunFill) {
                     if (column == 0) {
                         // Skip first column as there is nothing to draw, just record the current style.
                     } else {
@@ -133,6 +143,7 @@ public final class TerminalRenderer {
                     lastRunStartColumn = column;
                     lastRunStartIndex = currentCharIndex;
                     lastRunFontWidthMismatch = fontWidthMismatch;
+                    lastRunFill = fill;
                 }
                 measuredWidthForRun += measuredCodePointWidth;
                 column += codePointWcWidth;
@@ -162,6 +173,9 @@ public final class TerminalRenderer {
         int foreColor = TextStyle.decodeForeColor(textStyle);
         final int effect = TextStyle.decodeEffect(textStyle);
         int backColor = TextStyle.decodeBackColor(textStyle);
+        // text a program paints in its own background color stays hidden; compared before the palette, which may draw
+        // two different colors alike
+        final boolean blended = foreColor == backColor;
         final boolean bold = (effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD | TextStyle.CHARACTER_ATTRIBUTE_BLINK)) != 0;
         final boolean underline = (effect & TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE) != 0;
         final boolean italic = (effect & TextStyle.CHARACTER_ATTRIBUTE_ITALIC) != 0;
@@ -225,6 +239,7 @@ public final class TerminalRenderer {
                 blue = blue * 2 / 3;
                 foreColor = 0xFF000000 + (red << 16) + (green << 8) + blue;
             }
+            if (sReadable && !blended && !hasFill(text, startCharIndex, runWidthChars)) foreColor = ContrastFloor.raise(foreColor, backColor);
 
             mTextPaint.setFakeBoldText(bold);
             mTextPaint.setUnderlineText(underline);
@@ -237,6 +252,11 @@ public final class TerminalRenderer {
         }
 
         if (savedMatrix) canvas.restore();
+    }
+
+    private static boolean hasFill(char[] text, int start, int count) {
+        for (int i = start; i < start + count; i++) if (ContrastFloor.isFill(text[i])) return true;
+        return false;
     }
 
     public float getFontWidth() {

@@ -308,6 +308,8 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
     // палитра терминала по теме: общая схема Termux, затем сброс цветов эмулятора и перерисовка
     val mode = resolveTheme(Appearance.theme.value, isSystemInDarkTheme())
     LaunchedEffect(mode) {
+        // палитра всегда телефонная, а программы подбирают цвета под тёмный фон мака: блеклый текст поднимаем до 7:1
+        com.termux.view.TerminalRenderer.sReadable = true
         TerminalColors.COLOR_SCHEME.updateWith(terminalColors(mode))
         session.emulator?.mColors?.reset()
         holder[0]?.onScreenUpdated()
