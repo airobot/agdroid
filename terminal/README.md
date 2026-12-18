@@ -9,5 +9,6 @@ Changes against the original:
 - `TerminalView` sends a keyboard's composed letters at once (`ComposingDiff`) instead of waiting for a space.
 - `TerminalEmulator` draws kitty graphics placeholders (U+10EEEE with its diacritics) as blanks: the view shows no images.
 - `TerminalRenderer` raises text below a 7:1 contrast with its background (`ContrastFloor`, added), as agterm's iPhone app does, since programs pick colors for the Mac's dark background.
+- `TerminalView` scrolls history by the pixel with the finger and a fling's glide, settling on a whole row, as agterm's iPhone app does; mouse wheel and arrow-key scrolling for programs stay whole-row.
 
 Each modified or added file says so in its header.

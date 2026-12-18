@@ -17,7 +17,7 @@ import com.termux.terminal.WcWidth;
  * Saves font metrics, so needs to be recreated each time the typeface or font size changes.
  * <p/>
  * Modified by the agdroid authors (2026): with {@link #sReadable} text too close to its background is raised to a
- * readable contrast ({@link ContrastFloor}).
+ * readable contrast ({@link ContrastFloor}); {@code render} can draw one extra row for history shown between rows.
  */
 public final class TerminalRenderer {
 
@@ -62,8 +62,14 @@ public final class TerminalRenderer {
     /** Render the terminal to a canvas with at a specified row scroll, and an optional rectangular selection. */
     public final void render(TerminalEmulator mEmulator, Canvas canvas, int topRow,
                              int selectionY1, int selectionY2, int selectionX1, int selectionX2) {
+        render(mEmulator, canvas, topRow, mEmulator.mRows, selectionY1, selectionY2, selectionX1, selectionX2);
+    }
+
+    /** Draws {@code rows} rows from {@code topRow}: one more than the screen while history shows between rows. */
+    public final void render(TerminalEmulator mEmulator, Canvas canvas, int topRow, int rows,
+                             int selectionY1, int selectionY2, int selectionX1, int selectionX2) {
         final boolean reverseVideo = mEmulator.isReverseVideo();
-        final int endRow = topRow + mEmulator.mRows;
+        final int endRow = topRow + rows;
         final int columns = mEmulator.mColumns;
         final int cursorCol = mEmulator.getCursorCol();
         final int cursorRow = mEmulator.getCursorRow();

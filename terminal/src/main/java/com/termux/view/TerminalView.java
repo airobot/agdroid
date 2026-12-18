@@ -1,6 +1,7 @@
 /*
  * Modified by the agdroid authors (2026) from Termux terminal-view v0.118.3 (Apache License 2.0):
- * keyboard input sends composed letters at once (ComposingDiff) instead of waiting for a space.
+ * keyboard input sends composed letters at once (ComposingDiff) instead of waiting for a space;
+ * history scrolls by the pixel with the finger and its glide, settling on a whole row (as agterm's iPhone app does).
  */
 package com.termux.view;
 
@@ -86,6 +87,11 @@ public final class TerminalView extends View {
 
     /** What was left in from scrolling movement. */
     float mScrollRemainder;
+    /**
+     * How far history is drawn below {@link #mTopRow}, in pixels, 0 to under a row: the part of the row above it that
+     * shows while a finger or glide is between rows. Zero at rest, so taps and selection map rows as before.
+     */
+    float mPixelOffset;
 
     /** If non-zero, this is the last unicode code point received if that was a combining character. */
     int mCombiningAccent;
@@ -140,6 +146,7 @@ public final class TerminalView extends View {
             @Override
             public boolean onUp(MotionEvent event) {
                 mScrollRemainder = 0.0f;
+                if (mScroller.isFinished()) settleHistory();
                 if (mEmulator != null && mEmulator.isMouseTrackingActive() && !event.isFromSource(InputDevice.SOURCE_MOUSE) && !isSelectingText() && !scrolledWithFinger) {
                     // Quick event processing when mouse tracking is active - do not wait for check of double tapping
                     // for zooming.
@@ -173,6 +180,9 @@ public final class TerminalView extends View {
                     // since we cannot just start sending these events without a starting press event,
                     // which we do not do for touch input, only mouse in onTouchEvent().
                     sendMouseEventCode(e, TerminalEmulator.MOUSE_LEFT_BUTTON_MOVED, true);
+                } else if (scrollsHistory() && !e.isFromSource(InputDevice.SOURCE_MOUSE)) {
+                    scrolledWithFinger = true;
+                    setHistoryPosition(historyPosition() + distanceY);
                 } else {
                     scrolledWithFinger = true;
                     distanceY += mScrollRemainder;
@@ -197,6 +207,10 @@ public final class TerminalView extends View {
                 // Do not start scrolling until last fling has been taken care of:
                 if (!mScroller.isFinished()) return true;
 
+                if (scrollsHistory()) {
+                    glideHistory(velocityY);
+                    return true;
+                }
                 final boolean mouseTrackingAtStartOfFling = mEmulator.isMouseTrackingActive();
                 float SCALE = 0.25f;
                 if (mouseTrackingAtStartOfFling) {
@@ -494,6 +508,8 @@ public final class TerminalView extends View {
                 awakenScrollBars();
             }
             mTopRow = 0;
+            mPixelOffset = 0;
+            mScroller.forceFinished(true);
         }
 
         mEmulator.clearScrollCounter();
@@ -574,6 +590,67 @@ public final class TerminalView extends View {
         mEmulator.sendMouseEvent(button, x, y, pressed);
     }
 
+    /** A finger moves the history itself: no program takes the scroll as mouse wheel or arrow keys. */
+    boolean scrollsHistory() {
+        return !mEmulator.isMouseTrackingActive() && !mEmulator.isAlternateBufferActive();
+    }
+
+    /** Pixel position of the screen's top in the history: 0 at the bottom, negative into it. */
+    float historyPosition() {
+        return mTopRow * mRenderer.mFontLineSpacing - mPixelOffset;
+    }
+
+    void setHistoryPosition(float position) {
+        int line = mRenderer.mFontLineSpacing;
+        float top = -mEmulator.getScreen().getActiveTranscriptRows() * (float) line;
+        position = Math.min(0, Math.max(top, position));
+        int row = (int) Math.ceil(position / line);
+        float offset = row * line - position;
+        if (offset < 0.5f) offset = 0;
+        if (row == mTopRow && offset == mPixelOffset) return;
+        mTopRow = row;
+        mPixelOffset = offset;
+        if (!awakenScrollBars()) invalidate();
+    }
+
+    /** A flick glides in pixels and ends settled on the whole row nearest where it would coast to. */
+    void glideHistory(float velocityY) {
+        final int start = Math.round(historyPosition());
+        final int top = -mEmulator.getScreen().getActiveTranscriptRows() * mRenderer.mFontLineSpacing;
+        mScroller.fling(0, start, 0, -(int) velocityY, 0, 0, top, 0);
+        int line = mRenderer.mFontLineSpacing;
+        int end = Math.max(top, Math.min(0, Math.round(mScroller.getFinalY() / (float) line) * line));
+        mScroller.setFinalY(end);
+        runGlide();
+    }
+
+    /** settleHistory moves a view left between rows onto the nearest whole row. */
+    void settleHistory() {
+        if (mPixelOffset == 0) return;
+        int line = mRenderer.mFontLineSpacing;
+        int position = Math.round(historyPosition());
+        int target = Math.round(position / (float) line) * line;
+        mScroller.startScroll(0, position, 0, target - position, 120);
+        runGlide();
+    }
+
+    private void runGlide() {
+        post(new Runnable() {
+            @Override
+            public void run() {
+                if (mEmulator == null || !scrollsHistory()) {
+                    mScroller.forceFinished(true);
+                    return;
+                }
+                if (mScroller.isFinished()) return;
+                boolean more = mScroller.computeScrollOffset();
+                setHistoryPosition(mScroller.getCurrY());
+                if (more) postOnAnimation(this);
+                else if (mPixelOffset != 0) settleHistory();
+            }
+        });
+    }
+
     /** Perform a scroll, either from dragging the screen or by scrolling a mouse wheel. */
     void doScroll(MotionEvent event, int rowsDown) {
         boolean up = rowsDown < 0;
@@ -610,6 +687,8 @@ public final class TerminalView extends View {
     public boolean onTouchEvent(MotionEvent event) {
         if (mEmulator == null) return true;
         final int action = event.getAction();
+        // a touch brakes a glide where it is drawn; the lift settles it on a whole row
+        if (action == MotionEvent.ACTION_DOWN && !mScroller.isFinished()) mScroller.forceFinished(true);
 
         if (isSelectingText()) {
             updateFloatingToolbarVisibility(event);
@@ -1015,7 +1094,15 @@ public final class TerminalView extends View {
                 mTextSelectionCursorController.getSelectors(sel);
             }
 
-            mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3]);
+            if (mPixelOffset > 0 && mTopRow > -mEmulator.getScreen().getActiveTranscriptRows()) {
+                // between rows: one more row, from the one above, shifted down by the part of it that shows
+                canvas.save();
+                canvas.translate(0, mPixelOffset - mRenderer.mFontLineSpacing);
+                mRenderer.render(mEmulator, canvas, mTopRow - 1, mEmulator.mRows + 1, sel[0], sel[1], sel[2], sel[3]);
+                canvas.restore();
+            } else {
+                mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3]);
+            }
 
             // render the text selection handles
             renderTextSelection();
