@@ -34,7 +34,7 @@ class SessionsScreenTest {
     private fun show(state: CatalogStream.State, opened: MutableList<String> = mutableListOf(), retries: IntArray = IntArray(1)) {
         rule.setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                SessionsScreen("macbook-pro", state, onOpen = { opened += it.session.id }, onRetry = { retries[0]++ }, onForget = {})
+                SessionsScreen("mac", state, onOpen = { opened += it.session.id }, onRetry = { retries[0]++ }, onForget = {})
             }
         }
     }

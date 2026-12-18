@@ -36,7 +36,7 @@ class LocalizationTest {
         val blocked = CatalogSession("A", "Tasks", status = CatalogStatus("blocked"), panes = pane)
         rule.setContent {
             MaterialTheme {
-                SessionsScreen("macbook-pro", CatalogStream.State(CatalogStream.Status.Live, listOf(
+                SessionsScreen("mac", CatalogStream.State(CatalogStream.Status.Live, listOf(
                     SessionRow.Header("", SessionRow.Kind.NEEDS_YOU), SessionRow.Item(blocked, "QA", "W", 0)), fresh = true),
                     onOpen = {}, onRetry = {}, onForget = {})
             }
@@ -51,10 +51,10 @@ class LocalizationTest {
     @Test fun terminalInEnglish() {
         rule.setContent {
             MaterialTheme {
-                TerminalChrome("agdroid-test", PaneController.Phase.TakenBack, false, onTakeBack = {}, onKey = {}, onCtrl = {}, subtitle = "macbook-pro") { androidx.compose.foundation.layout.Box(it) }
+                TerminalChrome("agdroid-test", PaneController.Phase.TakenBack, false, onTakeBack = {}, onKey = {}, onCtrl = {}, subtitle = "mac") { androidx.compose.foundation.layout.Box(it) }
             }
         }
-        rule.onNodeWithText("macbook-pro · Mac is driving").assertExists()
+        rule.onNodeWithText("mac · Mac is driving").assertExists()
         rule.onNodeWithText("Take back").assertExists()
         rule.onNodeWithContentDescription("Keyboard").assertExists()
     }

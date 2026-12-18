@@ -59,6 +59,6 @@ class BootReceiverTest {
     }
 
     companion object {
-        val HOST = Host(name = "macbook-pro", address = "mac.example", port = 22, user = "u", hostKey = "SHA256:x", kind = "mac")
+        val HOST = Host(name = "mac", address = "mac.example", port = 22, user = "u", hostKey = "SHA256:x", kind = "mac")
     }
 }

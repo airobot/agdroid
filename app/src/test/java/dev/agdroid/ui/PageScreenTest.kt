@@ -40,7 +40,7 @@ class PageScreenTest {
 
     private fun show() {
         val link = PageLink({ HostConnection.open("127.0.0.1", mac.port, "me", HostCheck.Pinned(mac.hostKeyLine), HostConnection.Auth.Key(phone)) }, "S", retryBaseMs = 50)
-        rule.setContent { MaterialTheme(colorScheme = darkColorScheme()) { PageScreen("Отчёт", "macbook-pro", link, onBack = { backs++ }) } }
+        rule.setContent { MaterialTheme(colorScheme = darkColorScheme()) { PageScreen("Отчёт", "mac", link, onBack = { backs++ }) } }
     }
 
     private fun page(source: String, nav: Boolean = true) =
@@ -53,7 +53,7 @@ class PageScreenTest {
         show()
         waitTag("page-web")
         rule.onNodeWithTag("page-nav").assertExists()
-        rule.onNodeWithText("macbook-pro · report.html").assertExists()
+        rule.onNodeWithText("mac · report.html").assertExists()
         rule.onNodeWithText("Отчёт").assertExists()
     }
 
@@ -77,7 +77,7 @@ class PageScreenTest {
         mac.pageAttachReply = """{"ok":false,"error":"no such session: S"}"""
         show()
         waitTag("page-message")
-        rule.onNodeWithText("«Отчёт» закрыта на macbook-pro").assertExists()
+        rule.onNodeWithText("«Отчёт» закрыта на mac").assertExists()
     }
 
     @Test fun unsupportedKindSaysOpenOnMac() {

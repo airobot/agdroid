@@ -102,10 +102,10 @@ class TerminalChromeTest {
     @Test fun subtitleShowsHostAndPhase() {
         rule.setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                TerminalChrome("agdroid-test", PaneController.Phase.TakenBack, false, onTakeBack = {}, onKey = {}, onCtrl = {}, subtitle = "macbook-pro") { Box(it) }
+                TerminalChrome("agdroid-test", PaneController.Phase.TakenBack, false, onTakeBack = {}, onKey = {}, onCtrl = {}, subtitle = "mac") { Box(it) }
             }
         }
-        rule.onNodeWithText("macbook-pro · ведёт мак").assertExists()
+        rule.onNodeWithText("mac · ведёт мак").assertExists()
     }
 
     @Test fun arrowsFormInvertedT() {
