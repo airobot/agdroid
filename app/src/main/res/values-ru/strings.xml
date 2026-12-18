@@ -156,6 +156,9 @@
     <string name="filter_5">Заняты или менялись за 5 минут</string>
     <string name="filter_15">Заняты или менялись за 15 минут</string>
     <string name="filter_60">Заняты или менялись за час</string>
+    <string name="flagged">Отмечена флагом</string>
+    <string name="filter_flagged">Отмеченные флагом</string>
+    <string name="filter_flagged_none">Нет отмеченных флагом сессий.</string>
     <string name="filter_nothing">Ничего: %1$s</string>
     <string name="page_loopback">Эта страница на localhost мака: открывается только там</string>
     <string name="page_unsupported">Такую страницу телефон пока показать не может (%1$s). Откройте её на маке.</string>

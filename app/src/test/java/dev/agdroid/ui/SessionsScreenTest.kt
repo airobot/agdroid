@@ -119,6 +119,19 @@ class SessionsScreenTest {
         assertEquals(rows, visibleRows(rows, "", emptySet(), cutoff = null))
     }
 
+    @Test fun flaggedKeepsNeedsYouWholeAndListsFlaggedCompanionsApart() {
+        val parent = CatalogSession("P1", "Сервер", panes = pane)
+        val companion = CatalogSession("C1", "логи", parent = "P1", flagged = true, panes = pane)
+        val rows = listOf(
+            SessionRow.Header("", SessionRow.Kind.NEEDS_YOU), SessionRow.Item(blocked, "QA", "W", 0),
+            SessionRow.Header("QA"), SessionRow.Item(parent, "QA", "W", 0), SessionRow.Item(companion, "QA", "W", 1, companionOf = "Сервер"),
+            SessionRow.Item(blocked, "QA", "W", 0),
+        )
+        // вопрос в «Ждут вас» не прячется фильтром; в папке — только отмеченный компаньон, отдельно и с именем родителя
+        assertEquals(listOf(rows[0], rows[1], rows[2], SessionRow.Item(companion, "QA", "W", 0, parentName = "Сервер", companionOf = "Сервер")),
+            visibleRows(rows, "", emptySet(), flagged = true))
+    }
+
     @Test fun groupsAreRunsOfSessions() {
         val rows = listOf(SessionRow.Header("A"), SessionRow.Item(done, "A", "W", 0), SessionRow.Item(held, "A", "W", 0),
             SessionRow.Header("B"), SessionRow.Item(blocked, "B", "W", 0))

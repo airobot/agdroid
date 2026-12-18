@@ -4,8 +4,14 @@ package dev.agdroid.core
 sealed interface SessionRow {
     enum class Kind { NEEDS_YOU, WINDOW, WORKSPACE }
     data class Header(val title: String, val kind: Kind = Kind.WORKSPACE, val tint: String? = null) : SessionRow
-    /** [parentName] — у компаньона имя родителя («родитель › компаньон» в разделе «Ждут вас»). */
-    data class Item(val session: CatalogSession, val workspace: String, val window: String, val indent: Int, val parentName: String? = null) : SessionRow
+    /**
+     * [parentName] показывается перед именем у строки, стоящей отдельно от родителя («Ждут вас», фильтр Flagged);
+     * [companionOf] — имя родителя компаньона, где бы родитель ни стоял (iOS `SessionList.Row.companionOf`).
+     */
+    data class Item(
+        val session: CatalogSession, val workspace: String, val window: String, val indent: Int,
+        val parentName: String? = null, val companionOf: String? = null,
+    ) : SessionRow
 }
 
 object SessionList {
@@ -20,6 +26,9 @@ object SessionList {
         if (needs.isNotEmpty()) { rows += SessionRow.Header("", SessionRow.Kind.NEEDS_YOU); rows += needs }
         val manyWindows = windows.size > 1
         for ((win, snap) in windows) {
+            val names = snap.workspaces.flatMap { it.sessions }.associate { it.id.uppercase() to it.name }
+            fun item(s: CatalogSession, w: CatalogWorkspace, indent: Int) =
+                SessionRow.Item(s, w.name, win.id, indent, companionOf = s.parent?.let { names[it.uppercase()] })
             if (manyWindows) rows += SessionRow.Header(win.name, SessionRow.Kind.WINDOW)
             val ordered = snap.workspaces.sortedBy { if (it.root == true) 0 else 1 }
             for (w in ordered) {
@@ -29,8 +38,8 @@ object SessionList {
                 val children = w.sessions.filter { it.parent != null && it.parent.uppercase() in ids }.groupBy { it.parent!!.uppercase() }
                 for (s in w.sessions) {
                     if (s.parent != null && s.parent.uppercase() in ids) continue
-                    rows += SessionRow.Item(s, w.name, win.id, 0)
-                    children[s.id.uppercase()]?.forEach { rows += SessionRow.Item(it, w.name, win.id, 1) }
+                    rows += item(s, w, 0)
+                    children[s.id.uppercase()]?.forEach { rows += item(it, w, 1) }
                 }
             }
         }

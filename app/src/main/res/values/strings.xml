@@ -157,6 +157,9 @@
     <string name="filter_5">Busy or changed in the last 5 minutes</string>
     <string name="filter_15">Busy or changed in the last 15 minutes</string>
     <string name="filter_60">Busy or changed in the last hour</string>
+    <string name="flagged">Flagged</string>
+    <string name="filter_flagged">Flagged sessions</string>
+    <string name="filter_flagged_none">No flagged sessions.</string>
     <string name="filter_nothing">Nothing: %1$s</string>
     <string name="page_loopback">This page is on the Mac\'s localhost: it opens only there</string>
     <string name="page_unsupported">The phone cannot show this kind of page yet (%1$s). Open it on the Mac.</string>
