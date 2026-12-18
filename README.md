@@ -10,12 +10,17 @@ over a pane from the phone.
 > already offers its own phone app.
 
 <p>
-  <img src="docs/readme/sessions.png" width="23%" alt="Sessions with a Needs you section">
-  <img src="docs/readme/terminal.png" width="75%" alt="A live terminal pane on a tablet">
+  <img src="docs/readme/sessions.png" width="24%" alt="Sessions with a Needs you section, dark theme">
+  <img src="docs/readme/question.png" width="24%" alt="Answering a Claude Code question from the phone">
+  <img src="docs/readme/sessions-light.png" width="24%" alt="Sessions, light theme">
+  <img src="docs/readme/settings-light.png" width="24%" alt="Settings: theme, language, updates">
 </p>
 <p>
-  <img src="docs/readme/diff.png" width="49%" alt="A diff page">
-  <img src="docs/readme/md.png" width="49%" alt="A markdown page">
+  <img src="docs/readme/terminal.png" width="100%" alt="A live terminal pane on a tablet">
+</p>
+<p>
+  <img src="docs/readme/diff.png" width="49%" alt="A diff page on a tablet">
+  <img src="docs/readme/md.png" width="49%" alt="A markdown page on a tablet">
 </p>
 
 ## How it works

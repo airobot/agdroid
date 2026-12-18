@@ -67,15 +67,41 @@ class ReadmeShots {
         save("sessions")
     }
 
+    @Test @Config(qualifiers = "en-w411dp-h891dp-notnight-xxhdpi", sdk = [35]) fun sessionsLight() {
+        rule.setContent { AgTheme { SessionsScreen("Mac Studio", state, onOpen = {}, onRetry = {}, onForget = {}) } }
+        save("sessions-light")
+    }
+
+    @Test fun question() {
+        rule.setContent {
+            AgTheme {
+                SessionsScreen("Mac Studio", state, onOpen = {}, onRetry = {}, onForget = {})
+                QuestionCard("api: pagination", question, busy = false, note = null, onAnswer = { _, _ -> }, onOpenSession = {}, onDismiss = {})
+            }
+        }
+        save("question")
+    }
+
+    @Test @Config(qualifiers = "en-w411dp-h891dp-notnight-xxhdpi", sdk = [35]) fun settingsLight() {
+        rule.setContent { AgTheme { SettingsScreen(onBack = {}) } }
+        save("settings-light")
+    }
+
     /** Окна (экран и шторка) снимаются по отдельности: складываем их, как на экране. */
     private fun save(name: String) {
         // шторка выезжает анимацией: часы Compose крутим вручную, иначе снимок застаёт её за краем
         rule.mainClock.autoAdvance = false
         repeat(40) { rule.mainClock.advanceTimeBy(50); org.robolectric.shadows.ShadowLooper.idleMainLooper() }
         rule.waitForIdle()
-        val shots = rule.onAllNodes(isRoot()).fetchSemanticsNodes().indices.map { rule.onAllNodes(isRoot())[it].captureToImage().asAndroidBitmap() }
-        val out = Bitmap.createBitmap(shots[0].width, shots[0].height, Bitmap.Config.ARGB_8888)
-        Canvas(out).apply { shots.forEach { drawBitmap(it, 0f, (shots[0].height - it.height).toFloat(), null) } }
+        // captureToImage снимает окно шторки как основное: рисуем корневые View всех окон сами
+        @Suppress("UNCHECKED_CAST")
+        val views = Class.forName("android.view.WindowManagerGlobal").let { c ->
+            val g = c.getMethod("getInstance").invoke(null)
+            (c.getDeclaredField("mViews").apply { isAccessible = true }.get(g) as List<android.view.View>).toList()
+        }
+        val w = views[0].width; val h = views[0].height
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        Canvas(out).apply { views.forEach { v -> val at = IntArray(2).also { v.getLocationOnScreen(it) }; save(); translate(at[0].toFloat(), at[1].toFloat()); v.draw(this); restore() } }
         val dir = File("../docs/readme").apply { mkdirs() }
         File(dir, "$name.png").outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
