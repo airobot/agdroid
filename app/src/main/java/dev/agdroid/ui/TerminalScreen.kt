@@ -423,6 +423,15 @@ private class ViewClient(private val view: TerminalView, private val readCtrl: (
         view.requestFocus()
         view.context.getSystemService(InputMethodManager::class.java).showSoftInput(view, 0)
     }
+    override fun onOpenLink(url: String) {
+        val open = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+            .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+        try {
+            view.context.startActivity(open)
+        } catch (_: android.content.ActivityNotFoundException) {
+            android.widget.Toast.makeText(view.context, R.string.link_no_app, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
     override fun shouldBackButtonBeMappedToEscape() = false
     override fun shouldEnforceCharBasedInput() = true
     override fun shouldUseCtrlSpaceWorkaround() = false

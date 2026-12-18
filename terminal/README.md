@@ -11,5 +11,6 @@ Changes against the original:
 - `TerminalRenderer` raises text below a 7:1 contrast with its background (`ContrastFloor`, added), as agterm's iPhone app does, since programs pick colors for the Mac's dark background.
 - `TerminalRenderer` draws ⏺ and the other media-control symbols (`TextGlyphs`, added) as text shapes such as ●: Android would draw ⏺ from its color emoji font squeezed into a cell and has no glyph for ⏵. The buffer keeps the original characters.
 - `TerminalView` scrolls history by the pixel with the finger and a fling's glide, settling on a whole row, as agterm's iPhone app does; mouse wheel and arrow-key scrolling for programs stay whole-row.
+- `TerminalView` opens a web link written in the text on a tap (`TerminalLinks`, added; `TerminalViewClient.onOpenLink`) instead of showing the keyboard, and `TerminalRenderer` underlines such links. A link goes on over a wrapped row, and over the next row when it reaches the right edge, as Claude Code breaks long links itself.
 
 Each modified or added file says so in its header.

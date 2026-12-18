@@ -275,4 +275,5 @@
     <string name="update_other_key">This copy of agdroid is signed with another key (a debug build?), so Android will not update it. Install the release from the release page.</string>
     <string name="update_install_failed">Android did not install the update: %1$s</string>
     <string name="clear">Clear</string>
+    <string name="link_no_app">No app on this phone opens links.</string>
 </resources>

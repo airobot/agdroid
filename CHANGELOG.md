@@ -6,6 +6,9 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Added
+- Links in the terminal are underlined; tap one to open it in the phone's browser. A tap anywhere else still opens the keyboard.
+
 ## [0.4.1] - 2026-12-18
 
 ### Fixed

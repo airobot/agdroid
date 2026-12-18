@@ -18,7 +18,8 @@ import com.termux.terminal.WcWidth;
  * <p/>
  * Modified by the agdroid authors (2026): with {@link #sReadable} text too close to its background is raised to a
  * readable contrast ({@link ContrastFloor}); {@code render} can draw one extra row for history shown between rows;
- * symbols Android would draw as emoji or not at all are drawn as text shapes ({@link TextGlyphs}).
+ * symbols Android would draw as emoji or not at all are drawn as text shapes ({@link TextGlyphs}); web links are
+ * underlined ({@link TerminalLinks}).
  */
 public final class TerminalRenderer {
 
@@ -82,6 +83,8 @@ public final class TerminalRenderer {
         if (reverseVideo)
             canvas.drawColor(palette[TextStyle.COLOR_INDEX_FOREGROUND], PorterDuff.Mode.SRC);
 
+        final java.util.List<TerminalLinks.Link> links = TerminalLinks.scan(screen, columns, mEmulator.mRows, topRow, endRow - 1);
+
         float heightOffset = mFontLineSpacingAndAscent;
         for (int row = topRow; row < endRow; row++) {
             heightOffset += mFontLineSpacing;
@@ -115,7 +118,8 @@ public final class TerminalRenderer {
                 final int codePointWcWidth = WcWidth.width(codePoint);
                 final boolean insideCursor = (cursorX == column || (codePointWcWidth == 2 && cursorX == column + 1));
                 final boolean insideSelection = column >= selx1 && column <= selx2;
-                final long style = lineObject.getStyle(column);
+                long style = lineObject.getStyle(column);
+                if (!links.isEmpty() && linked(links, column, row)) style |= TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE;
 
                 // Check if the measured text width for this code point is not the same as that expected by wcwidth().
                 // This could happen for some fonts which are not truly monospace, or for more exotic characters such as
@@ -172,6 +176,11 @@ public final class TerminalRenderer {
             drawTextRun(canvas, line, palette, heightOffset, lastRunStartColumn, columnWidthSinceLastRun, lastRunStartIndex, charsSinceLastRun,
                 measuredWidthForRun, cursorColor, cursorShape, lastRunStyle, reverseVideo || invertCursorTextColor || lastRunInsideSelection);
         }
+    }
+
+    private static boolean linked(java.util.List<TerminalLinks.Link> links, int column, int row) {
+        for (TerminalLinks.Link link : links) if (link.covers(column, row)) return true;
+        return false;
     }
 
     private void drawTextRun(Canvas canvas, char[] text, int[] palette, float y, int startColumn, int runWidthColumns,

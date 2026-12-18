@@ -1,3 +1,6 @@
+/*
+ * Modified by the agdroid authors (2026) from Termux terminal-view v0.118.3 (Apache License 2.0): onOpenLink.
+ */
 package com.termux.view;
 
 import android.view.KeyEvent;
@@ -27,6 +30,9 @@ public interface TerminalViewClient {
      * On a single tap on the terminal if terminal mouse reporting not enabled.
      */
     void onSingleTapUp(MotionEvent e);
+
+    /** A tap on a web link in the text (added by the agdroid authors, 2026); the keyboard does not open for it. */
+    default void onOpenLink(String url) {}
 
     boolean shouldBackButtonBeMappedToEscape();
 

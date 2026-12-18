@@ -1,7 +1,8 @@
 /*
  * Modified by the agdroid authors (2026) from Termux terminal-view v0.118.3 (Apache License 2.0):
  * keyboard input sends composed letters at once (ComposingDiff) instead of waiting for a space;
- * history scrolls by the pixel with the finger and its glide, settling on a whole row (as agterm's iPhone app does).
+ * history scrolls by the pixel with the finger and its glide, settling on a whole row (as agterm's iPhone app does);
+ * a tap on a web link opens it (TerminalLinks) instead of the keyboard.
  */
 package com.termux.view;
 
@@ -148,6 +149,7 @@ public final class TerminalView extends View {
                 mScrollRemainder = 0.0f;
                 if (mScroller.isFinished()) settleHistory();
                 if (mEmulator != null && mEmulator.isMouseTrackingActive() && !event.isFromSource(InputDevice.SOURCE_MOUSE) && !isSelectingText() && !scrolledWithFinger) {
+                    if (openLink(event)) return true;
                     // Quick event processing when mouse tracking is active - do not wait for check of double tapping
                     // for zooming.
                     sendMouseEventCode(event, TerminalEmulator.MOUSE_LEFT_BUTTON, true);
@@ -166,6 +168,7 @@ public final class TerminalView extends View {
                     stopTextSelectionMode();
                     return true;
                 }
+                if (openLink(event)) return true;
                 requestFocus();
                 mClient.onSingleTapUp(event);
                 return true;
@@ -570,6 +573,16 @@ public final class TerminalView extends View {
             row += mTopRow;
         }
         return new int[] { column, row };
+    }
+
+    /** Opens the web link under a tap, if there is one. */
+    boolean openLink(MotionEvent event) {
+        if (mEmulator == null || mPixelOffset > 0) return false;
+        int[] cell = getColumnAndRow(event, true);
+        String url = TerminalLinks.at(mEmulator.getScreen(), mEmulator.mColumns, mEmulator.mRows, cell[0], cell[1]);
+        if (url == null) return false;
+        mClient.onOpenLink(url);
+        return true;
     }
 
     /** Send a single mouse event code to the terminal. */
