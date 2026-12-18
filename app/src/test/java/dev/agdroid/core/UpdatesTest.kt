@@ -53,4 +53,35 @@ class UpdatesTest {
             Updates.Note(Updates.Kind.ITEM, "page.files support"),
         ), notes)
     }
+
+    @Test fun onlyThisRepositorysApkWithItsChecksumIsInstallable() {
+        fun asset(name: String, url: String) = """{"name":"$name","browser_download_url":"$url"}"""
+        val base = "https://github.com/airobot/agdroid/releases/download/v0.4.0/"
+        fun parse(vararg assets: String) = Updates.parse(release("v0.4.0").replace("\"assets\":[]", "\"assets\":[${assets.joinToString(",")}]"))!!
+        val ok = parse(asset("agdroid-0.4.0.apk", base + "agdroid-0.4.0.apk"), asset("agdroid-0.4.0.apk.sha256", base + "agdroid-0.4.0.apk.sha256"))
+        assertEquals(base + "agdroid-0.4.0.apk", ok.apk)
+        // файл с чужого адреса не ставится, даже если имя совпадает
+        assertNull(parse(asset("agdroid-0.4.0.apk", "https://evil.example/agdroid-0.4.0.apk"), asset("agdroid-0.4.0.apk.sha256", base + "agdroid-0.4.0.apk.sha256")).apk)
+        // без суммы сверять нечего: только страница релиза
+        assertNull(parse(asset("agdroid-0.4.0.apk", base + "agdroid-0.4.0.apk")).apk)
+    }
+
+    @Test fun apkMustMatchTheReleaseChecksum() {
+        val hex = "e89e714d2909cb7e53168851c6534ab30f09d2c64e16604bc4070286b88ebfec"
+        assertTrue(Updates.digestMatches("$hex  agdroid-0.2.0.apk\n", hex.uppercase()))
+        assertFalse(Updates.digestMatches("$hex  agdroid-0.2.0.apk\n", hex.replaceFirst('e', 'f')))
+        // пустой или испорченный файл суммы не совпадает ни с чем
+        assertFalse(Updates.digestMatches("", ""))
+        assertFalse(Updates.digestMatches("<html>", "<html>"))
+    }
+
+    @Test fun whatsNewFollowsTheAppLanguage() {
+        // формат, который собирает release.yml: английский раздел, затем русский в <details lang="ru">
+        val body = "### Added\n- New thing.\n\n<details lang=\"ru\"><summary>По-русски</summary>\n\n### Добавлено\n- Новое.\n\n</details>\n"
+        assertEquals(listOf("Добавлено", "Новое."), Updates.notes(Updates.localized(body, "ru")).map { it.text })
+        // английскому русский блок не показывается разметкой
+        assertEquals(listOf("Added", "New thing."), Updates.notes(Updates.localized(body, "en")).map { it.text })
+        // старые релизы без русского раздела — английский текст
+        assertEquals(listOf("Added", "New thing."), Updates.notes(Updates.localized("### Added\n- New thing.\n", "ru")).map { it.text })
+    }
 }

@@ -33,8 +33,9 @@ trimmed Termux terminal view. It talks to the Mac only over what agterm already 
   `scripts/install-hooks.sh` makes it a pre-commit check; CI runs the same tests and `assembleDebug`.
 - `scripts/e2e.sh` and `app/src/androidTest` need a device and a real Mac running agterm. They are not in the gate or CI;
   run the ones covering the change when it touches connection, terminal or page behavior, and only after asking.
-- A change a user would notice gets a line under `## [Unreleased]` in `CHANGELOG.md`, written for users.
-- Releases: rename `[Unreleased]` to `[X.Y.Z] - date` and open a new empty one, bump `versionCode` and `versionName` in
+- A change a user would notice gets a line under `## [Unreleased]` in `CHANGELOG.md` and the same line in Russian in
+  `CHANGELOG.ru.md`, written for users: the release carries both, the app shows the one in its language.
+- Releases: in both changelogs rename `[Unreleased]` to `[X.Y.Z] - date` and open a new empty one, bump `versionCode` and `versionName` in
   `app/build.gradle.kts`, commit, then push the tag `vX.Y.Z`. `.github/workflows/release.yml` checks the tag against
   versionName, runs the tests, builds the signed APK and publishes the GitHub release with that CHANGELOG section as
   its notes (the app shows them on its update screen). The app offers releases to users (`core/Updates.kt`),

@@ -1,5 +1,7 @@
 package dev.agdroid.ui
 
+import androidx.compose.foundation.layout.size
+import kotlinx.coroutines.launch
 import dev.agdroid.core.TerminalFontSize
 
 import android.app.LocaleManager
@@ -104,6 +106,28 @@ fun SettingsScreen(onBack: () -> Unit, notifications: @Composable () -> Unit = {
                 headlineContent = { Text(stringResource(R.string.update_check)) },
                 supportingContent = { Text(stringResource(R.string.update_check_sub)) },
                 trailingContent = { androidx.compose.material3.Switch(updates, { updates = it; UpdateCheck.setEnabled(ctx, it) }) })
+            // проверить сразу, не дожидаясь ежедневной проверки; нашлась версия — то же окно, что с плашки
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            var checking by remember { mutableStateOf(false) }
+            var checked by remember { mutableStateOf<UpdateCheck.Manual?>(null) }
+            var found by remember { mutableStateOf<dev.agdroid.core.Updates.Release?>(null) }
+            ListItem(modifier = Modifier.clickable(enabled = !checking) {
+                    checking = true; checked = null
+                    scope.launch { val r = UpdateCheck.checkNow(ctx); checking = false; checked = r; found = (r as? UpdateCheck.Manual.Newer)?.release }
+                }.testTag("update-now"),
+                headlineContent = { Text(stringResource(R.string.update_now)) },
+                supportingContent = {
+                    when (val r = checked) {
+                        null -> if (checking) Text(stringResource(R.string.update_checking)) else null
+                        UpdateCheck.Manual.Latest -> Text(stringResource(R.string.update_latest, dev.agdroid.BuildConfig.VERSION_NAME))
+                        UpdateCheck.Manual.Failed -> Text(stringResource(R.string.update_unreachable), color = MaterialTheme.colorScheme.error)
+                        is UpdateCheck.Manual.Newer -> Text(stringResource(R.string.update_available, r.release.version))
+                    }
+                },
+                trailingContent = { if (checking) androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp)) })
+            found?.let { r ->
+                UpdateDialog(r, onLater = { found = null; UpdateCheck.later(ctx) }, onSkip = { found = null; UpdateCheck.skip(ctx) }, onClose = { found = null })
+            }
             val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty() }
             ListItem(headlineContent = { Text("${stringResource(R.string.app_name)} $version") },
                 supportingContent = { Text(stringResource(R.string.about_unofficial)) })

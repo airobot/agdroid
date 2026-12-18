@@ -259,4 +259,18 @@
     <string name="host_rename">Переименовать хост…</string>
     <string name="host_rename_title">Переименовать хост</string>
     <string name="save">Сохранить</string>
+    <string name="update_now">Проверить сейчас</string>
+    <string name="update_checking">Спрашиваю GitHub…</string>
+    <string name="update_latest">У вас последняя версия, %1$s.</string>
+    <string name="update_unreachable">GitHub не ответил. Проверьте связь и попробуйте ещё раз.</string>
+    <string name="update_install">Обновить</string>
+    <string name="update_page">Страница релиза</string>
+    <string name="update_downloading">Скачиваю…</string>
+    <string name="update_downloading_percent">Скачиваю… %1$d%%</string>
+    <string name="update_installing">Android попросит подтвердить обновление.</string>
+    <string name="update_permission">Разрешите agdroid устанавливать приложения и вернитесь: обновление продолжится.</string>
+    <string name="update_download_failed">Не удалось скачать: %1$s</string>
+    <string name="update_bad_digest">Скачанный файл не совпал с контрольной суммой релиза, поэтому не установлен.</string>
+    <string name="update_other_key">Эта копия agdroid подписана другим ключом (отладочная сборка?), Android её не обновит. Поставьте релиз со страницы релиза.</string>
+    <string name="update_install_failed">Android не установил обновление: %1$s</string>
 </resources>

@@ -2,6 +2,7 @@
 
 Every release has a section here; its text becomes the GitHub release notes and the app's update screen.
 Write for people who use the app: what they can do now, what works better, what was fixed.
+Every line also goes into CHANGELOG.ru.md: the release carries both, and the app shows the one in its language.
 
 ## [Unreleased]
 
@@ -10,6 +11,8 @@ Write for people who use the app: what they can do now, what works better, what 
 - Long-press a live session to rename it, duplicate it in the same folder, or start a companion for it. On an agterm new enough to check what closes along with it, the menu can also close it; the confirmation names its companions.
 - Custom commands from the Mac's keymap run from the ⋮ menu of an open session.
 - A host can be renamed from its ⋮ menu; the name lives only on this phone.
+- Updates install from the app: Update on the banner or in What's new downloads the release, checks it against the release checksum and hands it to Android, which asks to confirm. Settings › Check now asks GitHub at once.
+- What's new is shown in the app's language.
 
 ## [0.3.0] - 2026-12-18
 

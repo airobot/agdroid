@@ -43,8 +43,10 @@ Download the APK from [Releases](https://github.com/airobot/agdroid/releases).
   on the Mac's localhost, forwarded over ssh.
 - **Notifications**: a background service watches the catalog and tells you when a session is blocked or finished.
   agterm's push relay needs App Attest, which only iOS has, so there are no server pushes.
-- **Updates**: once a day the app asks GitHub for the latest release and offers to open it; it never installs anything
-  by itself. Turn it off in Settings.
+- **Updates**: once a day, or when you tap Check now in Settings, the app asks GitHub for the latest release and shows
+  what's new in its language. Update downloads the release APK, checks it against the release's SHA-256 file and hands
+  it to Android, which asks you to confirm and installs it only if it carries the same signature. Daily checks can be
+  turned off in Settings.
 - Light, dark and black themes; English and Russian.
 
 ## Requirements

@@ -19,6 +19,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -53,9 +56,31 @@ object UpdateCheck {
         show(c, now)
         if (!Updates.due(enabled(c), p.getLong("last", 0), now)) return
         val release = withContext(Dispatchers.IO) { runCatching { fetch() }.getOrNull() } ?: return
-        p.edit().putLong("last", now).putString("version", release.version).putString("page", release.page)
-            .putString("notes", release.notes).apply()
+        remember(c, release, now)
         show(c, now)
+    }
+
+    sealed interface Manual {
+        data class Newer(val release: Updates.Release) : Manual
+        data object Latest : Manual
+        data object Failed : Manual
+    }
+
+    /**
+     * По кнопке «Проверить сейчас»: спросить GitHub сразу, даже при выключенной ежедневной проверке. Найденная версия
+     * показывается, даже если её откладывали или пропускали: человек спросил сам.
+     */
+    suspend fun checkNow(c: Context, now: Long = System.currentTimeMillis()): Manual {
+        val release = withContext(Dispatchers.IO) { runCatching { fetch() }.getOrNull() } ?: return Manual.Failed
+        remember(c, release, now)
+        if (!Updates.newer(release.version, BuildConfig.VERSION_NAME)) return Manual.Latest
+        offer.value = release
+        return Manual.Newer(release)
+    }
+
+    private fun remember(c: Context, release: Updates.Release, now: Long) {
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong("last", now).putString("version", release.version)
+            .putString("page", release.page).putString("notes", release.notes).putString("apk", release.apk).putString("sha256", release.sha256).apply()
     }
 
     private fun show(c: Context, now: Long) {
@@ -63,7 +88,8 @@ object UpdateCheck {
         val v = if (!enabled(c)) null
             else Updates.offer(p.getString("version", null), BuildConfig.VERSION_NAME, p.getString("skipped", null), p.getLong("laterUntil", 0), now)
         val page = p.getString("page", null)
-        offer.value = if (v == null || page == null) null else Updates.Release(v, page, p.getString("notes", "").orEmpty())
+        offer.value = if (v == null || page == null) null
+            else Updates.Release(v, page, p.getString("notes", "").orEmpty(), p.getString("apk", null), p.getString("sha256", null))
     }
 
     /** «Позже»: убрать до завтра. */
@@ -90,9 +116,14 @@ object UpdateCheck {
     }
 }
 
-/** Плашка на экране хостов: новая версия; «Что нового» открывает экран обновления. */
+/**
+ * Плашка на экране хостов: новая версия; «Что нового» открывает экран обновления, «Обновить» ставит сразу.
+ * Загрузка и её ошибки видны прямо в плашке.
+ */
 @Composable
 fun UpdateBanner(release: Updates.Release, onLater: () -> Unit, onDetails: () -> Unit, modifier: Modifier = Modifier) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val install by UpdateInstall.state.collectAsState()
     Card(modifier.fillMaxWidth().testTag("update-banner"),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
         Column(Modifier.padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 4.dp)) {
@@ -100,41 +131,88 @@ fun UpdateBanner(release: Updates.Release, onLater: () -> Unit, onDetails: () ->
                 Icon(Icons.Outlined.SystemUpdate, null)
                 Text(stringResource(R.string.update_available, release.version), style = MaterialTheme.typography.titleSmall)
             }
+            InstallProgress(install, Modifier.padding(top = 8.dp, end = 8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onLater, Modifier.testTag("update-later")) { Text(stringResource(R.string.update_later)) }
-                TextButton(onDetails, Modifier.testTag("update-details")) { Text(stringResource(R.string.update_details)) }
+                if (install is UpdateInstall.State.Downloading) {
+                    TextButton({ UpdateInstall.cancel() }, Modifier.testTag("update-banner-cancel")) { Text(stringResource(R.string.cancel)) }
+                } else if (install != UpdateInstall.State.Installing) {
+                    TextButton({ UpdateInstall.dismiss(); onLater() }, Modifier.testTag("update-later")) { Text(stringResource(R.string.update_later)) }
+                    TextButton(onDetails, Modifier.testTag("update-details")) { Text(stringResource(R.string.update_details)) }
+                    if (release.apk != null) TextButton({ UpdateInstall.install(context, release) }, Modifier.testTag("update-banner-install")) {
+                        Text(stringResource(R.string.update_install))
+                    }
+                }
             }
         }
     }
 }
 
-/** Экран обновления: что изменилось в версии, скачать со страницы релиза, позже или пропустить версию. */
+/** Ход обновления: загрузка с процентами, ожидание разрешения или подтверждения Android, ошибка. Покой — ничего. */
+@Composable
+fun InstallProgress(install: UpdateInstall.State, modifier: Modifier = Modifier) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        when (install) {
+            is UpdateInstall.State.Downloading -> {
+                Text(if (install.progress == null) stringResource(R.string.update_downloading)
+                    else stringResource(R.string.update_downloading_percent, (install.progress * 100).toInt()), style = MaterialTheme.typography.bodyMedium)
+                if (install.progress == null) LinearProgressIndicator(Modifier.fillMaxWidth().testTag("update-progress"))
+                else LinearProgressIndicator({ install.progress }, Modifier.fillMaxWidth().testTag("update-progress"))
+            }
+            UpdateInstall.State.Installing -> Text(stringResource(R.string.update_installing), style = MaterialTheme.typography.bodyMedium)
+            is UpdateInstall.State.NeedsPermission -> Text(stringResource(R.string.update_permission), style = MaterialTheme.typography.bodyMedium)
+            is UpdateInstall.State.Failed -> Text(install.reason.get(context), color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("update-error"))
+            UpdateInstall.State.Idle -> {}
+        }
+    }
+}
+
+/**
+ * Экран обновления: что изменилось в версии; «Обновить» ставит APK релиза из приложения (UpdateInstall),
+ * страница релиза — для тех, кто ставит сам. Пока идёт загрузка, окно показывает её и даёт только отменить.
+ */
 @Composable
 fun UpdateDialog(release: Updates.Release, onLater: () -> Unit, onSkip: () -> Unit, onClose: () -> Unit) {
     val uri = LocalUriHandler.current
-    val notes = remember(release.notes) { Updates.notes(release.notes) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val language = context.resources.configuration.locales[0].language
+    val notes = remember(release.notes, language) { Updates.notes(Updates.localized(release.notes, language)) }
+    val install by UpdateInstall.state.collectAsState()
+    val busy = install is UpdateInstall.State.Downloading || install == UpdateInstall.State.Installing
     AlertDialog(
-        onDismissRequest = onClose,
+        onDismissRequest = { if (!busy) { UpdateInstall.dismiss(); onClose() } },
         modifier = Modifier.testTag("update-dialog"),
         icon = { Icon(Icons.Outlined.SystemUpdate, null) },
         title = { Text(stringResource(R.string.update_title, release.version)) },
         text = {
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (notes.isEmpty()) Text(stringResource(R.string.update_no_notes))
-                notes.forEach { n ->
-                    when (n.kind) {
-                        Updates.Kind.HEADING -> Text(n.text, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
-                        Updates.Kind.ITEM -> Row { Text("•  "); Text(n.text, style = MaterialTheme.typography.bodyMedium) }
-                        Updates.Kind.TEXT -> Text(n.text, style = MaterialTheme.typography.bodyMedium)
+                InstallProgress(install)
+                if (!busy) {
+                    if (notes.isEmpty()) Text(stringResource(R.string.update_no_notes))
+                    notes.forEach { n ->
+                        when (n.kind) {
+                            Updates.Kind.HEADING -> Text(n.text, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+                            Updates.Kind.ITEM -> Row { Text("•  "); Text(n.text, style = MaterialTheme.typography.bodyMedium) }
+                            Updates.Kind.TEXT -> Text(n.text, style = MaterialTheme.typography.bodyMedium)
+                        }
                     }
+                    // для тех, кто ставит сам, и для релиза без APK
+                    if (release.apk != null) TextButton({ uri.openUri(release.page) }, Modifier.testTag("update-page")) { Text(stringResource(R.string.update_page)) }
                 }
             }
         },
-        confirmButton = { TextButton({ uri.openUri(release.page); onClose() }, Modifier.testTag("update-open")) { Text(stringResource(R.string.update_open)) } },
+        confirmButton = {
+            when {
+                busy -> if (install is UpdateInstall.State.Downloading) TextButton({ UpdateInstall.cancel() }, Modifier.testTag("update-cancel")) { Text(stringResource(R.string.cancel)) }
+                release.apk != null -> TextButton({ UpdateInstall.install(context, release) }, Modifier.testTag("update-install")) { Text(stringResource(R.string.update_install)) }
+                else -> TextButton({ uri.openUri(release.page); onClose() }, Modifier.testTag("update-open")) { Text(stringResource(R.string.update_open)) }
+            }
+        },
         dismissButton = {
-            Row {
-                TextButton(onSkip, Modifier.testTag("update-skip")) { Text(stringResource(R.string.update_skip)) }
-                TextButton(onLater) { Text(stringResource(R.string.update_later)) }
+            if (!busy) Row {
+                TextButton({ UpdateInstall.dismiss(); onSkip() }, Modifier.testTag("update-skip")) { Text(stringResource(R.string.update_skip)) }
+                TextButton({ UpdateInstall.dismiss(); onLater() }) { Text(stringResource(R.string.update_later)) }
             }
         },
     )

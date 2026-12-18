@@ -159,6 +159,11 @@ class MainActivity : ComponentActivity() {
         } else WatchService.setEnabled(this, on)
     }
 
+    override fun onResume() {
+        super.onResume()
+        UpdateInstall.resume(this) // вернулись из настройки «Установка приложений»
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
