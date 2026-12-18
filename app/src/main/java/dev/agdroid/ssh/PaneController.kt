@@ -140,8 +140,8 @@ class PaneController(
     }
 
     private fun renewPresence() {
-        val ok = runCatching { connection().questionPresence(pane.identity, viewer) }.getOrDefault(false)
-        if (ok) presenceOk = true // подтверждённую аренду не теряем из-за одной неудачи: у мака она живёт 30 с
+        // как iOS (QuestionPresence/PaneSession.acknowledged): ввод открыт, пока последний ответ мака держит метку
+        presenceOk = runCatching { connection().questionPresence(pane.identity, viewer) }.getOrDefault(false)
     }
 
     /** Агент в панели сейчас: подсказка из каталога или первая программа переднего плана на маке. */
