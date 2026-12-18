@@ -77,7 +77,7 @@ class WatchService : Service() {
             .build()
 
     private fun notify(h: Host, a: AlertRules.Alert) {
-        val title = "${h.name}: ${a.sessionName}"
+        val title = dev.agdroid.core.TextSymbols.plain("${h.name}: ${a.sessionName}")
         val text = when {
             a.questionId == null -> getString(R.string.alert_waiting)
             a.questionTitle != null -> getString(R.string.alert_question_title, a.questionTitle)

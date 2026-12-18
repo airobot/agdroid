@@ -86,7 +86,7 @@ fun QuestionCard(
 ) {
     val ask = PresentationAsk.of(question.ask)
     if (ask == null) {
-        AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.question_in, session)) },
+        AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.question_in, dev.agdroid.core.TextSymbols.plain(session))) },
             text = { Text(stringResource(R.string.question_cannot_show)) },
             confirmButton = { TextButton(onClick = onOpenSession) { Text(stringResource(R.string.open_session)) } },
             dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } })
@@ -106,7 +106,7 @@ fun QuestionCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val of = stringResource(R.string.step_of)
                     val left = countdown(question.expires, now)?.let { stringResource(R.string.time_left, it) }
-                    val head = listOfNotNull(session, ask.message?.let { stepLabel(it, of) }, left)
+                    val head = listOfNotNull(dev.agdroid.core.TextSymbols.plain(session), ask.message?.let { stepLabel(it, of) }, left)
                     Text(head.joinToString(" · "), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f))
                     TextButton(onClick = onOpenSession) { Text(stringResource(R.string.open_session)) }

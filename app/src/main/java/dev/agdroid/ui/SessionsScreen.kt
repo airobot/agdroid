@@ -421,7 +421,7 @@ private fun SessionItemRow(row: SessionRow.Item, needs: Boolean, group: Pair<Int
         Icon(sessionIcon(s), null, Modifier.size(20.dp), tint = (tint ?: MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = alpha))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            val name = listOfNotNull(row.place, row.parentName?.let { "$it › ${s.name}" } ?: s.name).joinToString(" · ")
+            val name = dev.agdroid.core.TextSymbols.plain(listOfNotNull(row.place, row.parentName?.let { "$it › ${s.name}" } ?: s.name).joinToString(" · "))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 16.sp, modifier = Modifier.weight(1f, fill = false),
                     color = (tint ?: MaterialTheme.colorScheme.onSurface).copy(alpha = alpha))
