@@ -222,14 +222,18 @@ class PresentStream(
 
     private fun send(line: String) = write(line)
 
+    // один поток на все кадры: мак принимает status.clear только после lead.report, ask.rejected — после отзыва лида
+    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "present-write").apply { isDaemon = true } }
+
     private fun write(line: String) {
         val o = out ?: return
-        thread(isDaemon = true) { runCatching { synchronized(o) { o.write((line + "\n").toByteArray()); o.flush() } } }
+        runCatching { writer.execute { runCatching { synchronized(o) { o.write((line + "\n").toByteArray()); o.flush() } } } }
     }
 
     override fun close() {
         if (closing) return
         closing = true
+        writer.shutdown() // уже поставленные кадры уйдут, новые — нет
         thread(name = "present-close", isDaemon = true) {
             leading = false
             val g = gen
