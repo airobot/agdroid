@@ -5,6 +5,7 @@ import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 
+import com.termux.terminal.KittyImages;
 import com.termux.terminal.TerminalBuffer;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalRow;
@@ -19,7 +20,8 @@ import com.termux.terminal.WcWidth;
  * Modified by the agdroid authors (2026): with {@link #sReadable} text too close to its background is raised to a
  * readable contrast ({@link ContrastFloor}); {@code render} can draw one extra row for history shown between rows;
  * symbols Android would draw as emoji or not at all are drawn as text shapes ({@link TextGlyphs}); web links are
- * underlined ({@link TerminalLinks}); {@link #mCursorHidden} hides the cursor.
+ * underlined ({@link TerminalLinks}); {@link #mCursorHidden} hides the cursor; kitty image placeholder cells show their
+ * image ({@link KittyImages}) instead of a glyph.
  */
 public final class TerminalRenderer {
 
@@ -103,6 +105,7 @@ public final class TerminalRenderer {
             final char[] line = lineObject.mText;
             final int charsUsedInLine = lineObject.getSpaceUsed();
 
+            int kittyCells = 0;
             long lastRunStyle = 0;
             boolean lastRunInsideCursor = false;
             boolean lastRunInsideSelection = false;
@@ -123,6 +126,12 @@ public final class TerminalRenderer {
                 final boolean insideSelection = column >= selx1 && column <= selx2;
                 long style = lineObject.getStyle(column);
                 if (!links.isEmpty() && linked(links, column, row)) style |= TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE;
+                final boolean kitty = codePoint == KittyImages.PLACEHOLDER;
+                if (kitty) {
+                    // the cell keeps its background; the image goes over it after the row
+                    kittyCell(kittyCells++, column, style, line, currentCharIndex + charsForCodePoint, charsUsedInLine);
+                    style = (style & ~0b111111111L) | TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE; // the low bits are the effects
+                }
 
                 // Check if the measured text width for this code point is not the same as that expected by wcwidth().
                 // This could happen for some fonts which are not truly monospace, or for more exotic characters such as
@@ -130,7 +139,7 @@ public final class TerminalRenderer {
                 // If this is detected, we draw this code point scaled to match what wcwidth() expects.
                 final float measuredCodePointWidth = (codePoint < asciiMeasures.length) ? asciiMeasures[codePoint] : mTextPaint.measureText(line,
                     currentCharIndex, charsForCodePoint);
-                final boolean fontWidthMismatch = Math.abs(measuredCodePointWidth / mFontWidth - codePointWcWidth) > 0.01;
+                final boolean fontWidthMismatch = !kitty && Math.abs(measuredCodePointWidth / mFontWidth - codePointWcWidth) > 0.01;
 
                 // a fill glyph runs apart from text of its style, so the text next to it can still be raised
                 final boolean fill = ContrastFloor.isFill(codePoint);
@@ -159,7 +168,7 @@ public final class TerminalRenderer {
                     lastRunFontWidthMismatch = fontWidthMismatch;
                     lastRunFill = fill;
                 }
-                measuredWidthForRun += measuredCodePointWidth;
+                measuredWidthForRun += kitty ? mFontWidth * codePointWcWidth : measuredCodePointWidth;
                 column += codePointWcWidth;
                 currentCharIndex += charsForCodePoint;
                 while (currentCharIndex < charsUsedInLine && WcWidth.width(line, currentCharIndex) <= 0) {
@@ -178,6 +187,75 @@ public final class TerminalRenderer {
             }
             drawTextRun(canvas, line, palette, heightOffset, lastRunStartColumn, columnWidthSinceLastRun, lastRunStartIndex, charsSinceLastRun,
                 measuredWidthForRun, cursorColor, cursorShape, lastRunStyle, reverseVideo || invertCursorTextColor || lastRunInsideSelection);
+            if (kittyCells > 0) drawImages(canvas, mEmulator.getKittyImages(), kittyCells, heightOffset);
+        }
+    }
+
+    // placeholder cells of the row being drawn: column, image id, row and column in the image (-1 when not written)
+    private int[] mKittyColumn = new int[0], mKittyId = new int[0], mKittyRow = new int[0], mKittyCol = new int[0];
+    private final android.graphics.Paint mImagePaint = new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG);
+    private final android.graphics.RectF mImageRect = new android.graphics.RectF();
+
+    private void kittyCell(int index, int column, long style, char[] line, int after, int end) {
+        if (index >= mKittyColumn.length) {
+            int size = Math.max(16, index * 2);
+            mKittyColumn = java.util.Arrays.copyOf(mKittyColumn, size);
+            mKittyId = java.util.Arrays.copyOf(mKittyId, size);
+            mKittyRow = java.util.Arrays.copyOf(mKittyRow, size);
+            mKittyCol = java.util.Arrays.copyOf(mKittyCol, size);
+        }
+        // the text color is the image id: 24-bit, or a 256-color index
+        int color = TextStyle.decodeForeColor(style);
+        int id = (color & 0xff000000) == 0xff000000 ? color & 0xffffff : (color >= 0 && color < 256 ? color : 0);
+        int[] marks = {-1, -1, -1};
+        for (int i = after, n = 0; i < end && n < 3; n++) {
+            int codePoint = Character.codePointAt(line, i);
+            int value = KittyImages.diacritic(codePoint);
+            if (value < 0) break;
+            marks[n] = value;
+            i += Character.charCount(codePoint);
+        }
+        // a third diacritic is the id's high byte
+        if (marks[2] >= 0) id |= marks[2] << 24;
+        mKittyColumn[index] = column;
+        mKittyId[index] = id;
+        mKittyRow[index] = marks[0];
+        mKittyCol[index] = marks[1];
+    }
+
+    private void drawImages(Canvas canvas, KittyImages images, int cells, float y) {
+        final float top = y - mFontLineSpacingAndAscent + mFontAscent;
+        final float cellHeight = y - top;
+        // a cell without its row or column carries on from the cell to its left (kitty's rule)
+        for (int i = 0; i < cells; i++) {
+            boolean follows = i > 0 && mKittyColumn[i] == mKittyColumn[i - 1] + 1 && mKittyId[i] == mKittyId[i - 1];
+            if (mKittyRow[i] < 0) mKittyRow[i] = follows ? mKittyRow[i - 1] : 0;
+            if (mKittyCol[i] < 0) mKittyCol[i] = follows ? mKittyCol[i - 1] + 1 : 0;
+        }
+        int start = 0;
+        while (start < cells) {
+            int id = mKittyId[start], imageRow = mKittyRow[start], imageCol = mKittyCol[start];
+            int end = start + 1;
+            while (end < cells && mKittyColumn[end] == mKittyColumn[end - 1] + 1 && mKittyId[end] == id
+                && mKittyRow[end] == imageRow && mKittyCol[end] == mKittyCol[end - 1] + 1) end++;
+            KittyImages.Image image = id == 0 ? null : images.get(id);
+            if (image != null && !image.bitmap.isRecycled()) {
+                int bw = image.bitmap.getWidth(), bh = image.bitmap.getHeight();
+                int columns = image.columns > 0 ? image.columns : (int) Math.ceil(bw / mFontWidth);
+                int rows = image.rows > 0 ? image.rows : (int) Math.ceil(bh / cellHeight);
+                // the image fits its grid of cells keeping its shape, centered, as kitty draws a placeholder placement
+                float boxLeft = (mKittyColumn[start] - imageCol) * mFontWidth, boxTop = top - imageRow * cellHeight;
+                float boxWidth = columns * mFontWidth, boxHeight = rows * cellHeight;
+                float scale = Math.min(boxWidth / bw, boxHeight / bh);
+                float width = bw * scale, height = bh * scale;
+                mImageRect.set(boxLeft + (boxWidth - width) / 2, boxTop + (boxHeight - height) / 2,
+                    boxLeft + (boxWidth + width) / 2, boxTop + (boxHeight + height) / 2);
+                canvas.save();
+                canvas.clipRect(mKittyColumn[start] * mFontWidth, top, (mKittyColumn[end - 1] + 1) * mFontWidth, y);
+                canvas.drawBitmap(image.bitmap, null, mImageRect, mImagePaint);
+                canvas.restore();
+            }
+            start = end;
         }
     }
 

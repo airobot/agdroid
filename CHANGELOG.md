@@ -8,6 +8,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ### Added
 - Swipe typing works in the terminal; the keyboard still does not autocorrect what you type there.
+- Images that a program shows in the terminal, such as Claude Code's, now appear on the phone instead of empty cells. Only images shown while the session is open on the phone appear: the Mac does not resend earlier ones.
 
 ### Changed
 - Text for the terminal opens as a panel over the terminal, in its colors, as in the iPhone app: the prompt stays in view while you type. Drag its handle to move it down to the keyboard; the app remembers where. Send now pastes the text and presses Enter a moment later; turn off "Send presses Enter" in Settings to get Insert instead. The system Back hides the panel and keeps what you typed.

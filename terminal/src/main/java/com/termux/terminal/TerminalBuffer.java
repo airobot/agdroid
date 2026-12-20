@@ -1,3 +1,7 @@
+/*
+ * Modified by the agdroid authors (2026) from Termux terminal-emulator v0.118.3 (Apache License 2.0):
+ * selected text has kitty image placeholder cells as blanks.
+ */
 package com.termux.terminal;
 
 import java.util.Arrays;
@@ -102,7 +106,7 @@ public final class TerminalBuffer {
             if ((!joinBackLines || !rowLineWrap) && (!joinFullLines || !lineFillsWidth)
                 && row < selY2 && row < mScreenRows - 1) builder.append('\n');
         }
-        return builder.toString();
+        return KittyImages.blankPlaceholders(builder.toString());
     }
 
     public String getWordAtLocation(int x, int y) {

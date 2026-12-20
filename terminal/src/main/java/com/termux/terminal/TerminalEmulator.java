@@ -1,6 +1,6 @@
 /*
  * Modified by the agdroid authors (2026) from Termux terminal-emulator v0.118.3 (Apache License 2.0):
- * kitty graphics placeholders (U+10EEEE and the diacritics after it) become blanks.
+ * kitty graphics commands in APC go to KittyImages, whose placeholder cells (U+10EEEE) the renderer draws as images.
  */
 package com.termux.terminal;
 
@@ -326,8 +326,12 @@ public final class TerminalEmulator {
         }
     }
 
-    private static final int KITTY_PLACEHOLDER = 0x10EEEE;
-    private boolean mInKittyPlaceholder;
+    /** Images a program sent with the kitty graphics protocol, drawn where its placeholder cells are. */
+    private final KittyImages mKittyImages = new KittyImages();
+
+    public KittyImages getKittyImages() {
+        return mKittyImages;
+    }
 
     public TerminalEmulator(TerminalOutput session, int columns, int rows, int cellWidthPixels, int cellHeightPixels, Integer transcriptRows, TerminalSessionClient client) {
         mSession = session;
@@ -1047,8 +1051,9 @@ public final class TerminalEmulator {
     private void doApc(int b) {
         if (b == 27) {
             continueSequence(ESC_APC_ESCAPE);
+        } else {
+            mKittyImages.apcByte(b);
         }
-        // Eat APC sequences silently for now.
     }
 
     /**
@@ -1057,8 +1062,11 @@ public final class TerminalEmulator {
     private void doApcEscape(int b) {
         if (b == '\\') {
             // A String Terminator (ST), ending the APC escape sequence.
+            mKittyImages.apcEnd();
             finishSequence();
         } else {
+            mKittyImages.apcByte(27);
+            mKittyImages.apcByte(b);
             // The Escape character was not the start of a String Terminator (ST),
             // but instead just data inside of the APC escape sequence.
             continueSequence(ESC_APC);
@@ -1493,6 +1501,7 @@ public final class TerminalEmulator {
                 setDecsetinternalBit(DECSET_BIT_APPLICATION_KEYPAD, false);
                 break;
             case '_': // APC - Application Program Command.
+                mKittyImages.apcStart();
                 continueSequence(ESC_APC);
                 break;
             default:
@@ -2350,16 +2359,6 @@ public final class TerminalEmulator {
      * @param codePoint The code point of the character to display
      */
     private void emitCodePoint(int codePoint) {
-        // a program that sees a kitty-capable terminal on the Mac draws images as placeholder cells; this view has no
-        // images, so the cells stay blank instead of showing the private-use glyph and its row/column diacritics
-        if (codePoint == KITTY_PLACEHOLDER) {
-            mInKittyPlaceholder = true;
-            codePoint = ' ';
-        } else if (mInKittyPlaceholder && WcWidth.width(codePoint) <= 0) {
-            return;
-        } else {
-            mInKittyPlaceholder = false;
-        }
         mLastEmittedCodePoint = codePoint;
         if (mUseLineDrawingUsesG0 ? mUseLineDrawingG0 : mUseLineDrawingG1) {
             // http://www.vt100.net/docs/vt102-ug/table5-15.html.
@@ -2541,6 +2540,7 @@ public final class TerminalEmulator {
 
     /** Reset terminal state so user can interact with it regardless of present state. */
     public void reset() {
+        mKittyImages.clear();
         setCursorStyle();
         mArgIndex = 0;
         mContinueSequence = false;
