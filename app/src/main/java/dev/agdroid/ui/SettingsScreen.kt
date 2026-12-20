@@ -85,6 +85,13 @@ fun SettingsScreen(onBack: () -> Unit, notifications: @Composable () -> Unit = {
                 enabled = size != TerminalFontSize.STANDARD, modifier = Modifier.padding(horizontal = 4.dp)) {
                 Text(stringResource(R.string.text_size_reset, TerminalFontSize.STANDARD.toInt()))
             }
+            // iOS SettingsView, раздел Compose (#1291)
+            SectionTitle(stringResource(R.string.compose_title))
+            var sends by remember { mutableStateOf(ComposePrefs.sends(ctx)) }
+            ListItem(modifier = Modifier.clickable { sends = !sends; ComposePrefs.setSends(ctx, sends) }.testTag("compose-sends"),
+                headlineContent = { Text(stringResource(R.string.compose_sends)) },
+                supportingContent = { Text(stringResource(R.string.compose_sends_sub)) },
+                trailingContent = { androidx.compose.material3.Switch(sends, { sends = it; ComposePrefs.setSends(ctx, it) }) })
             if (Build.VERSION.SDK_INT >= 33) {
                 SectionTitle(stringResource(R.string.settings_language))
                 val lm = ctx.getSystemService(LocaleManager::class.java)

@@ -1,6 +1,15 @@
 package dev.agdroid.ui
 
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.LaunchedEffect
 import com.termux.terminal.TerminalColors
@@ -132,9 +141,17 @@ fun TerminalChrome(
     overlay: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {},
     header: @Composable () -> Unit = {},
     actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
+    compose: ComposeState = remember { ComposeState() },
+    composeSends: Boolean = true,
+    composeColors: ComposeColors = ComposeColors(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.onSurface),
+    covered: Boolean = false,
     terminal: @Composable (Modifier) -> Unit,
 ) {
-    var composing by remember { mutableStateOf(false) }
+    val live = phase == PaneController.Phase.Live
+    // страница поверх терминала: её кнопки — выход из неё, панель уступает и хранит черновик (iOS ComposeSlot.yield)
+    LaunchedEffect(covered) { if (covered) compose.open = false }
+    // системный «Назад» прячет панель, но не стирает набранное: «Отмена» — явная кнопка рядом
+    androidx.activity.compose.BackHandler(compose.open) { compose.open = false }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -145,13 +162,14 @@ fun TerminalChrome(
                             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
-                navigationIcon = { onBack?.let { IconButton(onClick = it) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } } },
-                actions = actions,
+                // пока открыт «Текст», назад, страницы и команды ждут (iOS PaneView): всё набранное — для этой панели
+                navigationIcon = { if (!compose.open) onBack?.let { IconButton(onClick = it) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } } },
+                actions = { Waiting(compose.open) { Row(content = actions) } },
             )
         },
     ) { inner ->
         Column(Modifier.padding(inner).consumeWindowInsets(inner).imePadding().fillMaxSize()) {
-            header() // переключатель половин разделённой сессии
+            Waiting(compose.open) { header() } // переключатель половин разделённой сессии
             val label = phaseLabel(phase)?.get(LocalContext.current)
             if (label != null && phase != PaneController.Phase.Opening) {
                 Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
@@ -168,15 +186,169 @@ fun TerminalChrome(
                 LinearProgressIndicator(Modifier.fillMaxWidth().testTag("phase-progress"))
             }
             // пока ведёт мак — терминал притушен: смотреть можно, печатать нельзя
-            val dim = phase != PaneController.Phase.Live
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                terminal(Modifier.fillMaxSize().background(terminalBackground()).alpha(if (dim) 0.55f else 1f))
-                overlay() // страницы панели поверх терминала
+            val dim = !live
+            var keyBarHeight by remember { mutableStateOf(0) }
+            var panelHeight by remember { mutableStateOf(0) }
+            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(terminalBackground())) {
+                Column(Modifier.fillMaxSize()) {
+                    // сверху панель закрывает первые строки — терминал съезжает на место спрятанных клавиш; снизу — уходит
+                    // вверх, чтобы строка ввода осталась над панелью (iOS PaneView/TerminalHost.bottomCover)
+                    val shift = when {
+                        !compose.open -> 0f
+                        compose.atBottom -> -maxOf(0, panelHeight - keyBarHeight).toFloat()
+                        else -> keyBarHeight.toFloat()
+                    }
+                    Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer { translationY = shift }) {
+                        terminal(Modifier.fillMaxSize().background(terminalBackground()).alpha(if (dim) 0.55f else 1f))
+                        overlay() // страницы панели поверх терминала
+                    }
+                    // спрятана, а не убрана: без неё терминал вырос бы, и панель на маке поменяла бы размер
+                    val off = compose.open
+                    Box(Modifier.onSizeChanged { keyBarHeight = it.height }.alpha(if (off) 0f else 1f)
+                        .then(if (off) Modifier.clearAndSetSemantics {} else Modifier)) {
+                        if (off) KeyBar(ctrl, {}, {}, onPaste = {}, onCompose = {}, onKeyboard = {})
+                        else KeyBar(ctrl, onKey, onCtrl, onPaste = onPaste, onCompose = { compose.open = true }, onKeyboard = onKeyboard)
+                    }
+                }
+                if (compose.open) {
+                    // касание терминала под панелью не должно ни печатать, ни прокручивать
+                    Box(Modifier.matchParentSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } })
+                    ComposePanel(
+                        compose, colors = composeColors, sends = composeSends,
+                        reason = if (live) null else stringResource(R.string.compose_paused),
+                        enabled = live && compose.text.isNotEmpty(),
+                        travel = { room -> maxOf(0, room - panelHeight) },
+                        modifier = Modifier.align(if (compose.atBottom) Alignment.BottomCenter else Alignment.TopCenter)
+                            .padding(8.dp).onSizeChanged { panelHeight = it.height },
+                        onSubmit = { onCompose(compose.text, composeSends); compose.text = ""; compose.open = false },
+                    )
+                }
             }
-            KeyBar(ctrl, onKey, onCtrl, onPaste = onPaste, onCompose = { composing = true }, onKeyboard = onKeyboard)
         }
     }
-    if (composing) ComposeDialog(onDismiss = { composing = false }, onDone = { text, send -> composing = false; onCompose(text, send) })
+}
+
+/** Что набрано в «Тексте» и где панель; черновик живёт, пока открыт терминал этой сессии. */
+class ComposeState(atBottom: Boolean = false) {
+    var open by mutableStateOf(false)
+    var text by mutableStateOf("")
+    var atBottom by mutableStateOf(atBottom)
+}
+
+/** Цвета терминала для панели «Текст»: она выглядит его частью (iOS ComposePanel). */
+data class ComposeColors(val background: Color, val foreground: Color)
+
+/** Недоступное, пока открыт «Текст»: видно притушенным, касания не проходят. */
+@Composable
+private fun Waiting(on: Boolean, content: @Composable () -> Unit) {
+    Box(Modifier.alpha(if (on) 0.38f else 1f)) {
+        content()
+        if (on) Box(Modifier.matchParentSize().clearAndSetSemantics {}.pointerInput(Unit) {
+            awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } }
+        })
+    }
+}
+
+/**
+ * «Текст» как в iOS ComposePanel (#1291, #1295): панель над терминалом в его цветах и моноширинным шрифтом, так что
+ * строка ввода видна между ней и клавиатурой. Под текстом «Отмена», ручка и «Отправить» (или «Вставить», если в
+ * настройках выключено «Отправить нажимает Enter»). Ручкой панель переносится между верхом и низом, место запоминается.
+ */
+@Composable
+private fun ComposePanel(
+    state: ComposeState,
+    colors: ComposeColors,
+    sends: Boolean,
+    reason: String?,
+    enabled: Boolean,
+    travel: (room: Int) -> Int,
+    modifier: Modifier,
+    onSubmit: () -> Unit,
+) {
+    val context = LocalContext.current
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    var dragged by remember { mutableStateOf(0f) }
+    val slip = with(androidx.compose.ui.platform.LocalDensity.current) { 60.dp.toPx() }
+    var room by remember { mutableStateOf(0) }
+    val far = travel(room).toFloat()
+    val fg = colors.foreground
+    Box(Modifier.fillMaxSize().onSizeChanged { room = it.height }) {
+        Surface(
+            modifier = modifier.fillMaxWidth().graphicsLayer {
+                translationY = if (state.atBottom) dragged.coerceIn(-far, 0f) else dragged.coerceIn(0f, far)
+            }.testTag("compose-panel"),
+            color = colors.background, contentColor = fg, shape = RoundedCornerShape(12.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, fg.copy(alpha = 0.3f)),
+        ) {
+            Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 2.dp)) {
+                val style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace, color = fg)
+                // вернувшийся черновик дописывают: каретка в конце, а не в начале
+                var value by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(state.text, androidx.compose.ui.text.TextRange(state.text.length))) }
+                androidx.compose.foundation.text.BasicTextField(
+                    value, { value = it; state.text = it.text },
+                    textStyle = style,
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(fg),
+                    // как клавиатура терминала: ни автозамены, ни заглавной буквы — shell прочитает ровно набранное
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None, autoCorrectEnabled = false),
+                    modifier = Modifier.fillMaxWidth().padding(end = 8.dp).heightIn(min = 36.dp, max = 112.dp)
+                        .focusRequester(focus).testTag("compose-field"),
+                    decorationBox = { field ->
+                        Box {
+                            if (state.text.isEmpty()) Text(stringResource(R.string.compose_hint), style = style, color = fg.copy(alpha = 0.5f))
+                            field()
+                        }
+                    },
+                )
+                if (reason != null) Text(reason, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = fg.copy(alpha = 0.6f), modifier = Modifier.padding(top = 4.dp).testTag("compose-reason"))
+                androidx.compose.material3.HorizontalDivider(Modifier.padding(top = 6.dp, end = 8.dp), color = fg.copy(alpha = 0.3f))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val buttons = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = fg, disabledContentColor = fg.copy(alpha = 0.38f))
+                    TextButton(onClick = { state.text = ""; state.open = false }, colors = buttons,
+                        modifier = Modifier.testTag("compose-cancel")) { Text(stringResource(R.string.cancel), fontFamily = FontFamily.Monospace) }
+                    // ручка заполняет промежуток между кнопками: перетаскивание не нажмёт ни одну из них
+                    val label = stringResource(if (state.atBottom) R.string.compose_move_up else R.string.compose_move_down)
+                    Box(Modifier.weight(1f).height(40.dp)
+                        .semantics { contentDescription = label; role = Role.Button }
+                        .clickable(onClickLabel = label, enabled = far > 0) { flip(context, state) }
+                        .draggable(rememberDraggableState { dragged += it }, Orientation.Vertical, enabled = far > 0,
+                            onDragStopped = {
+                                // короткий сдвиг — промах; где места мало, хватает половины пути
+                                val moved = if (state.atBottom) -dragged else dragged
+                                if (moved > minOf(slip, far / 2)) flip(context, state)
+                                dragged = 0f
+                            })
+                        .testTag("compose-grip"),
+                        contentAlignment = Alignment.Center) {
+                        // ручка как у листов Material 3: 32 × 4 dp
+                        Box(Modifier.size(32.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(fg.copy(alpha = 0.4f)))
+                    }
+                    TextButton(onClick = onSubmit, enabled = enabled, colors = buttons, modifier = Modifier.testTag("compose-send")) {
+                        Text(stringResource(if (sends) R.string.btn_send else R.string.compose_insert),
+                            fontFamily = FontFamily.Monospace, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun flip(c: Context, state: ComposeState) {
+    state.atBottom = !state.atBottom
+    ComposePrefs.setAtBottom(c, state.atBottom)
+}
+
+/** Настройки «Текста» (iOS ComposeSends, ComposeAtBottom): общие для всех панелей. */
+object ComposePrefs {
+    private const val SENDS = "composeSends"
+    private const val AT_BOTTOM = "composeAtBottom"
+    private fun prefs(c: Context) = c.getSharedPreferences(FONT_PREFS, Context.MODE_PRIVATE)
+    fun sends(c: Context) = prefs(c).getBoolean(SENDS, true)
+    fun setSends(c: Context, on: Boolean) = prefs(c).edit().putBoolean(SENDS, on).apply()
+    fun atBottom(c: Context) = prefs(c).getBoolean(AT_BOTTOM, false)
+    fun setAtBottom(c: Context, on: Boolean) = prefs(c).edit().putBoolean(AT_BOTTOM, on).apply()
 }
 
 /**
@@ -247,30 +419,6 @@ private fun KeyCap(
     }
 }
 
-/** Окно ввода для диктовки и длинного текста: проверить перед отправкой, вставить без Enter или отправить. */
-@Composable
-private fun ComposeDialog(onDismiss: () -> Unit, onDone: (String, Boolean) -> Unit) {
-    var text by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        // как ComposeSheet в iOS: Cancel всегда под рукой, а набранное не теряется от случайного тапа мимо окна
-        properties = DialogProperties(dismissOnClickOutside = text.isEmpty()),
-        title = { Text(stringResource(R.string.compose_title)) },
-        text = {
-            OutlinedTextField(text, { text = it }, minLines = 3, maxLines = 8, modifier = Modifier.fillMaxWidth().testTag("compose-field"),
-                placeholder = { Text(stringResource(R.string.compose_hint)) })
-        },
-        confirmButton = { TextButton(enabled = text.isNotEmpty(), onClick = { onDone(text, true) }) { Text(stringResource(R.string.btn_send)) } },
-        // Material 3: отменяющее действие — текстовая кнопка слева от подтверждающих
-        dismissButton = {
-            Row {
-                TextButton(onClick = onDismiss, Modifier.testTag("compose-cancel")) { Text(stringResource(R.string.cancel)) }
-                TextButton(enabled = text.isNotEmpty(), onClick = { onDone(text, false) }) { Text(stringResource(R.string.compose_insert)) }
-            }
-        },
-    )
-}
-
 enum class TerminalKey(val label: String, val keyCode: Int = 0, val bytes: String? = null, val repeats: Boolean = false) {
     ESC("Esc", bytes = "\u001b"),
     TAB("Tab", bytes = "\t"),
@@ -327,8 +475,28 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
         }
     }
 
+    val compose = remember(controller) { ComposeState(atBottom = ComposePrefs.atBottom(context)) }
+    val scope = rememberCoroutineScope()
+    val sender = remember(session) {
+        dev.agdroid.core.ComposeSend(
+            paste = { session.emulator?.paste(it) }, // с bracketed paste, если программа его включила
+            enter = { session.write("\r".toByteArray(), 0, 1) },
+            later = { ms, action -> val job = scope.launch { delay(ms); action() }; { job.cancel() } },
+        )
+    }
+    // Enter после вставки уходит, только пока панель всё ещё ведёт телефон
+    LaunchedEffect(phase) { if (phase != PaneController.Phase.Live) sender.drop() }
+    // курсор терминала прячется, пока каретка — в «Тексте» (iOS #1295)
+    LaunchedEffect(compose.open) { holder[0]?.setCursorHidden(compose.open) }
+    val palette = TerminalColors.COLOR_SCHEME.mDefaultColors
+    val background = palette[com.termux.terminal.TextStyle.COLOR_INDEX_BACKGROUND]
+    // тот же порог читаемости, что у текста терминала
+    val foreground = com.termux.view.ContrastFloor.raise(palette[com.termux.terminal.TextStyle.COLOR_INDEX_FOREGROUND], background)
+
     TerminalChrome(
         title = title, phase = phase, ctrl = ctrl, subtitle = subtitle, onBack = onBack,
+        compose = compose, composeSends = ComposePrefs.sends(context), covered = covered,
+        composeColors = ComposeColors(Color(background), Color(foreground)),
         overlay = { if (stream != null) PaneOverlay(stream.pages) },
         header = header,
         actions = actions,
@@ -341,10 +509,7 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
             if (shown) imm.hideSoftInputFromWindow(view.windowToken, 0) else { view.requestFocus(); imm.showSoftInput(view, 0) }
         },
         onCtrl = { ctrl = !ctrl },
-        onCompose = { text, send ->
-            session.emulator?.paste(text) // с bracketed paste, если программа его включила
-            if (send) session.write("\r".toByteArray(), 0, 1)
-        },
+        onCompose = { text, send -> if (send) sender.send(text) else session.emulator?.paste(text) },
         onKey = { key ->
             val view = holder[0]
             when {

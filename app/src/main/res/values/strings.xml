@@ -143,6 +143,11 @@
     <string name="compose_title">Text for the terminal</string>
     <string name="compose_hint">Type or dictate</string>
     <string name="compose_insert">Insert</string>
+    <string name="compose_paused">Typing is paused on this pane.</string>
+    <string name="compose_move_down">Move the text panel down</string>
+    <string name="compose_move_up">Move the text panel up</string>
+    <string name="compose_sends">Send presses Enter</string>
+    <string name="compose_sends_sub">Turned off, Send becomes Insert: the text goes in at the cursor and waits for you to press Enter.</string>
     <string name="open_timeout">The session did not open in time</string>
     <string name="session_gone">The session is gone from the Mac</string>
     <string name="session_ended">The session ended</string>

@@ -13,5 +13,6 @@ Changes against the original:
 - `TerminalView` scrolls history by the pixel with the finger and a fling's glide, settling on a whole row, as agterm's iPhone app does; mouse wheel and arrow-key scrolling for programs stay whole-row.
 - `TerminalView` opens a web link written in the text on a tap (`TerminalLinks`, added; `TerminalViewClient.onOpenLink`) instead of showing the keyboard, and `TerminalRenderer` underlines such links. A link goes on over a wrapped row, and over the next row when it reaches the right edge, as Claude Code breaks long links itself.
 - `TerminalView` tells the keyboard the field is plain text without suggestions when `TerminalViewClient.keyboardWords` says so (added), instead of Termux's password-like field: keyboards allow swipe typing there and still do not autocorrect, as the terminal of agterm's iPhone app does.
+- `TerminalView.setCursorHidden` (added) hides the cursor while the app's compose panel holds the caret, as agterm's iPhone app does.
 
 Each modified or added file says so in its header.

@@ -3,7 +3,7 @@
  * keyboard input sends composed letters at once (ComposingDiff) instead of waiting for a space;
  * history scrolls by the pixel with the finger and its glide, settling on a whole row (as agterm's iPhone app does);
  * a tap on a web link opens it (TerminalLinks) instead of the keyboard; with TerminalViewClient.keyboardWords the
- * keyboard gets a plain text field without suggestions, so swipe typing works.
+ * keyboard gets a plain text field without suggestions, so swipe typing works; setCursorHidden hides the cursor.
  */
 package com.termux.view;
 
@@ -1099,8 +1099,18 @@ public final class TerminalView extends View {
         }
     }
 
+    private boolean mCursorHidden;
+
+    /** Hides the cursor while another editor over the terminal, such as the app's compose panel, holds the caret. */
+    public void setCursorHidden(boolean hidden) {
+        if (mCursorHidden == hidden) return;
+        mCursorHidden = hidden;
+        invalidate();
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
+        if (mRenderer != null) mRenderer.mCursorHidden = mCursorHidden;
         if (mEmulator == null) {
             canvas.drawColor(0XFF000000);
         } else {

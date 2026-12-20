@@ -142,6 +142,11 @@
     <string name="compose_title">Текст в терминал</string>
     <string name="compose_hint">Наберите или надиктуйте</string>
     <string name="compose_insert">Вставить</string>
+    <string name="compose_paused">Печать на этой панели приостановлена.</string>
+    <string name="compose_move_down">Перенести панель текста вниз</string>
+    <string name="compose_move_up">Перенести панель текста вверх</string>
+    <string name="compose_sends">«Отправить» нажимает Enter</string>
+    <string name="compose_sends_sub">Если выключить, вместо «Отправить» будет «Вставить»: текст встанет у курсора и подождёт, пока вы нажмёте Enter.</string>
     <string name="open_timeout">Сессия не открылась вовремя</string>
     <string name="session_gone">Сессии на маке больше нет</string>
     <string name="session_ended">Сессия завершилась</string>

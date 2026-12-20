@@ -9,6 +9,9 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 ### Added
 - Swipe typing works in the terminal; the keyboard still does not autocorrect what you type there.
 
+### Changed
+- Text for the terminal opens as a panel over the terminal, in its colors, as in the iPhone app: the prompt stays in view while you type. Drag its handle to move it down to the keyboard; the app remembers where. Send now pastes the text and presses Enter a moment later; turn off "Send presses Enter" in Settings to get Insert instead. The system Back hides the panel and keeps what you typed.
+
 ## [0.4.2] - 2026-12-18
 
 ### Added

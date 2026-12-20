@@ -19,12 +19,15 @@ import com.termux.terminal.WcWidth;
  * Modified by the agdroid authors (2026): with {@link #sReadable} text too close to its background is raised to a
  * readable contrast ({@link ContrastFloor}); {@code render} can draw one extra row for history shown between rows;
  * symbols Android would draw as emoji or not at all are drawn as text shapes ({@link TextGlyphs}); web links are
- * underlined ({@link TerminalLinks}).
+ * underlined ({@link TerminalLinks}); {@link #mCursorHidden} hides the cursor.
  */
 public final class TerminalRenderer {
 
     /** Raise text that does not read on its background; set while the palette is the phone's own, not the program's. */
     public static volatile boolean sReadable = false;
+
+    /** Hides the cursor while another editor over the terminal holds the caret. */
+    boolean mCursorHidden;
 
     final int mTextSize;
     final Typeface mTypeface;
@@ -75,7 +78,7 @@ public final class TerminalRenderer {
         final int columns = mEmulator.mColumns;
         final int cursorCol = mEmulator.getCursorCol();
         final int cursorRow = mEmulator.getCursorRow();
-        final boolean cursorVisible = mEmulator.shouldCursorBeVisible();
+        final boolean cursorVisible = !mCursorHidden && mEmulator.shouldCursorBeVisible();
         final TerminalBuffer screen = mEmulator.getScreen();
         final int[] palette = mEmulator.mColors.mCurrentColors;
         final int cursorShape = mEmulator.getCursorStyle();

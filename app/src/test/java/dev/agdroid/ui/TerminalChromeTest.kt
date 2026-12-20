@@ -16,6 +16,9 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.platform.testTag
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.agdroid.ssh.PaneController
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -72,16 +75,26 @@ class TerminalChromeTest {
         assertEquals(1, takes)
     }
 
-    @Test fun composeInsertsWithoutEnterOrSends() {
-        show(PaneController.Phase.Live)
+    @Test fun composeSendsOrInsertsAndKeysWaitWhileOpen() {
+        var sends by mutableStateOf(true)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                TerminalChrome("agdroid-test", PaneController.Phase.Live, false, onTakeBack = {}, onKey = { keys += it }, onCtrl = {},
+                    onCompose = { t, send -> composed += t to send }, composeSends = sends) { Box(it.testTag("term")) }
+            }
+        }
         rule.onNodeWithContentDescription("Текст").performClick()
-        rule.onNodeWithText("Вставить").assertIsNotEnabled() // пустой текст не уходит
-        rule.onNodeWithTag("compose-field").performTextInput("привет, Claude")
-        rule.onNodeWithText("Вставить").performClick()
-        rule.onNodeWithContentDescription("Текст").performClick()
+        rule.onNodeWithText("Отправить").assertIsNotEnabled() // пустой текст не уходит
+        // пока панель открыта, клавиши под ней спрятаны и не печатают
+        rule.onNodeWithText("Esc").assertDoesNotExist()
         rule.onNodeWithTag("compose-field").performTextInput("да")
         rule.onNodeWithText("Отправить").performClick()
-        assertEquals(listOf("привет, Claude" to false, "да" to true), composed)
+        sends = false
+        rule.onNodeWithContentDescription("Текст").performClick()
+        rule.onNodeWithTag("compose-field").performTextInput("привет, Claude")
+        rule.onNodeWithText("Вставить").performClick()
+        assertEquals(listOf("да" to true, "привет, Claude" to false), composed)
+        assertEquals(emptyList<TerminalKey>(), keys)
     }
 
     @Test fun arrowsAreTappable() {
