@@ -318,4 +318,24 @@ class PresentStreamTest {
         mac.presentOut!!("""{"gen":7,"kind":"hud","rev":${rev++}}""")
         hud { it == null }
     }
+
+    /** Метка «ждёт»/«готово» на маке гаснет от ввода с телефона: без status.clear мак о нём не знает. */
+    @Test fun leadingAndTypingTellTheMacOncePerReasonUntilTheStatusChanges() {
+        val s = leading()
+        mac.awaitPresent { it == """{"gen":7,"kind":"status.clear","rev":0,"status":{"reason":"select"}}""" }
+        fun reasons(): List<String> {
+            Thread.sleep(300)
+            return generateSequence { mac.presentReceived.poll() }.filter { "status.clear" in it }
+                .map { Regex("\"reason\":\"(\\w+)\"").find(it)!!.groupValues[1] }.toList()
+        }
+        s.typed("a".toByteArray()); s.typed("b".toByteArray()); s.typed(byteArrayOf(0x0D))
+        s.typed(byteArrayOf(0x03)); s.typed(byteArrayOf(0x03))
+        // кадры уходят каждый своим потоком (PresentStream.write): порядок не проверяем
+        assertEquals(listOf("interrupt", "interrupt", "key", "submit"), reasons().sorted())
+        // новый статус от мака: ввод снова может его снять
+        send("status", """"status":{"blink":false,"pane":"$pane","status":"blocked"}""")
+        runBlocking { withTimeout(5000) { s.status.first { it?.status == "blocked" } } }
+        s.typed("c".toByteArray())
+        assertEquals(listOf("key"), reasons())
+    }
 }

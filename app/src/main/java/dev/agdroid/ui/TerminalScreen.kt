@@ -135,6 +135,8 @@ fun TerminalChrome(
     onCtrl: () -> Unit,
     onCompose: (text: String, send: Boolean) -> Unit = { _, _ -> },
     subtitle: String? = null,
+    /** Статус агента для подзаголовка, пока панель на связи (iOS `PaneView.subtitle`); null — показать состояние связи. */
+    agentStatus: Int? = null,
     onBack: (() -> Unit)? = null,
     onPaste: () -> Unit = {},
     onKeyboard: () -> Unit = {},
@@ -158,7 +160,7 @@ fun TerminalChrome(
                 title = {
                     Column {
                         Text(dev.agdroid.core.TextSymbols.plain(title), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(listOfNotNull(subtitle, stringResource(phaseShort(phase))).joinToString(" · "),
+                        Text(listOfNotNull(subtitle, stringResource(agentStatus?.takeIf { phase == PaneController.Phase.Live } ?: phaseShort(phase))).joinToString(" · "),
                             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
@@ -451,9 +453,25 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
     val zoomable = androidx.compose.runtime.rememberUpdatedState(phase == PaneController.Phase.Live && !askShown)
     // поток событий сессии: мак узнаёт, что панель ведёт телефон, и шлёт сюда вопросы и страницы
     if (stream != null) {
-        DisposableEffect(stream) { stream.start(); onDispose { stream.close() } }
+        DisposableEffect(stream) {
+            controller.onTyped = stream::typed
+            stream.start()
+            onDispose { controller.onTyped = null; stream.close() }
+        }
         LaunchedEffect(stream, phase) { stream.setLeading(phase == PaneController.Phase.Live) }
         AskDialog(stream)
+    }
+    // статус агента, как в подзаголовке iPhone: пока поток событий жив; без статуса — idle
+    val link = stream?.link?.collectAsState()?.value
+    val status = stream?.status?.collectAsState()?.value
+    val agentStatus = if (link != dev.agdroid.ssh.PresentStream.Link.LIVE) null else when {
+        status?.pane == "scratch" -> R.string.status_in_scratch
+        else -> when (status?.status) {
+            "active" -> R.string.status_active
+            "completed" -> R.string.status_completed
+            "blocked" -> R.string.status_blocked
+            else -> R.string.status_idle
+        }
     }
     // картинка из терминала на весь экран; закрылась — клавиатура не возвращается сама, как и после ссылки
     var viewed by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
@@ -497,7 +515,7 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
     val foreground = com.termux.view.ContrastFloor.raise(palette[com.termux.terminal.TextStyle.COLOR_INDEX_FOREGROUND], background)
 
     TerminalChrome(
-        title = title, phase = phase, ctrl = ctrl, subtitle = subtitle, onBack = onBack,
+        title = title, phase = phase, ctrl = ctrl, subtitle = subtitle, onBack = onBack, agentStatus = agentStatus,
         compose = compose, composeSends = ComposePrefs.sends(context), covered = covered,
         composeColors = ComposeColors(Color(background), Color(foreground)),
         overlay = {

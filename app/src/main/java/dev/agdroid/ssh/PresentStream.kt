@@ -40,6 +40,11 @@ class PresentStream(
     /** Панель HUD мака над этой панелью (как iPhone, `PaneSession.hud`): пока поток жив, ведёт телефон или нет. */
     private val _hud = MutableStateFlow<dev.agdroid.core.Hud?>(null)
     val hud: StateFlow<dev.agdroid.core.Hud?> = _hud
+    /** Статус агента сессии, как его шлёт мак (iOS `PaneSession.status`). */
+    private val _status = MutableStateFlow<Presentation.Status?>(null)
+    val status: StateFlow<Presentation.Status?> = _status
+    /** Причины `status.clear`, уже отправленные за это открытие; новый статус снова разрешает все, кроме select. */
+    private val cleared = mutableSetOf<String>()
     /** Страницы панели: слоты, состояние для мака, команды мака. */
     val pages = PanePages(connect, ::send)
 
@@ -94,6 +99,7 @@ class PresentStream(
             pages.takeDown() // мак сам разберётся по уходу зрителя
             dropAsk(refuse = false)
             _hud.value = null
+            _status.value = null
             if (closing || _link.value == Link.NEEDS_UPDATE || _link.value == Link.ENDED) return
             if (_link.value == Link.LIVE) fails = 0
             _link.value = Link.CONNECTING
@@ -125,7 +131,8 @@ class PresentStream(
             is Frame.Ended -> { _link.value = Link.ENDED; pages.takeDown(); dropAsk(refuse = false); _hud.value = null; return true }
             // remaining 0 — время мака уже вышло; свой таймер на остаток держит экран
             is Frame.HudShown -> _hud.value = f.hud?.takeIf { it.over(pane) && it.remaining != 0.0 }
-            is Frame.Snapshot -> _hud.value = f.hud?.takeIf { it.over(pane) && it.remaining != 0.0 }
+            is Frame.Snapshot -> { _hud.value = f.hud?.takeIf { it.over(pane) && it.remaining != 0.0 }; status(f.status) }
+            is Frame.StatusShown -> status(f.status)
             is Frame.AskRequest -> {
                 val a = f.ask
                 if (!leading || (a.pane != null && !a.pane.equals(pane, true)) || a.buttons.isEmpty()) {
@@ -143,6 +150,29 @@ class PresentStream(
             is Frame.Other -> {}
         }
         return false
+    }
+
+    private fun status(next: Presentation.Status?) {
+        if (next != _status.value) synchronized(cleared) { cleared.retainAll(setOf("select")) }
+        _status.value = next
+    }
+
+    /**
+     * Ввод с телефона (iOS `PaneSession.typed`): Ctrl+C — interrupt каждый раз, Enter — submit, остальное — key,
+     * каждая причина один раз на открытие. Мак сам решает по своему правилу, гаснет ли метка.
+     */
+    fun typed(bytes: ByteArray) = clearStatus(when {
+        bytes.size == 1 && bytes[0] == 0x03.toByte() -> "interrupt"
+        bytes.size == 1 && bytes[0] == 0x0D.toByte() -> "submit"
+        else -> "key"
+    })
+
+    private fun clearStatus(reason: String) {
+        if (!leading) return
+        val g = gen ?: return
+        if (reason != "interrupt" && !synchronized(cleared) { cleared.add(reason) }) return
+        // select — про всю сессию, остальное — про эту панель
+        write(Presentation.statusClear(g, reason, pane.takeIf { reason != "select" }))
     }
 
     /** Телефон стал (или перестал быть) ведущим панели: отчёт маку; потеря лида — отказ от вопроса и снятие страниц. */
@@ -164,6 +194,8 @@ class PresentStream(
             reported = leaders
         }
         write(Presentation.leadReport(g, leaders))
+        // панель готова к вводу с телефона: как iPhone на becameReady
+        if (leading) clearStatus("select")
     }
 
     /** Ответ (кнопка и форма, уже проверенные по правилам хоста); после него карточка ждёт ask.dismiss. */

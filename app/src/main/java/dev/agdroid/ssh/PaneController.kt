@@ -97,10 +97,15 @@ class PaneController(
         }
     }
 
+    /** Ввод, ушедший маку: поток презентации говорит маку, что метку, может быть, пора снять. */
+    @Volatile var onTyped: ((ByteArray) -> Unit)? = null
+
     override fun write(data: ByteArray, offset: Int, count: Int) {
         if (_state.value != Phase.Live) return // ввод не-лидера демон всё равно выбросит
         if (!presenceOk) return
-        writeRaw(data.copyOfRange(offset, offset + count))
+        val bytes = data.copyOfRange(offset, offset + count)
+        writeRaw(bytes)
+        onTyped?.invoke(bytes)
     }
 
     /** Сеть только не из главного потока (Android запрещает): ввод идёт через свою очередь. */

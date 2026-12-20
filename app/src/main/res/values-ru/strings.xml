@@ -82,6 +82,8 @@
     <string name="status_blocked">ждёт</string>
     <string name="status_completed">готово</string>
     <string name="status_active">идёт</string>
+    <string name="status_idle">простаивает</string>
+    <string name="status_in_scratch">в скретче, откройте на маке</string>
     <string name="status_ended">завершена</string>
     <string name="claude_question">Вопрос Claude</string>
     <string name="no_pane">У сессии нет панели, к которой можно подключиться</string>

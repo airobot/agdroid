@@ -83,6 +83,8 @@
     <string name="status_blocked">waiting</string>
     <string name="status_completed">done</string>
     <string name="status_active">working</string>
+    <string name="status_idle">idle</string>
+    <string name="status_in_scratch">in scratch, open on the host</string>
     <string name="status_ended">ended</string>
     <string name="claude_question">Claude question</string>
     <string name="no_pane">The session has no pane to connect to</string>

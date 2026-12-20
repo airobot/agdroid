@@ -32,7 +32,7 @@ object Presentation {
      * markdown, текстом, документом и PDF, логи и текстовые действия (поиск, перенос, diff, JSON Lines), ссылки markdown,
      * проброс dev-сервера. `page.accept` — как у iPhone: страницу с `acceptFiles` берём, файлы в неё не пускаем (FILE_GUARD).
      */
-    val PHONE_KINDS = listOf("lead.report", "offer.id", "ended", "asks.only", "ask.form", "ask.other", "pending.snapshot", "page.content", "page.document", "page.pdf", "page.text", "page.links", "page.forward", "page.files", "page.expand", "page.accept") + PAGE_KINDS
+    val PHONE_KINDS = listOf("status", "status.clear", "lead.report", "offer.id", "ended", "asks.only", "ask.form", "ask.other", "pending.snapshot", "page.content", "page.document", "page.pdf", "page.text", "page.links", "page.forward", "page.files", "page.expand", "page.accept") + PAGE_KINDS
 
     fun cmd(session: String) = "zmx present ${Remote.shQuote(session)}"
 
@@ -48,6 +48,14 @@ object Presentation {
     }
 
     fun ack(gen: Int) = frame("ack", gen)
+
+    /** Телефон увидел то, что может снять метку мака (iOS `PaneSession.clearStatus`); снимать ли, решает правило мака. */
+    fun statusClear(gen: Int, reason: String, pane: String?) = frame("status.clear", gen) {
+        putJsonObject("status") { pane?.let { put("pane", it) }; put("reason", reason) }
+    }
+
+    /** Статус агента сессии (`PresentationStatus`): idle, active, completed, blocked; [pane] — `scratch` или id. */
+    data class Status(val status: String, val blink: Boolean, val color: String?, val shape: String?, val pane: String?, val changedAt: Double?)
 
     /** Полный набор панелей, которые ведёт телефон; каждый отчёт заменяет прошлый (02 §2.6). */
     fun leadReport(gen: Int, leaders: List<String>) = frame("lead.report", gen) {
@@ -141,8 +149,9 @@ object Presentation {
         data class Command(override val gen: Int, override val rev: Int, val command: PageCommand) : Frame
         /** Панель HUD сессии; [hud] null — мак её снял. */
         data class HudShown(override val gen: Int, override val rev: Int, val hud: Hud?) : Frame
-        /** Снапшот: из него телефону нужен только HUD (нет поля — панели нет). */
-        data class Snapshot(override val gen: Int, override val rev: Int, val hud: Hud?) : Frame
+        /** Снапшот: из него телефону нужны HUD и статус (нет поля — нет и их). */
+        data class Snapshot(override val gen: Int, override val rev: Int, val hud: Hud?, val status: Status?) : Frame
+        data class StatusShown(override val gen: Int, override val rev: Int, val status: Status?) : Frame
         /** status, notify… — телефону пока не нужны. */
         data class Other(override val gen: Int, override val rev: Int, val kind: String) : Frame
         /** Кусок пачки уже открытой работы (agterm-server, 02 §1.4): base64 части JSON-массива кадров. */
@@ -178,7 +187,8 @@ object Presentation {
             "pending.chunk" -> o.o("pending")?.let { p -> p.i("index")?.let { i -> p.s("data")?.let { Frame.PendingChunk(gen, rev, i, it) } } } ?: Frame.Other(gen, rev, kind)
             "pending.commit" -> Frame.PendingCommit(gen, rev)
             "hud" -> Frame.HudShown(gen, rev, o.o("hud")?.let(::hud))
-            "snapshot" -> Frame.Snapshot(gen, rev, o.o("snapshot")?.o("hud")?.let(::hud))
+            "snapshot" -> o.o("snapshot").let { s -> Frame.Snapshot(gen, rev, s?.o("hud")?.let(::hud), s?.o("status")?.let(::status)) }
+            "status" -> Frame.StatusShown(gen, rev, o.o("status")?.let(::status))
             else -> Frame.Other(gen, rev, kind)
         }
     }
@@ -210,6 +220,12 @@ object Presentation {
         }
 
         private companion object { const val MAX_BATCH = 8 * 1024 * 1024 }
+    }
+
+    private fun status(s: JsonObject): Status? {
+        val status = s.s("status") ?: return null
+        return Status(status, (s["blink"] as? JsonPrimitive)?.booleanOrNull == true, s.s("color"), s.s("shape"), s.s("pane"),
+            (s["changedAt"] as? JsonPrimitive)?.doubleOrNull)
     }
 
     /** HUD без текста не разобрался: такой кадр снимает панель, а не рисует пустую. */
