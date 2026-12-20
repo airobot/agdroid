@@ -3,7 +3,9 @@ package dev.agdroid.core
 /** Строки списка сессий для экрана (docs/protocol/01 §2.11). */
 sealed interface SessionRow {
     enum class Kind { NEEDS_YOU, WINDOW, WORKSPACE, SNOOZED }
-    data class Header(val title: String, val kind: Kind = Kind.WORKSPACE, val tint: String? = null) : SessionRow
+    /** У заголовка окна [key] — id окна, [worst] — худший статус его сессий (iOS SessionsView `WindowHeader`). */
+    data class Header(val title: String, val kind: Kind = Kind.WORKSPACE, val tint: String? = null,
+                      val key: String? = null, val worst: CatalogStatus? = null) : SessionRow
     /**
      * [parentName] показывается перед именем у строки, стоящей отдельно от родителя («Ждут вас», фильтр Flagged);
      * [companionOf] — имя родителя компаньона, где бы родитель ни стоял (iOS `SessionList.Row.companionOf`).
@@ -42,7 +44,7 @@ object SessionList {
             val snooze = snoozes.getValue(win.id)
             fun item(s: CatalogSession, w: CatalogWorkspace, indent: Int) =
                 SessionRow.Item(s, w.name, win.id, indent, companionOf = s.parent?.let { names[it.uppercase()] }, snooze = snooze.of(s.id))
-            if (manyWindows) rows += SessionRow.Header(win.name, SessionRow.Kind.WINDOW)
+            if (manyWindows) rows += SessionRow.Header(win.name, SessionRow.Kind.WINDOW, key = win.id, worst = worst(listOf(snap), now))
             val ordered = snap.workspaces.sortedBy { if (it.root == true) 0 else 1 }
             for (w0 in ordered) {
                 val w = w0.copy(sessions = w0.sessions.filter { !snooze.isHidden(it.id) })

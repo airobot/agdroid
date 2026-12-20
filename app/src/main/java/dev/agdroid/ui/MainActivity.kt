@@ -588,6 +588,8 @@ class MainActivity : ComponentActivity() {
                 }
             },
             onNewSession = if (acting) ({ creating = true }) else null,
+            initialFolded = remember(host) { dev.agdroid.hosts.Folds.get(this@MainActivity, host) },
+            onFolded = { dev.agdroid.hosts.Folds.set(this@MainActivity, host, it) },
         )
         if (creating) NewSessionSheet(state.windows, onPick = { action, window -> creating = false; create(action, window) }, onDismiss = { creating = false })
         renaming?.let { row ->

@@ -92,6 +92,17 @@ class SessionsScreenTest {
         assertEquals(listOf(rows[0], rows[1]), visibleRows(rows, "Рел", setOf("Релизы")))
     }
 
+    // свёрнутое окно прячет свои папки, но не свою сессию в «Ждут вас»
+    @Test fun foldedWindowKeepsNeedsYou() {
+        val waiting = SessionRow.Item(blocked, "QA", "W2", 0)
+        val rows = listOf(
+            SessionRow.Header("", SessionRow.Kind.NEEDS_YOU), waiting,
+            SessionRow.Header("one", SessionRow.Kind.WINDOW, key = "W1"), SessionRow.Header("Релизы"), SessionRow.Item(done, "Релизы", "W1", 0),
+            SessionRow.Header("two", SessionRow.Kind.WINDOW, key = "W2"), SessionRow.Header("QA"), waiting,
+        )
+        assertEquals(listOf(rows[0], rows[1], rows[2], rows[3], rows[4], rows[5]), visibleRows(rows, "", setOf(windowFold("W2"))))
+    }
+
     @Test fun homeFolderIsNotShown() {
         assertEquals(null, folderOf("/Users/me"))
         assertEquals("agterm-android", folderOf("/Users/me/Documents/Projects/agterm-android"))

@@ -54,3 +54,10 @@ object LastSeen {
     fun get(context: Context, host: Host): Long? = prefs(context).getLong(host.streamKey, 0L).takeIf { it > 0 }
     fun mark(context: Context, host: Host, at: Long = System.currentTimeMillis()) = prefs(context).edit().putLong(host.streamKey, at).apply()
 }
+
+/** Свёрнутые окна и папки списка сессий хоста (iOS `HostSessions.saveFolds`). */
+object Folds {
+    private fun prefs(context: Context) = context.getSharedPreferences("folds", Context.MODE_PRIVATE)
+    fun get(context: Context, host: Host): Set<String> = prefs(context).getStringSet(host.streamKey, null)?.toSet() ?: emptySet()
+    fun set(context: Context, host: Host, folded: Set<String>) = prefs(context).edit().putStringSet(host.streamKey, folded).apply()
+}

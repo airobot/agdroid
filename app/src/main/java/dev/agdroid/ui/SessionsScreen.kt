@@ -139,18 +139,28 @@ fun SessionRow.Item.busyOrChanged(cutoff: Double): Boolean =
 /** Ключ в наборе свёрток: раздел «Усыплённые» раскрыт. */
 const val SNOOZED_OPEN = "\u0000snoozed-open"
 
+/** Ключ свёрнутого окна мака в наборе свёрток. */
+fun windowFold(id: String) = "\u0000window:$id"
+
 fun visibleRows(rows: List<SessionRow>, query: String, folded: Set<String>, cutoff: Double? = null, flagged: Boolean = false): List<SessionRow> {
     val searching = query.isNotBlank() || cutoff != null || flagged
     val out = mutableListOf<SessionRow>()
     var window: SessionRow.Header? = null
     var header: SessionRow.Header? = null
     var hidden = false
+    var windowFolded = false
     var section: SessionRow.Kind? = null
     for (r in rows) when (r) {
         is SessionRow.Header -> { section = r.kind; when {
-            r.kind == SessionRow.Kind.WINDOW -> { window = r; header = null; hidden = false }
+            // свёрнутое окно — один заголовок, его папки и сессии скрыты; поиск и фильтр окна не сворачивают, как в iOS
+            r.kind == SessionRow.Kind.WINDOW -> {
+                windowFolded = !searching && r.key != null && windowFold(r.key) in folded
+                if (windowFolded) { out += r; window = null } else window = r
+                header = null; hidden = false
+            }
+            windowFolded && r.kind == SessionRow.Kind.WORKSPACE -> {}
             // «Усыплённые» свёрнуты, пока их не раскрыли (iOS `snoozedFolded`); фильтр показывает их раскрытыми
-            r.kind == SessionRow.Kind.SNOOZED -> { window = null
+            r.kind == SessionRow.Kind.SNOOZED -> { window = null; windowFolded = false
                 if (!searching && SNOOZED_OPEN !in folded) { out += r; header = null; hidden = true } else { header = r; hidden = false } }
             !searching && r.kind == SessionRow.Kind.WORKSPACE && r.title in folded -> {
                 window?.let { out += it }; window = null
@@ -162,7 +172,7 @@ fun visibleRows(rows: List<SessionRow>, query: String, folded: Set<String>, cuto
             val needs = section == SessionRow.Kind.NEEDS_YOU
             val item = if (flagged && !needs) r.copy(indent = 0, parentName = r.companionOf) else r
             if (flagged && !needs && item.session.flagged != true) continue
-            if (hidden || !item.matches(query) || (cutoff != null && !item.busyOrChanged(cutoff))) continue
+            if (hidden || (windowFolded && !needs) || !item.matches(query) || (cutoff != null && !item.busyOrChanged(cutoff))) continue
             window?.let { out += it }; window = null
             header?.let { out += it }; header = null
             out += item
@@ -187,10 +197,13 @@ fun SessionsScreen(
     /** Срок ([preset]) или режим ([wake]) snooze строки; меняется snooze владельца (своей или родителя). */
     onSnooze: (SessionRow.Item, String?, dev.agdroid.core.SnoozeWake?) -> Unit = { _, _, _ -> },
     onNewSession: (() -> Unit)? = null,
+    /** Свёрнутые окна и папки хоста: живут между запусками, как в iOS (`HostSessions.foldedWindows`). */
+    initialFolded: Set<String> = emptySet(),
+    onFolded: (Set<String>) -> Unit = {},
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
-    var folded by rememberSaveable { mutableStateOf(setOf<String>()) }
+    var folded by rememberSaveable { mutableStateOf(initialFolded) }
     var menu by remember { mutableStateOf(false) }
     var filterMenu by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -301,10 +314,16 @@ fun SessionsScreen(
                 itemsIndexed(rows, key = { i, r -> rowKey(rows, i, r) }) { i, row ->
                     when (row) {
                         is SessionRow.Header -> {
-                            val key = if (row.kind == SessionRow.Kind.SNOOZED) SNOOZED_OPEN else row.title
+                            val key = when {
+                                row.kind == SessionRow.Kind.SNOOZED -> SNOOZED_OPEN
+                                row.kind == SessionRow.Kind.WINDOW && row.key != null -> windowFold(row.key)
+                                else -> row.title
+                            }
                             val isFolded = if (row.kind == SessionRow.Kind.SNOOZED) key !in folded else key in folded
-                            SectionHeader(row, isFolded, foldable = !(row.kind == SessionRow.Kind.SNOOZED && (query.isNotBlank() || cutoff != null || flaggedOnly))) {
+                            val narrowing = query.isNotBlank() || cutoff != null || flaggedOnly
+                            SectionHeader(row, isFolded, foldable = !(narrowing && row.kind != SessionRow.Kind.WORKSPACE), fresh = state.fresh) {
                                 folded = if (key in folded) folded - key else folded + key
+                                onFolded(folded - SNOOZED_OPEN)
                             }
                         }
                         is SessionRow.Item -> {
@@ -352,7 +371,7 @@ private fun sectionOf(rows: List<SessionRow>, index: Int): SessionRow.Header? =
     rows.subList(0, index + 1).lastOrNull { it is SessionRow.Header } as? SessionRow.Header
 
 @Composable
-private fun SectionHeader(h: SessionRow.Header, folded: Boolean, foldable: Boolean = true, onToggle: () -> Unit) {
+private fun SectionHeader(h: SessionRow.Header, folded: Boolean, foldable: Boolean = true, fresh: Boolean = true, onToggle: () -> Unit) {
     when (h.kind) {
         SessionRow.Kind.SNOOZED -> Row(
             Modifier.fillMaxWidth().clickable(enabled = foldable, onClick = onToggle).padding(start = 28.dp, end = 24.dp, top = 20.dp, bottom = 6.dp)
@@ -370,10 +389,22 @@ private fun SectionHeader(h: SessionRow.Header, folded: Boolean, foldable: Boole
             stringResource(R.string.needs_you).uppercase(), style = MaterialTheme.typography.labelLarge, color = StatusColors.blocked, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(start = 28.dp, top = 12.dp, bottom = 6.dp),
         )
-        SessionRow.Kind.WINDOW -> Text(
-            h.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 4.dp),
-        )
+        SessionRow.Kind.WINDOW -> Row(
+            Modifier.fillMaxWidth().clickable(enabled = foldable, onClick = onToggle).padding(start = 16.dp, end = 24.dp, top = 20.dp, bottom = 4.dp)
+                .testTag("window:${h.key}"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Text(h.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                // пока каталог не свежий, худший статус может быть устаревшим — не показываем (iOS `catalog.fresh`)
+                if (fresh) h.worst?.let { w ->
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.size(8.dp).background(statusColor(w), CircleShape))
+                }
+            }
+            if (foldable) Icon(Icons.Outlined.ExpandMore, stringResource(if (folded) R.string.expand else R.string.collapse),
+                Modifier.size(20.dp).rotate(if (folded) -90f else 0f), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         SessionRow.Kind.WORKSPACE -> Row(
             Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(start = 28.dp, end = 24.dp, top = 12.dp, bottom = 6.dp).testTag("workspace:${h.title}"),
             verticalAlignment = Alignment.CenterVertically,
