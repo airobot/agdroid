@@ -47,3 +47,10 @@ class HostStore(context: Context) : HostRegistry {
         prefs.edit().putString("hosts", json.encodeToString(all() - host)).apply()
     }
 }
+
+/** Когда хост последний раз был на связи (iOS `Host.lastSeen`): отдельно от [Host], чтобы смена не пересоздавала потоки. */
+object LastSeen {
+    private fun prefs(context: Context) = context.getSharedPreferences("last_seen", Context.MODE_PRIVATE)
+    fun get(context: Context, host: Host): Long? = prefs(context).getLong(host.streamKey, 0L).takeIf { it > 0 }
+    fun mark(context: Context, host: Host, at: Long = System.currentTimeMillis()) = prefs(context).edit().putLong(host.streamKey, at).apply()
+}

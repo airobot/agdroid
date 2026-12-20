@@ -4,6 +4,14 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.draw.alpha
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.background
+import dev.agdroid.hosts.LastSeen
+import dev.agdroid.core.SessionList
 import dev.agdroid.ssh.sessionAction
 import dev.agdroid.core.SessionAction
 import dev.agdroid.core.ActionReply
@@ -251,14 +259,7 @@ class MainActivity : ComponentActivity() {
                         Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 itemsIndexed(hosts, key = { _, it -> "${it.user}@${it.address}:${it.port}" }) { i, h ->
-                    ListItem(
-                        modifier = Modifier.groupedItem(i, hosts.size).clickable { onOpen(h) },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        leadingContent = { Icon(if (h.kind == "server") Icons.Outlined.Dns else Icons.Outlined.LaptopMac, null, Modifier.size(28.dp)) },
-                        headlineContent = { Text(h.name, fontWeight = FontWeight.SemiBold) },
-                        supportingContent = { Text("${stringResource(if (h.kind == "server") R.string.host_kind_server else R.string.host_kind_mac)} · ${h.user}@${h.address}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        trailingContent = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null) },
-                    )
+                    HostRow(h, Modifier.groupedItem(i, hosts.size)) { onOpen(h) }
                 }
                 if (hosts.isNotEmpty()) item {
                     Text(stringResource(R.string.hosts_footer),
@@ -266,6 +267,77 @@ class MainActivity : ComponentActivity() {
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+        }
+    }
+
+    /**
+     * Строка хоста (iOS HostsView.swift `HostRow`, `HostSummary`): как стоит связь, когда был на связи, число окон
+     * и худший статус. Держит тот же общий поток каталога, что экран сессий и фоновая служба.
+     */
+    @Composable
+    private fun HostRow(h: Host, modifier: Modifier, onOpen: () -> Unit) {
+        val stream = remember(h) {
+            CatalogHub.shared.acquire(h.streamKey) { HostConnection.open(h.address, h.port, h.user, HostCheck.Pinned(h.hostKey), DeviceKey.auth()) }
+        }
+        DisposableEffect(stream) { onDispose { CatalogHub.shared.release(h.streamKey, stream) } }
+        val state by stream.state.collectAsState()
+        SeenWhileLive(h, state.status)
+        val unreachable = state.status is CatalogStream.Status.Retrying
+        val muted = MaterialTheme.colorScheme.onSurfaceVariant
+        ListItem(
+            modifier = modifier.clickable(onClick = onOpen).alpha(if (unreachable) 0.5f else 1f).testTag("host:${h.name}"),
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            leadingContent = { Icon(if (h.kind == "server") Icons.Outlined.Dns else Icons.Outlined.LaptopMac, null, Modifier.size(28.dp)) },
+            headlineContent = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(h.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(if (h.kind == "server") R.string.host_kind_server else R.string.host_kind_mac),
+                        style = MaterialTheme.typography.labelSmall, color = muted)
+                }
+            },
+            supportingContent = {
+                when (val s = state.status) {
+                    CatalogStream.Status.Live -> Text(stringResource(R.string.sessions_connected))
+                    CatalogStream.Status.Connecting -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp)
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.sessions_connecting))
+                    }
+                    is CatalogStream.Status.Retrying -> {
+                        val now by produceState(System.currentTimeMillis()) { while (true) { kotlinx.coroutines.delay(30_000); value = System.currentTimeMillis() } }
+                        val ago = LastSeen.get(this@MainActivity, h)?.let {
+                            if (now - it < 60_000) stringResource(R.string.host_seen_now)
+                            else android.text.format.DateUtils.getRelativeTimeSpanString(it, now, android.text.format.DateUtils.MINUTE_IN_MILLIS,
+                                android.text.format.DateUtils.FORMAT_ABBREV_RELATIVE).toString()
+                        }
+                        Text(ago?.let { stringResource(R.string.host_unreachable_seen, it) } ?: stringResource(R.string.host_unreachable),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    is CatalogStream.Status.Refused -> Text(s.reason.get(this@MainActivity), color = StatusColors.blocked, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            },
+            trailingContent = {
+                if (state.status == CatalogStream.Status.Live) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag("host-summary")) {
+                    // число окон знает только мак; пока каталог не свежий, худший статус может быть неполным
+                    val windows = state.windows.size.takeIf { h.kind != "server" && it > 0 }
+                        ?.let { pluralStringResource(R.plurals.host_windows, it, it) }
+                    val text = listOfNotNull(windows, stringResource(R.string.host_incomplete).takeIf { !state.fresh }).joinToString(" · ")
+                    if (text.isNotEmpty()) Text(text, style = MaterialTheme.typography.labelMedium, color = muted)
+                    SessionList.worst(state.windows.map { it.second })?.let { w ->
+                        Spacer(Modifier.width(6.dp))
+                        Box(Modifier.size(8.dp).background(statusColor(w), CircleShape))
+                    }
+                }
+            },
+        )
+    }
+
+    /** Отметка «был на связи», пока поток живой: и при входе, и раз в минуту, чтобы после обрыва время было верным. */
+    @Composable
+    private fun SeenWhileLive(h: Host, status: CatalogStream.Status) {
+        LaunchedEffect(h, status == CatalogStream.Status.Live) {
+            while (status == CatalogStream.Status.Live) { LastSeen.mark(this@MainActivity, h); kotlinx.coroutines.delay(60_000) }
         }
     }
 
@@ -429,6 +501,7 @@ class MainActivity : ComponentActivity() {
         }
         DisposableEffect(stream) { onDispose { CatalogHub.shared.release(host.streamKey, stream) } }
         val state by stream.state.collectAsState()
+        SeenWhileLive(host, state.status)
         var confirmForget by remember { mutableStateOf(false) }
         var renamingHost by remember { mutableStateOf(false) }
         val context = LocalContext.current

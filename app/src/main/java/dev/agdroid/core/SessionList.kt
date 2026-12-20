@@ -69,8 +69,8 @@ object SessionList {
         return rows
     }
 
-    /** Худший статус среди всех сессий: для значка хоста; усыплённая, чьи уведомления мак держит, не в счёт. */
-    fun worstRank(windows: List<CatalogSnapshot>, now: Double = System.currentTimeMillis() / 1000.0) =
+    /** Худший статус среди всех сессий, для строки хоста (iOS `SessionList.worst`); усыплённая, чьи уведомления мак держит, не в счёт. */
+    fun worst(windows: List<CatalogSnapshot>, now: Double = System.currentTimeMillis() / 1000.0): CatalogStatus? =
         windows.flatMap { s -> val v = SnoozeVisibility(s, now); s.workspaces.flatMap { it.sessions }.filter { !v.holdsDelivery(it.id) } }
-            .filter { it.isLive }.minOfOrNull { it.rank } ?: 3
+            .filter { it.isLive }.mapNotNull { it.status }.filter { it.rank < 3 }.minByOrNull { it.rank }
 }

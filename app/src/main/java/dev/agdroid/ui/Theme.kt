@@ -125,6 +125,14 @@ object StatusColors {
     val ended = Color.Gray
 }
 
+/** Цвет метки статуса агента (iOS StatusMark.swift `color`): свой цвет мака, иначе по состоянию. */
+fun statusColor(s: dev.agdroid.core.CatalogStatus): Color = tintColor(s.color) ?: when (s.state) {
+    "blocked" -> StatusColors.blocked
+    "completed" -> StatusColors.completed
+    "active" -> StatusColors.active
+    else -> Color.Transparent
+}
+
 /** Оттенок agterm (`red`…`mint` или `#rrggbb`) в цвет; null — нет оттенка. */
 fun tintColor(tint: String?): Color? {
     if (tint.isNullOrBlank()) return null

@@ -311,4 +311,12 @@
     <string name="working_unsnoozing">Unsnoozing %1$s…</string>
     <string name="action_unanswered_snooze">%1$s did not answer. The snooze may have changed: check the list.</string>
     <string name="action_unanswered_unsnooze">%1$s did not answer. %2$s may still be snoozed: check the list.</string>
+    <string name="host_unreachable">not reachable</string>
+    <string name="host_unreachable_seen">not reachable · last seen %1$s</string>
+    <string name="host_incomplete">incomplete</string>
+    <plurals name="host_windows">
+        <item quantity="one">%1$d window</item>
+        <item quantity="other">%1$d windows</item>
+    </plurals>
+    <string name="host_seen_now">just now</string>
 </resources>

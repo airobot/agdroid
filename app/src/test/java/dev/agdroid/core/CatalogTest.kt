@@ -64,7 +64,7 @@ class CatalogTest {
         assertEquals(s.id, (rows[1] as SessionRow.Item).session.id)
         // session.changed не трогает панели
         assertEquals(s.panes, feed.snapshot(win)!!.workspaces.first { it.id == ws.id }.sessions.first { it.id == s.id }.panes)
-        assertEquals(0, SessionList.worstRank(listOf(feed.snapshot(win)!!)))
+        assertEquals("blocked", SessionList.worst(listOf(feed.snapshot(win)!!))?.state)
     }
 
     @Test fun gapAndForeignEpochResubscribe() {
@@ -164,6 +164,6 @@ class CatalogTest {
         assertEquals(setOf("HELD", "SHOWN", "KID"), snoozed.toSet())
         val alerts = AlertRules().update(rows.filterIsInstance<SessionRow.Item>(), away = true, nowMs = 0)
         assertEquals(setOf("SHOWN", "OVER"), alerts.map { it.sessionId }.toSet())
-        assertEquals(0, SessionList.worstRank(listOf(snap), now = 1000.0))
+        assertEquals("blocked", SessionList.worst(listOf(snap), now = 1000.0)?.state)
     }
 }

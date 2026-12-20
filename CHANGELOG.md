@@ -7,6 +7,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 ## [Unreleased]
 
 ### Added
+- The host list shows each host's connection as in the iPhone app: connected, connecting, or not reachable with when it was last seen, plus its window count and the most urgent session status.
 - Snooze, as in the iPhone app: long-press a session to snooze it (or its parent) for an hour up to a week and pick how it wakes. Snoozed sessions leave the list for a folded "Snoozed" section with their return time, stay out of "Needs you" and notifications, and opening one wakes it first.
 - Answering from the phone now clears the session's "waiting" or "done" mark on the Mac, as the iPhone app does: opening the pane, typing, Enter and Ctrl+C tell the Mac, and its reset rule decides.
 - The terminal's subtitle shows what the agent is doing (working, waiting, done, idle) while the pane is live, as in the iPhone app.

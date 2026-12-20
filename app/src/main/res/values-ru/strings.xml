@@ -310,4 +310,14 @@
     <string name="working_unsnoozing">Бужу «%1$s»…</string>
     <string name="action_unanswered_snooze">%1$s не ответил. Snooze мог измениться: проверьте список.</string>
     <string name="action_unanswered_unsnooze">%1$s не ответил. «%2$s», возможно, ещё спит: проверьте список.</string>
+    <string name="host_unreachable">недоступен</string>
+    <string name="host_unreachable_seen">недоступен · был на связи %1$s</string>
+    <string name="host_incomplete">неполный</string>
+    <plurals name="host_windows">
+        <item quantity="one">%1$d окно</item>
+        <item quantity="few">%1$d окна</item>
+        <item quantity="many">%1$d окон</item>
+        <item quantity="other">%1$d окна</item>
+    </plurals>
+    <string name="host_seen_now">только что</string>
 </resources>
