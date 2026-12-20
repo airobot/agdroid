@@ -7,6 +7,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 ## [Unreleased]
 
 ### Added
+- With the "busy or changed in the last 5/15/60 minutes" filter on, each session shows when its status changed, as in the iPhone app.
 - Status marks take the shape, color and blinking the Mac sets (`agtermctl session status --shape --color --blink`): star, bolt, bell, checkmark and the rest, as in the iPhone app.
 - When the Mac has several windows, each window heading shows the most urgent status of its sessions and folds with a tap, as in the iPhone app. Folded windows and folders stay folded the next time you open the app.
 - The host list shows each host's connection as in the iPhone app: connected, connecting, or not reachable with when it was last seen, plus its window count and the most urgent session status.

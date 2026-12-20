@@ -334,6 +334,7 @@ fun SessionsScreen(
                             SessionItem(row, needs, groups[i], onOpen, onQuestion, plainIcon = flaggedOnly && !needs,
                                 actions = rowActions(row), onAction = { onRowAction(it, row) },
                                 snoozedAt = if (section == SessionRow.Kind.SNOOZED) now / 1000.0 else null,
+                                changedSince = cutoff, nowMs = now,
                                 onSnooze = { preset, wake -> onSnooze(row, preset, wake) })
                         }
                     }
@@ -437,13 +438,15 @@ private fun sessionIcon(s: CatalogSession): ImageVector = when {
 @Composable
 private fun SessionItem(row: SessionRow.Item, needs: Boolean, group: Pair<Int, Int>, onOpen: (SessionRow.Item) -> Unit, onQuestion: (SessionRow.Item) -> Unit,
                         plainIcon: Boolean = false, actions: List<RowAction> = emptyList(), onAction: (RowAction) -> Unit = {},
-                        snoozedAt: Double? = null, onSnooze: (String?, dev.agdroid.core.SnoozeWake?) -> Unit = { _, _ -> }) {
+                        snoozedAt: Double? = null, onSnooze: (String?, dev.agdroid.core.SnoozeWake?) -> Unit = { _, _ -> },
+                        changedSince: Double? = null, nowMs: Long = 0) {
     var menu by remember { mutableStateOf(false) }
     // подменю: сроки snooze или режим пробуждения — на месте основного меню, как вложенное меню Material
     var sub by remember { mutableStateOf<RowAction?>(null) }
     val parent = row.snooze != null && !row.snooze.owner.equals(row.session.id, ignoreCase = true)
     Box {
-    SessionItemRow(row, needs, group, onOpen, onQuestion, plainIcon, onLongClick = if (actions.isEmpty()) null else ({ sub = null; menu = true }), snoozedAt = snoozedAt)
+    SessionItemRow(row, needs, group, onOpen, onQuestion, plainIcon, onLongClick = if (actions.isEmpty()) null else ({ sub = null; menu = true }), snoozedAt = snoozedAt,
+        changedSince = changedSince, nowMs = nowMs)
     // долгое нажатие: действия с сессией на маке (iOS contextMenu)
     DropdownMenu(menu, { menu = false }) {
         when (sub) {
@@ -518,7 +521,8 @@ private fun snoozeLine(s: dev.agdroid.core.RowSnooze, now: Double): String {
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun SessionItemRow(row: SessionRow.Item, needs: Boolean, group: Pair<Int, Int>, onOpen: (SessionRow.Item) -> Unit, onQuestion: (SessionRow.Item) -> Unit,
-                           plainIcon: Boolean, onLongClick: (() -> Unit)?, snoozedAt: Double? = null) {
+                           plainIcon: Boolean, onLongClick: (() -> Unit)?, snoozedAt: Double? = null,
+                           changedSince: Double? = null, nowMs: Long = 0) {
     val s = row.session
     val label = statusLabel(s)
     val enabled = s.openable || s.isPage || s.question != null
@@ -565,6 +569,15 @@ private fun SessionItemRow(row: SessionRow.Item, needs: Boolean, group: Pair<Int
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha))
                 }
             }
+        }
+        // под фильтром «за N минут» — когда сменился статус (iOS SessionsView `row.changed(since:)`)
+        s.statusSince?.takeIf { changedSince != null && it >= changedSince }?.let { since ->
+            val ms = (since * 1000).toLong()
+            Spacer(Modifier.width(8.dp))
+            Text(if (nowMs - ms < 60_000) stringResource(R.string.host_seen_now)
+                else android.text.format.DateUtils.getRelativeTimeSpanString(ms, nowMs, android.text.format.DateUtils.MINUTE_IN_MILLIS,
+                    android.text.format.DateUtils.FORMAT_ABBREV_RELATIVE).toString(),
+                fontSize = 12.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("changed:${s.id}"))
         }
         label?.let { (id, base) ->
             // цвет и форму метки задаёт мак (iOS StatusMark); вопрос без статуса и завершённая — точкой
