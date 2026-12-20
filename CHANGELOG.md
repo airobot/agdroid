@@ -6,6 +6,8 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-20
+
 ### Added
 - Swipe typing works in the terminal; the keyboard still does not autocorrect what you type there.
 - Images that a program shows in the terminal, such as Claude Code's, now appear on the phone instead of empty cells. Only images shown while the session is open on the phone appear: the Mac does not resend earlier ones.
