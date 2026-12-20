@@ -139,7 +139,11 @@ object Presentation {
         data class PageRequest(override val gen: Int, override val rev: Int, val pageId: String, val offer: Int?, val pane: String?, val page: PresentationPage?) : Frame
         data class PageClose(override val gen: Int, override val rev: Int, val page: String, val reason: String?) : Frame
         data class Command(override val gen: Int, override val rev: Int, val command: PageCommand) : Frame
-        /** snapshot, status, notify… — телефону пока не нужны. */
+        /** Панель HUD сессии; [hud] null — мак её снял. */
+        data class HudShown(override val gen: Int, override val rev: Int, val hud: Hud?) : Frame
+        /** Снапшот: из него телефону нужен только HUD (нет поля — панели нет). */
+        data class Snapshot(override val gen: Int, override val rev: Int, val hud: Hud?) : Frame
+        /** status, notify… — телефону пока не нужны. */
         data class Other(override val gen: Int, override val rev: Int, val kind: String) : Frame
         /** Кусок пачки уже открытой работы (agterm-server, 02 §1.4): base64 части JSON-массива кадров. */
         data class PendingChunk(override val gen: Int, override val rev: Int, val index: Int, val data: String) : Frame
@@ -173,6 +177,8 @@ object Presentation {
             } ?: Frame.Other(gen, rev, kind)
             "pending.chunk" -> o.o("pending")?.let { p -> p.i("index")?.let { i -> p.s("data")?.let { Frame.PendingChunk(gen, rev, i, it) } } } ?: Frame.Other(gen, rev, kind)
             "pending.commit" -> Frame.PendingCommit(gen, rev)
+            "hud" -> Frame.HudShown(gen, rev, o.o("hud")?.let(::hud))
+            "snapshot" -> Frame.Snapshot(gen, rev, o.o("snapshot")?.o("hud")?.let(::hud))
             else -> Frame.Other(gen, rev, kind)
         }
     }
@@ -204,6 +210,21 @@ object Presentation {
         }
 
         private companion object { const val MAX_BATCH = 8 * 1024 * 1024 }
+    }
+
+    /** HUD без текста не разобрался: такой кадр снимает панель, а не рисует пустую. */
+    private fun hud(h: JsonObject): Hud? {
+        val s = h.o("spec") ?: return null
+        val message = s.s("message") ?: return null
+        fun b(k: String) = (s[k] as? JsonPrimitive)?.booleanOrNull
+        fun d(k: String) = (s[k] as? JsonPrimitive)?.doubleOrNull
+        val spec = HudSpec(
+            message = message, detail = s.s("detail"), spinner = HudSpinner.of(s.s("spinner")),
+            backgroundColor = s.s("backgroundColor"), textColor = s.s("textColor"), sizePercent = s.i("sizePercent"),
+            position = HudPosition.of(s.s("position")), hideAfter = d("hideAfter"), markdown = b("markdown") ?: false,
+            fontSize = d("fontSize"), sticky = b("sticky") ?: false, frame = b("frame") ?: true,
+        )
+        return Hud(spec, h.s("pane"), h.i("generation") ?: 0, (h["remaining"] as? JsonPrimitive)?.doubleOrNull)
     }
 
     private fun ask(a: JsonObject): Ask? {

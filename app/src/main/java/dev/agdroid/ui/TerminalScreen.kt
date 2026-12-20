@@ -500,7 +500,12 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
         title = title, phase = phase, ctrl = ctrl, subtitle = subtitle, onBack = onBack,
         compose = compose, composeSends = ComposePrefs.sends(context), covered = covered,
         composeColors = ComposeColors(Color(background), Color(foreground)),
-        overlay = { if (stream != null) PaneOverlay(stream.pages) },
+        overlay = {
+            if (stream != null) {
+                PaneOverlay(stream.pages)
+                HudOverlay(stream, Color(background), Color(foreground)) // над страницами, как на маке
+            }
+        },
         header = header,
         actions = actions,
         onTakeBack = { controller.takeBack() },

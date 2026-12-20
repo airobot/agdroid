@@ -37,6 +37,9 @@ class PresentStream(
     /** Ответ отправлен: карточка пишет «Ответ отправлен» и ждёт, пока мак её снимет (ask.dismiss). */
     private val _sent = MutableStateFlow(false)
     val sent: StateFlow<Boolean> = _sent
+    /** Панель HUD мака над этой панелью (как iPhone, `PaneSession.hud`): пока поток жив, ведёт телефон или нет. */
+    private val _hud = MutableStateFlow<dev.agdroid.core.Hud?>(null)
+    val hud: StateFlow<dev.agdroid.core.Hud?> = _hud
     /** Страницы панели: слоты, состояние для мака, команды мака. */
     val pages = PanePages(connect, ::send)
 
@@ -90,6 +93,7 @@ class PresentStream(
             channel = null; out = null; gen = null
             pages.takeDown() // мак сам разберётся по уходу зрителя
             dropAsk(refuse = false)
+            _hud.value = null
             if (closing || _link.value == Link.NEEDS_UPDATE || _link.value == Link.ENDED) return
             if (_link.value == Link.LIVE) fails = 0
             _link.value = Link.CONNECTING
@@ -118,7 +122,10 @@ class PresentStream(
                 report()
             }
             is Frame.Ping -> write(Presentation.ack(f.gen))
-            is Frame.Ended -> { _link.value = Link.ENDED; pages.takeDown(); dropAsk(refuse = false); return true }
+            is Frame.Ended -> { _link.value = Link.ENDED; pages.takeDown(); dropAsk(refuse = false); _hud.value = null; return true }
+            // remaining 0 — время мака уже вышло; свой таймер на остаток держит экран
+            is Frame.HudShown -> _hud.value = f.hud?.takeIf { it.over(pane) && it.remaining != 0.0 }
+            is Frame.Snapshot -> _hud.value = f.hud?.takeIf { it.over(pane) && it.remaining != 0.0 }
             is Frame.AskRequest -> {
                 val a = f.ask
                 if (!leading || (a.pane != null && !a.pane.equals(pane, true)) || a.buttons.isEmpty()) {
@@ -166,6 +173,9 @@ class PresentStream(
         write(Presentation.askResolve(g, ask, answer))
         _sent.value = true
     }
+
+    /** HUD истёк по `remaining`: мак снимает его у себя сам и кадра может не прислать. */
+    fun expireHud(hud: dev.agdroid.core.Hud) { _hud.compareAndSet(hud, null) }
 
     /** Вопрос истёк по `remaining`: снимаем без отказа (02 §2.7). */
     fun expire(ask: Presentation.Ask) { if (_ask.value == ask) { _ask.value = null; _sent.value = false } }

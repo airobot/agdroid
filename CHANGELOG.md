@@ -7,6 +7,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 ## [Unreleased]
 
 ### Added
+- The status panel a program puts over a session on the Mac (`agtermctl session hud`, for example the release board's) now shows over the terminal on the phone too, as in the iPhone app: in the same corner and colors, with its spinner, and gone when the Mac takes it down. Taps go through it to the terminal.
 - Tap an image in the terminal to see it full screen: pinch to zoom, double-tap to zoom in or back, Back or the cross to return. The tap no longer opens the keyboard.
 
 ## [0.4.3] - 2026-12-20

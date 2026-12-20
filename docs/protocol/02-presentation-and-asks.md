@@ -366,6 +366,7 @@ iPhone вызывает `tick()` раз в секунду (`iOS/Terminal/PaneSes
 `notify`, `message`, `mail`, `hud`, `info`, `pane.respawn`, `appearance`, `pending.*`, `page.*` — терпеть
 (§1.4). Схемы: `Core/PresentationFrames.swift:87-177`, `:357-367`, `:410-422`, `:506-534`. iPhone реально использует
 `hud` (показ с локальным таймером `remaining`, `iOS/Terminal/PaneSession.swift:463-479`) и `appearance` (`:388`).
+Android показывает `hud` с 20.12 (`core/Hud.kt`, `ui/HudPanel.kt`). [проверено] на 0.48.0: открытие — `{"kind":"hud","hud":{"generation","spec":{…},"pane"?,"remaining"?}}`, закрытие — `{"kind":"hud"}` без поля, kind в hello не нужен.
 
 ---
 

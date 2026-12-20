@@ -303,4 +303,19 @@ class PresentStreamTest {
         mac.awaitPresent { it.contains("lead.report") && it.contains("\"leaders\":[]") }
         mac.awaitPresent { it.contains("ask.rejected") && it.contains("\"id\":\"G\"") }
     }
+
+    /** HUD чужой панели не ложится на эту, а снятый маком (кадр без hud) не остаётся висеть над терминалом. */
+    @Test fun hudOfThisPaneOrSessionShowsAndCloseTakesItDown() {
+        val s = start(); live(s)
+        fun hud(expect: (dev.agdroid.core.Hud?) -> Boolean) = runBlocking { withTimeout(5000) { s.hud.first(expect) } }
+        // кадр в том виде, что прислал мак 0.48.0
+        send("hud", """"hud":{"generation":1,"spec":{"backgroundColor":"#8b0000","detail":"d","frame":true,"markdown":false,"message":"M","position":"top-right","sticky":false}}""")
+        assertEquals("M", hud { it != null }!!.spec.message)
+        send("hud", """"hud":{"generation":2,"pane":"22222222-2222-2222-2222-222222222222","spec":{"message":"other"}}""")
+        hud { it == null }
+        send("hud", """"hud":{"generation":3,"pane":"$pane","spec":{"message":"mine"}}""")
+        assertEquals("mine", hud { it != null }!!.spec.message)
+        mac.presentOut!!("""{"gen":7,"kind":"hud","rev":${rev++}}""")
+        hud { it == null }
+    }
 }
