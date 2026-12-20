@@ -2,7 +2,8 @@
  * Modified by the agdroid authors (2026) from Termux terminal-view v0.118.3 (Apache License 2.0):
  * keyboard input sends composed letters at once (ComposingDiff) instead of waiting for a space;
  * history scrolls by the pixel with the finger and its glide, settling on a whole row (as agterm's iPhone app does);
- * a tap on a web link opens it (TerminalLinks) instead of the keyboard.
+ * a tap on a web link opens it (TerminalLinks) instead of the keyboard; with TerminalViewClient.keyboardWords the
+ * keyboard gets a plain text field without suggestions, so swipe typing works.
  */
 package com.termux.view;
 
@@ -325,7 +326,9 @@ public final class TerminalView extends View {
         // initially started with the alternate view or if activity is returned to from another app
         // and the alternate view was the one selected the last time.
         if (mClient.isTerminalViewSelected()) {
-            if (mClient.shouldEnforceCharBasedInput()) {
+            if (mClient.keyboardWords()) {
+                outAttrs.inputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_NORMAL | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+            } else if (mClient.shouldEnforceCharBasedInput()) {
                 // Some keyboards seems do not reset the internal state on TYPE_NULL.
                 // Affects mostly Samsung stock keyboards.
                 // https://github.com/termux/termux-app/issues/686

@@ -6,6 +6,9 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Added
+- Swipe typing works in the terminal; the keyboard still does not autocorrect what you type there.
+
 ## [0.4.2] - 2026-12-18
 
 ### Added
