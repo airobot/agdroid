@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.ui.draw.alpha
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.MoreVert
@@ -399,7 +400,7 @@ private fun SectionHeader(h: SessionRow.Header, folded: Boolean, foldable: Boole
                 // пока каталог не свежий, худший статус может быть устаревшим — не показываем (iOS `catalog.fresh`)
                 if (fresh) h.worst?.let { w ->
                     Spacer(Modifier.width(8.dp))
-                    Box(Modifier.size(8.dp).background(statusColor(w), CircleShape))
+                    StatusMark(w)
                 }
             }
             if (foldable) Icon(Icons.Outlined.ExpandMore, stringResource(if (folded) R.string.expand else R.string.collapse),
@@ -565,11 +566,15 @@ private fun SessionItemRow(row: SessionRow.Item, needs: Boolean, group: Pair<Int
                 }
             }
         }
-        label?.let { (id, color) ->
+        label?.let { (id, base) ->
+            // цвет и форму метки задаёт мак (iOS StatusMark); вопрос без статуса и завершённая — точкой
+            val st = s.status?.takeIf { it.state != "idle" && s.isLive }
+            val color = st?.color?.let(::tintColor) ?: base
             Spacer(Modifier.width(8.dp))
             Text(stringResource(id), fontSize = 12.sp, color = color)
             Spacer(Modifier.width(6.dp))
-            Box(Modifier.size(8.dp).background(color.copy(alpha = alpha), CircleShape))
+            if (st != null) StatusMark(st, Modifier.alpha(alpha), color = color)
+            else Box(Modifier.size(8.dp).background(color.copy(alpha = alpha), CircleShape))
         }
     }
 }

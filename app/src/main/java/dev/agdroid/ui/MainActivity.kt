@@ -326,7 +326,7 @@ class MainActivity : ComponentActivity() {
                     if (text.isNotEmpty()) Text(text, style = MaterialTheme.typography.labelMedium, color = muted)
                     SessionList.worst(state.windows.map { it.second })?.let { w ->
                         Spacer(Modifier.width(6.dp))
-                        Box(Modifier.size(8.dp).background(statusColor(w), CircleShape))
+                        StatusMark(w)
                     }
                 }
             },
