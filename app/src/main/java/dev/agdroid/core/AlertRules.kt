@@ -22,7 +22,8 @@ class AlertRules(private val quietMs: Long = 600_000) {
         private set
 
     fun update(items: List<SessionRow.Item>, away: Boolean, nowMs: Long, watching: String? = null): List<Alert> {
-        val waiting = items.distinctBy { it.session.id }.filter { it.session.needsYou }
+        // усыплённую мак держит: ни уведомления, ни «ждёт вас», пока её эпизод не показан
+        val waiting = items.distinctBy { it.session.id }.filter { it.session.needsYou && it.snooze?.held != true }
         episodes.keys.retainAll(waiting.map { it.session.id }.toSet())
         val out = mutableListOf<Alert>()
         var pending = false

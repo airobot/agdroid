@@ -42,6 +42,8 @@ import androidx.compose.material.icons.automirrored.outlined.ListAlt
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Search
@@ -134,6 +136,9 @@ fun SessionRow.Item.busyOrChanged(cutoff: Double): Boolean =
  * С [flagged] в папках остаются только отмеченные сессии, компаньон стоит отдельно как «родитель › компаньон»,
  * а «Ждут вас» не сужается (iOS `SessionList.narrowed`).
  */
+/** Ключ в наборе свёрток: раздел «Усыплённые» раскрыт. */
+const val SNOOZED_OPEN = "\u0000snoozed-open"
+
 fun visibleRows(rows: List<SessionRow>, query: String, folded: Set<String>, cutoff: Double? = null, flagged: Boolean = false): List<SessionRow> {
     val searching = query.isNotBlank() || cutoff != null || flagged
     val out = mutableListOf<SessionRow>()
@@ -144,6 +149,9 @@ fun visibleRows(rows: List<SessionRow>, query: String, folded: Set<String>, cuto
     for (r in rows) when (r) {
         is SessionRow.Header -> { section = r.kind; when {
             r.kind == SessionRow.Kind.WINDOW -> { window = r; header = null; hidden = false }
+            // «Усыплённые» свёрнуты, пока их не раскрыли (iOS `snoozedFolded`); фильтр показывает их раскрытыми
+            r.kind == SessionRow.Kind.SNOOZED -> { window = null
+                if (!searching && SNOOZED_OPEN !in folded) { out += r; header = null; hidden = true } else { header = r; hidden = false } }
             !searching && r.kind == SessionRow.Kind.WORKSPACE && r.title in folded -> {
                 window?.let { out += it }; window = null
                 out += r; header = null; hidden = true
@@ -176,6 +184,8 @@ fun SessionsScreen(
     onBack: (() -> Unit)? = null,
     rowActions: (SessionRow.Item) -> List<RowAction> = { emptyList() },
     onRowAction: (RowAction, SessionRow.Item) -> Unit = { _, _ -> },
+    /** Срок ([preset]) или режим ([wake]) snooze строки; меняется snooze владельца (своей или родителя). */
+    onSnooze: (SessionRow.Item, String?, dev.agdroid.core.SnoozeWake?) -> Unit = { _, _, _ -> },
     onNewSession: (() -> Unit)? = null,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
@@ -290,14 +300,21 @@ fun SessionsScreen(
                 val groups = groupPositions(rows)
                 itemsIndexed(rows, key = { i, r -> rowKey(rows, i, r) }) { i, row ->
                     when (row) {
-                        is SessionRow.Header -> SectionHeader(row, row.title in folded) {
-                            folded = if (row.title in folded) folded - row.title else folded + row.title
+                        is SessionRow.Header -> {
+                            val key = if (row.kind == SessionRow.Kind.SNOOZED) SNOOZED_OPEN else row.title
+                            val isFolded = if (row.kind == SessionRow.Kind.SNOOZED) key !in folded else key in folded
+                            SectionHeader(row, isFolded, foldable = !(row.kind == SessionRow.Kind.SNOOZED && (query.isNotBlank() || cutoff != null || flaggedOnly))) {
+                                folded = if (key in folded) folded - key else folded + key
+                            }
                         }
                         is SessionRow.Item -> {
-                            val needs = sectionOf(rows, i)?.kind == SessionRow.Kind.NEEDS_YOU
+                            val section = sectionOf(rows, i)?.kind
+                            val needs = section == SessionRow.Kind.NEEDS_YOU
                             // под Flagged отмечены все строки: без флажка, как на маке; «Ждут вас» свой держит
                             SessionItem(row, needs, groups[i], onOpen, onQuestion, plainIcon = flaggedOnly && !needs,
-                                actions = rowActions(row), onAction = { onRowAction(it, row) })
+                                actions = rowActions(row), onAction = { onRowAction(it, row) },
+                                snoozedAt = if (section == SessionRow.Kind.SNOOZED) now / 1000.0 else null,
+                                onSnooze = { preset, wake -> onSnooze(row, preset, wake) })
                         }
                     }
                 }
@@ -335,8 +352,20 @@ private fun sectionOf(rows: List<SessionRow>, index: Int): SessionRow.Header? =
     rows.subList(0, index + 1).lastOrNull { it is SessionRow.Header } as? SessionRow.Header
 
 @Composable
-private fun SectionHeader(h: SessionRow.Header, folded: Boolean, onToggle: () -> Unit) {
+private fun SectionHeader(h: SessionRow.Header, folded: Boolean, foldable: Boolean = true, onToggle: () -> Unit) {
     when (h.kind) {
+        SessionRow.Kind.SNOOZED -> Row(
+            Modifier.fillMaxWidth().clickable(enabled = foldable, onClick = onToggle).padding(start = 28.dp, end = 24.dp, top = 20.dp, bottom = 6.dp)
+                .testTag("sessions-snoozed"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.Bedtime, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.snoozed_title, h.title.toIntOrNull() ?: 0), style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            if (foldable) Icon(Icons.Outlined.ExpandMore, stringResource(if (folded) R.string.expand else R.string.collapse),
+                Modifier.size(20.dp).rotate(if (folded) -90f else 0f), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         SessionRow.Kind.NEEDS_YOU -> Text(
             stringResource(R.string.needs_you).uppercase(), style = MaterialTheme.typography.labelLarge, color = StatusColors.blocked, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(start = 28.dp, top = 12.dp, bottom = 6.dp),
@@ -375,32 +404,89 @@ private fun sessionIcon(s: CatalogSession): ImageVector = when {
 
 @Composable
 private fun SessionItem(row: SessionRow.Item, needs: Boolean, group: Pair<Int, Int>, onOpen: (SessionRow.Item) -> Unit, onQuestion: (SessionRow.Item) -> Unit,
-                        plainIcon: Boolean = false, actions: List<RowAction> = emptyList(), onAction: (RowAction) -> Unit = {}) {
+                        plainIcon: Boolean = false, actions: List<RowAction> = emptyList(), onAction: (RowAction) -> Unit = {},
+                        snoozedAt: Double? = null, onSnooze: (String?, dev.agdroid.core.SnoozeWake?) -> Unit = { _, _ -> }) {
     var menu by remember { mutableStateOf(false) }
+    // подменю: сроки snooze или режим пробуждения — на месте основного меню, как вложенное меню Material
+    var sub by remember { mutableStateOf<RowAction?>(null) }
+    val parent = row.snooze != null && !row.snooze.owner.equals(row.session.id, ignoreCase = true)
     Box {
-    SessionItemRow(row, needs, group, onOpen, onQuestion, plainIcon, onLongClick = if (actions.isEmpty()) null else ({ menu = true }))
-    // долгое нажатие на живой сессии: действия с ней на маке (iOS contextMenu)
+    SessionItemRow(row, needs, group, onOpen, onQuestion, plainIcon, onLongClick = if (actions.isEmpty()) null else ({ sub = null; menu = true }), snoozedAt = snoozedAt)
+    // долгое нажатие: действия с сессией на маке (iOS contextMenu)
     DropdownMenu(menu, { menu = false }) {
-        actions.forEach { a ->
-            DropdownMenuItem(
-                text = { Text(stringResource(when (a) {
-                    RowAction.RENAME -> R.string.session_rename
-                    RowAction.DUPLICATE -> R.string.session_duplicate
-                    RowAction.COMPANION -> R.string.session_companion
-                    RowAction.CLOSE -> R.string.session_close
-                }), color = if (a == RowAction.CLOSE) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified) },
-                onClick = { menu = false; onAction(a) },
-                modifier = Modifier.testTag("row-action:$a"),
-            )
+        when (sub) {
+            RowAction.SNOOZE -> dev.agdroid.core.Snooze.PRESETS.forEach { preset ->
+                DropdownMenuItem(text = { Text(stringResource(presetLabel(preset))) }, onClick = { menu = false; onSnooze(preset, null) },
+                    modifier = Modifier.testTag("snooze:$preset"))
+            }
+            RowAction.WAKE_MODE -> dev.agdroid.core.SnoozeWake.entries.forEach { mode ->
+                DropdownMenuItem(text = { Text(stringResource(wakeLabel(mode))) }, onClick = { menu = false; onSnooze(null, mode) },
+                    leadingIcon = { androidx.compose.material3.RadioButton(row.snooze?.mode == mode, null) }, modifier = Modifier.testTag("wake:$mode"))
+            }
+            else -> actions.forEach { a ->
+                val submenu = a == RowAction.SNOOZE || a == RowAction.WAKE_MODE
+                DropdownMenuItem(
+                    text = { Text(stringResource(when (a) {
+                        RowAction.UNSNOOZE -> if (row.snooze?.wakesParent == true) R.string.unsnooze_parent else R.string.unsnooze
+                        RowAction.SNOOZE -> if (parent) R.string.snooze_parent_for else R.string.snooze_for
+                        RowAction.WAKE_MODE -> if (parent) R.string.wake_mode_parent else R.string.wake_mode
+                        RowAction.RENAME -> R.string.session_rename
+                        RowAction.DUPLICATE -> R.string.session_duplicate
+                        RowAction.COMPANION -> R.string.session_companion
+                        RowAction.CLOSE -> R.string.session_close
+                    }), color = if (a == RowAction.CLOSE) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified) },
+                    trailingIcon = if (submenu) ({ Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null) }) else null,
+                    onClick = { if (submenu) sub = a else { menu = false; onAction(a) } },
+                    modifier = Modifier.testTag("row-action:$a"),
+                )
+            }
         }
     }
     }
 }
 
+private fun presetLabel(preset: String) = when (preset) {
+    "1h" -> R.string.snooze_1h; "4h" -> R.string.snooze_4h; "8h" -> R.string.snooze_8h
+    "1d" -> R.string.snooze_1d; "2d" -> R.string.snooze_2d; else -> R.string.snooze_1w
+}
+
+private fun wakeLabel(mode: dev.agdroid.core.SnoozeWake) = when (mode) {
+    dev.agdroid.core.SnoozeWake.QUIET -> R.string.wake_quiet
+    dev.agdroid.core.SnoozeWake.WHILE_BLOCKED -> R.string.wake_while
+    dev.agdroid.core.SnoozeWake.ON_BLOCKED -> R.string.wake_on
+}
+
+/** «тихо · вернётся через 2 ч» под именем усыплённой строки (iOS `SnoozeReturnTime.backText`). */
+@Composable
+private fun snoozeLine(s: dev.agdroid.core.RowSnooze, now: Double): String {
+    val mode = stringResource(when (s.mode) {
+        dev.agdroid.core.SnoozeWake.QUIET -> R.string.wake_sum_quiet
+        dev.agdroid.core.SnoozeWake.WHILE_BLOCKED -> R.string.wake_sum_while
+        dev.agdroid.core.SnoozeWake.ON_BLOCKED -> R.string.wake_sum_on
+    })
+    val back = when (val b = dev.agdroid.core.Snooze.back(s.returns, now)) {
+        is dev.agdroid.core.Snooze.Back.Minutes -> stringResource(R.string.back_min, b.n)
+        is dev.agdroid.core.Snooze.Back.Hours -> stringResource(R.string.back_h, b.n)
+        is dev.agdroid.core.Snooze.Back.At -> {
+            val at = java.time.Instant.ofEpochMilli((b.epochSeconds * 1000).toLong()).atZone(java.time.ZoneId.systemDefault())
+            val today = java.time.LocalDate.now()
+            val time = at.format(java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT))
+            val days = java.time.temporal.ChronoUnit.DAYS.between(today, at.toLocalDate())
+            when {
+                days <= 0 -> time
+                days == 1L -> stringResource(R.string.back_tomorrow, time)
+                days < 7 -> at.format(java.time.format.DateTimeFormatter.ofPattern("EEE")) + " " + time
+                else -> at.format(java.time.format.DateTimeFormatter.ofPattern("d MMM"))
+            }
+        }
+    }
+    return "$mode · $back"
+}
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun SessionItemRow(row: SessionRow.Item, needs: Boolean, group: Pair<Int, Int>, onOpen: (SessionRow.Item) -> Unit, onQuestion: (SessionRow.Item) -> Unit,
-                           plainIcon: Boolean, onLongClick: (() -> Unit)?) {
+                           plainIcon: Boolean, onLongClick: (() -> Unit)?, snoozedAt: Double? = null) {
     val s = row.session
     val label = statusLabel(s)
     val enabled = s.openable || s.isPage || s.question != null
@@ -433,6 +519,8 @@ private fun SessionItemRow(row: SessionRow.Item, needs: Boolean, group: Pair<Int
                 }
             }
             when {
+                snoozedAt != null && row.snooze != null -> Text(snoozeLine(row.snooze, snoozedAt), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 s.question != null -> Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.AutoMirrored.Outlined.HelpOutline, null, Modifier.size(13.dp), tint = StatusColors.blocked)
                     Spacer(Modifier.width(4.dp))

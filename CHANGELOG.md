@@ -7,6 +7,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 ## [Unreleased]
 
 ### Added
+- Snooze, as in the iPhone app: long-press a session to snooze it (or its parent) for an hour up to a week and pick how it wakes. Snoozed sessions leave the list for a folded "Snoozed" section with their return time, stay out of "Needs you" and notifications, and opening one wakes it first.
 - Answering from the phone now clears the session's "waiting" or "done" mark on the Mac, as the iPhone app does: opening the pane, typing, Enter and Ctrl+C tell the Mac, and its reset rule decides.
 - The terminal's subtitle shows what the agent is doing (working, waiting, done, idle) while the pane is live, as in the iPhone app.
 - The status panel a program puts over a session on the Mac (`agtermctl session hud`, for example the release board's) now shows over the terminal on the phone too, as in the iPhone app: in the same corner and colors, with its spinner, and gone when the Mac takes it down. Taps go through it to the terminal.

@@ -146,4 +146,24 @@ class CatalogTest {
         val items = SessionList.build(listOf(MacFeed.Window("1", "w1") to snap)).filterIsInstance<SessionRow.Item>()
         assertEquals(listOf("X" to 0, "P" to 0, "C" to 1), items.map { it.session.id to it.indent })
     }
+
+    // усыплённая с вопросом не будит телефон и не стоит в «Ждут вас»; показанный маком эпизод будит; срок вышел — snooze нет
+    @Test fun snoozeHoldsWaitingSessionsOutOfAlerts() {
+        fun j(t: String) = catalogJson.decodeFromString(CatalogSession.serializer(), t)
+        val pane = """"panes":[{"identity":"P","daemon":"agterm-1"}],"status":{"state":"blocked"}"""
+        val snap = CatalogSnapshot("e", 0, workspaces = listOf(CatalogWorkspace("W", "w", sessions = listOf(
+            j("""{"id":"HELD","name":"held",$pane,"snooze":{"until":2000,"mode":"never","showing":false}}"""),
+            j("""{"id":"SHOWN","name":"shown",$pane,"snooze":{"until":2000,"mode":"while-blocked","showing":true}}"""),
+            j("""{"id":"KID","name":"kid","parent":"HELD",$pane}"""),
+            j("""{"id":"OVER","name":"over",$pane,"snooze":{"until":500,"mode":"never","showing":false}}"""),
+        ))))
+        val rows = SessionList.build(listOf(MacFeed.Window("1", "w1") to snap), now = 1000.0)
+        val needs = rows.dropWhile { it !is SessionRow.Header || it.kind != SessionRow.Kind.NEEDS_YOU }.drop(1).takeWhile { it is SessionRow.Item }
+        assertEquals(setOf("SHOWN", "OVER"), needs.map { (it as SessionRow.Item).session.id }.toSet())
+        val snoozed = rows.dropWhile { it !is SessionRow.Header || it.kind != SessionRow.Kind.SNOOZED }.drop(1).map { (it as SessionRow.Item).session.id }
+        assertEquals(setOf("HELD", "SHOWN", "KID"), snoozed.toSet())
+        val alerts = AlertRules().update(rows.filterIsInstance<SessionRow.Item>(), away = true, nowMs = 0)
+        assertEquals(setOf("SHOWN", "OVER"), alerts.map { it.sessionId }.toSet())
+        assertEquals(0, SessionList.worstRank(listOf(snap), now = 1000.0))
+    }
 }

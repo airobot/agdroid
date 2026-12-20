@@ -475,18 +475,34 @@ class MainActivity : ComponentActivity() {
                 if (now != null && now.companions.map { it.id } != group.companions.map { it.id }) closingGroup = now
                 else outcome = refused.reason.get(this@MainActivity)
             })
+        fun snooze(row: SessionRow.Item, preset: String?, wake: dev.agdroid.core.SnoozeWake?) = perform(
+            if (preset == null) getString(R.string.working_wake_mode) else getString(R.string.working_snoozing, row.session.name),
+            getString(R.string.action_unanswered_snooze, host.name),
+            dev.agdroid.core.Snooze.snoozeArguments(row.snooze?.owner ?: row.session.id, row.window, preset, wake))
+        fun unsnooze(row: SessionRow.Item, then: () -> Unit = {}) = perform(getString(R.string.working_unsnoozing, row.session.name),
+            getString(R.string.action_unanswered_unsnooze, host.name, row.session.name),
+            dev.agdroid.core.Snooze.unsnoozeArguments(row.session.id, row.window), onOk = { then() })
         SessionsScreen(
             title = host.name, state = state,
-            onOpen = onOpen,
+            // усыплённую, чьи уведомления мак держит, сначала будим, как клик на маке (iOS `HostSessions.reach`)
+            onOpen = { row -> if (row.snooze?.held == true && acting) unsnooze(row) { onOpen(row) } else onOpen(row) },
             onRetry = { stream.retryNow() },
             onForget = { confirmForget = true },
             onRenameHost = { renamingHost = true },
             onQuestion = { asking = it.session.id; note = null },
             onBack = onBack,
             rowActions = { row ->
-                if (!acting || !row.session.isLive) emptyList()
-                else listOf(RowAction.RENAME, RowAction.DUPLICATE, RowAction.COMPANION) + if (state.checkedClose) listOf(RowAction.CLOSE) else emptyList()
+                if (!acting) emptyList()
+                else {
+                    // как iOS `offered`: snooze-действия усыплённой, потом действия живой; «Усыпить» — у неусыплённой
+                    val snoozed = if (row.snooze != null) listOf(RowAction.UNSNOOZE, RowAction.SNOOZE, RowAction.WAKE_MODE) else emptyList()
+                    if (!row.session.isLive) snoozed
+                    else snoozed + listOf(RowAction.RENAME, RowAction.DUPLICATE, RowAction.COMPANION) +
+                        (if (row.snooze == null) listOf(RowAction.SNOOZE) else emptyList()) +
+                        (if (state.checkedClose) listOf(RowAction.CLOSE) else emptyList())
+                }
             },
+            onSnooze = { row, preset, wake -> snooze(row, preset, wake) },
             onRowAction = { action, row ->
                 when (action) {
                     RowAction.RENAME -> renaming = row
@@ -494,6 +510,8 @@ class MainActivity : ComponentActivity() {
                     RowAction.COMPANION -> create(SessionAction.CompanionOf(row.session.id), row.window)
                     RowAction.CLOSE -> closingGroup = closing(state.windows, row.session.id, row.window)
                         ?: run { outcome = getString(R.string.action_catching_up, host.name); null }
+                    RowAction.UNSNOOZE -> unsnooze(row)
+                    RowAction.SNOOZE, RowAction.WAKE_MODE -> {} // подменю в строке
                 }
             },
             onNewSession = if (acting) ({ creating = true }) else null,

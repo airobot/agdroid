@@ -70,6 +70,7 @@ data class CatalogSession(
     val statusSince: Double? = null,
     val question: CatalogQuestion? = null,
     val panes: List<CatalogPane> = emptyList(),
+    val snooze: CatalogSnooze? = null,
 ) {
     val isLive get() = lifecycle == "live"
     val needsYou get() = isLive && (question != null || status?.state == "blocked")

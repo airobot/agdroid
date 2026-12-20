@@ -2,7 +2,7 @@ package dev.agdroid.core
 
 /** Строки списка сессий для экрана (docs/protocol/01 §2.11). */
 sealed interface SessionRow {
-    enum class Kind { NEEDS_YOU, WINDOW, WORKSPACE }
+    enum class Kind { NEEDS_YOU, WINDOW, WORKSPACE, SNOOZED }
     data class Header(val title: String, val kind: Kind = Kind.WORKSPACE, val tint: String? = null) : SessionRow
     /**
      * [parentName] показывается перед именем у строки, стоящей отдельно от родителя («Ждут вас», фильтр Flagged);
@@ -12,30 +12,40 @@ sealed interface SessionRow {
     data class Item(
         val session: CatalogSession, val workspace: String, val window: String, val indent: Int,
         val parentName: String? = null, val companionOf: String? = null, val place: String? = null,
+        /** Усыплена (своим snooze или родителя); [RowSnooze.held] — мак держит её уведомления. */
+        val snooze: RowSnooze? = null,
     ) : SessionRow
 }
 
 object SessionList {
-    fun build(windows: List<Pair<MacFeed.Window, CatalogSnapshot>>): List<SessionRow> {
+    /**
+     * [now] — секунды Unix: snooze с прошедшим сроком уже не действует. Усыплённые уходят из дерева и «Ждут вас»
+     * в раздел «Усыплённые» в конце, ближайшие к возврату первыми (iOS `SessionList.build`, `SnoozeVisibility`).
+     */
+    fun build(windows: List<Pair<MacFeed.Window, CatalogSnapshot>>, now: Double = System.currentTimeMillis() / 1000.0): List<SessionRow> {
         val rows = mutableListOf<SessionRow>()
+        val snoozes = windows.associate { (win, snap) -> win.id to SnoozeVisibility(snap, now) }
         // iOS SessionList.build (#1273): «окно · папка · родитель › сессия», каждая часть — только когда она есть
         val needs = windows.flatMap { (win, snap) ->
             val names = snap.workspaces.flatMap { it.sessions }.associate { it.id.uppercase() to it.name }
             snap.workspaces.sortedBy { if (it.root == true) 0 else 1 }.flatMap { w ->
                 val place = listOfNotNull(win.name.takeIf { windows.size > 1 && it.isNotBlank() }, w.name.takeIf { w.root != true && it.isNotBlank() })
                     .joinToString(" · ").ifEmpty { null }
-                w.sessions.filter { it.needsYou }.map { SessionRow.Item(it, w.name, win.id, 0, it.parent?.let { p -> names[p.uppercase()] }, place = place) }
+                w.sessions.filter { it.needsYou && !snoozes.getValue(win.id).holdsDelivery(it.id) }
+                    .map { SessionRow.Item(it, w.name, win.id, 0, it.parent?.let { p -> names[p.uppercase()] }, place = place, snooze = snoozes.getValue(win.id).of(it.id)) }
             }
         }
         if (needs.isNotEmpty()) { rows += SessionRow.Header("", SessionRow.Kind.NEEDS_YOU); rows += needs }
         val manyWindows = windows.size > 1
         for ((win, snap) in windows) {
             val names = snap.workspaces.flatMap { it.sessions }.associate { it.id.uppercase() to it.name }
+            val snooze = snoozes.getValue(win.id)
             fun item(s: CatalogSession, w: CatalogWorkspace, indent: Int) =
-                SessionRow.Item(s, w.name, win.id, indent, companionOf = s.parent?.let { names[it.uppercase()] })
+                SessionRow.Item(s, w.name, win.id, indent, companionOf = s.parent?.let { names[it.uppercase()] }, snooze = snooze.of(s.id))
             if (manyWindows) rows += SessionRow.Header(win.name, SessionRow.Kind.WINDOW)
             val ordered = snap.workspaces.sortedBy { if (it.root == true) 0 else 1 }
-            for (w in ordered) {
+            for (w0 in ordered) {
+                val w = w0.copy(sessions = w0.sessions.filter { !snooze.isHidden(it.id) })
                 if (w.sessions.isEmpty()) continue
                 if (w.root != true) rows += SessionRow.Header(w.name, SessionRow.Kind.WORKSPACE, w.tint?.takeIf { it.isNotBlank() })
                 val ids = w.sessions.map { it.id.uppercase() }.toSet()
@@ -47,10 +57,20 @@ object SessionList {
                 }
             }
         }
+        val snoozed = windows.flatMap { (win, snap) ->
+            val names = snap.workspaces.flatMap { it.sessions }.associate { it.id.uppercase() to it.name }
+            snap.workspaces.flatMap { w ->
+                w.sessions.mapNotNull { s ->
+                    snoozes.getValue(win.id).of(s.id)?.let { SessionRow.Item(s, w.name, win.id, 0, s.parent?.let { names[it.uppercase()] }, snooze = it) }
+                }
+            }
+        }.sortedBy { it.snooze!!.returns }
+        if (snoozed.isNotEmpty()) { rows += SessionRow.Header(snoozed.size.toString(), SessionRow.Kind.SNOOZED); rows += snoozed }
         return rows
     }
 
-    /** Худший статус среди всех сессий: для значка хоста. */
-    fun worstRank(windows: List<CatalogSnapshot>) =
-        windows.flatMap { s -> s.workspaces.flatMap { it.sessions } }.filter { it.isLive }.minOfOrNull { it.rank } ?: 3
+    /** Худший статус среди всех сессий: для значка хоста; усыплённая, чьи уведомления мак держит, не в счёт. */
+    fun worstRank(windows: List<CatalogSnapshot>, now: Double = System.currentTimeMillis() / 1000.0) =
+        windows.flatMap { s -> val v = SnoozeVisibility(s, now); s.workspaces.flatMap { it.sessions }.filter { !v.holdsDelivery(it.id) } }
+            .filter { it.isLive }.minOfOrNull { it.rank } ?: 3
 }

@@ -52,8 +52,11 @@ import dev.agdroid.core.CatalogSnapshot
 import dev.agdroid.core.MacFeed
 import dev.agdroid.core.SessionAction
 
-/** Действия долгого нажатия на живой сессии (iOS SessionsView `RowAction`). */
-enum class RowAction { RENAME, DUPLICATE, COMPANION, CLOSE }
+/**
+ * Действия долгого нажатия (iOS SessionsView `RowAction`): у усыплённой — «Разбудить», «Усыпить на», «Режим
+ * пробуждения», у живой — остальные; SNOOZE и WAKE_MODE раскрывают подменю.
+ */
+enum class RowAction { UNSNOOZE, SNOOZE, WAKE_MODE, RENAME, DUPLICATE, COMPANION, CLOSE }
 
 /** Сессия к закрытию с компаньонами, которых мак сейчас перечисляет под ней: этот набор и ждёт закрытие. */
 data class Closing(val id: String, val name: String, val window: String, val catalog: String, val companions: List<CatalogSession>)
