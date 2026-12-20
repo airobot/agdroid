@@ -455,6 +455,9 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
         LaunchedEffect(stream, phase) { stream.setLeading(phase == PaneController.Phase.Live) }
         AskDialog(stream)
     }
+    // картинка из терминала на весь экран; закрылась — клавиатура не возвращается сама, как и после ссылки
+    var viewed by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    viewed?.let { ImageViewer(it) { viewed = null } }
     // палитра терминала по теме: общая схема Termux, затем сброс цветов эмулятора и перерисовка
     val mode = resolveTheme(Appearance.theme.value, isSystemInDarkTheme())
     LaunchedEffect(mode) {
@@ -526,7 +529,7 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
                     setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, storedFontSize(ctx), ctx.resources.displayMetrics).toInt())
                     // Nerd Font: значки приглашений (git, папки) вместо квадратов
                     setTypeface(Typeface.createFromAsset(ctx.assets, "fonts/JetBrainsMonoNerdFontMono-Regular.ttf"))
-                    setTerminalViewClient(ViewClient(this, readCtrl = { ctrl.also { if (it) ctrl = false } }, zoomable = { zoomable.value }))
+                    setTerminalViewClient(ViewClient(this, readCtrl = { ctrl.also { if (it) ctrl = false } }, zoomable = { zoomable.value }, onImage = { viewed = it }))
                     isFocusable = true
                     isFocusableInTouchMode = true
                     attachSession(session)
@@ -572,7 +575,8 @@ fun storedFontSize(c: Context): Float =
 fun saveFontSize(c: Context, sp: Float) =
     c.getSharedPreferences(FONT_PREFS, Context.MODE_PRIVATE).edit().putFloat(FONT_KEY, TerminalFontSize.clamped(sp)).apply()
 
-private class ViewClient(private val view: TerminalView, private val readCtrl: () -> Boolean, private val zoomable: () -> Boolean) : TerminalViewClient {
+private class ViewClient(private val view: TerminalView, private val readCtrl: () -> Boolean, private val zoomable: () -> Boolean,
+                         private val onImage: (android.graphics.Bitmap) -> Unit) : TerminalViewClient {
     private var sp = storedFontSize(view.context)
     /** Накопленный масштаб жеста: шаг — целый пункт, как в iOS. */
     override fun onScale(scale: Float): Float {
@@ -596,6 +600,11 @@ private class ViewClient(private val view: TerminalView, private val readCtrl: (
         } catch (_: android.content.ActivityNotFoundException) {
             android.widget.Toast.makeText(view.context, R.string.link_no_app, android.widget.Toast.LENGTH_SHORT).show()
         }
+    }
+    override fun onOpenImage(image: android.graphics.Bitmap) {
+        // клавиатура закрывается, чтобы после просмотра терминал был виден целиком
+        view.context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(view.windowToken, 0)
+        onImage(image)
     }
     override fun shouldBackButtonBeMappedToEscape() = false
     override fun shouldEnforceCharBasedInput() = true

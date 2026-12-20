@@ -4,6 +4,7 @@
     <string name="back">Back</string>
     <string name="cancel">Cancel</string>
     <string name="close">Close</string>
+    <string name="image_title">Image from the terminal</string>
     <string name="retry">Retry</string>
     <string name="failed_with">Failed: %1$s</string>
     <string name="settings">Settings</string>

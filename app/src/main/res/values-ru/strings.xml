@@ -3,6 +3,7 @@
     <string name="back">Назад</string>
     <string name="cancel">Отмена</string>
     <string name="close">Закрыть</string>
+    <string name="image_title">Картинка из терминала</string>
     <string name="retry">Повторить</string>
     <string name="failed_with">Не получилось: %1$s</string>
     <string name="settings">Настройки</string>

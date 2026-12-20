@@ -1,5 +1,5 @@
 /*
- * Modified by the agdroid authors (2026) from Termux terminal-view v0.118.3 (Apache License 2.0): onOpenLink, keyboardWords.
+ * Modified by the agdroid authors (2026) from Termux terminal-view v0.118.3 (Apache License 2.0): onOpenLink, onOpenImage, keyboardWords.
  */
 package com.termux.view;
 
@@ -33,6 +33,9 @@ public interface TerminalViewClient {
 
     /** A tap on a web link in the text (added by the agdroid authors, 2026); the keyboard does not open for it. */
     default void onOpenLink(String url) {}
+
+    /** A tap on a kitty image (added by the agdroid authors, 2026), with a copy of it; the keyboard does not open for it. */
+    default void onOpenImage(android.graphics.Bitmap image) {}
 
     /**
      * Whether the keyboard is told this is plain text without suggestions (added by the agdroid authors, 2026), so swipe

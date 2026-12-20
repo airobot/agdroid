@@ -21,7 +21,7 @@ import com.termux.terminal.WcWidth;
  * readable contrast ({@link ContrastFloor}); {@code render} can draw one extra row for history shown between rows;
  * symbols Android would draw as emoji or not at all are drawn as text shapes ({@link TextGlyphs}); web links are
  * underlined ({@link TerminalLinks}); {@link #mCursorHidden} hides the cursor; kitty image placeholder cells show their
- * image ({@link KittyImages}) instead of a glyph.
+ * image ({@link KittyImages}) instead of a glyph, and {@link #imageAt} finds the image drawn under a point.
  */
 public final class TerminalRenderer {
 
@@ -88,6 +88,8 @@ public final class TerminalRenderer {
         if (reverseVideo)
             canvas.drawColor(palette[TextStyle.COLOR_INDEX_FOREGROUND], PorterDuff.Mode.SRC);
 
+        mDrawnImages.clear();
+        mDrawnIds.clear();
         final java.util.List<TerminalLinks.Link> links = TerminalLinks.scan(screen, columns, mEmulator.mRows, topRow, endRow - 1);
 
         float heightOffset = mFontLineSpacingAndAscent;
@@ -196,6 +198,16 @@ public final class TerminalRenderer {
     private final android.graphics.Paint mImagePaint = new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG);
     private final android.graphics.RectF mImageRect = new android.graphics.RectF();
 
+    // parts of images drawn by the last render, in its canvas, and their image ids
+    private final java.util.ArrayList<android.graphics.RectF> mDrawnImages = new java.util.ArrayList<>();
+    private final java.util.ArrayList<Integer> mDrawnIds = new java.util.ArrayList<>();
+
+    /** The id of the image the last render drew at this point of its canvas, or 0. */
+    public int imageAt(float x, float y) {
+        for (int i = 0; i < mDrawnImages.size(); i++) if (mDrawnImages.get(i).contains(x, y)) return mDrawnIds.get(i);
+        return 0;
+    }
+
     private void kittyCell(int index, int column, long style, char[] line, int after, int end) {
         if (index >= mKittyColumn.length) {
             int size = Math.max(16, index * 2);
@@ -250,8 +262,12 @@ public final class TerminalRenderer {
                 float width = bw * scale, height = bh * scale;
                 mImageRect.set(boxLeft + (boxWidth - width) / 2, boxTop + (boxHeight - height) / 2,
                     boxLeft + (boxWidth + width) / 2, boxTop + (boxHeight + height) / 2);
+                float clipLeft = mKittyColumn[start] * mFontWidth, clipRight = (mKittyColumn[end - 1] + 1) * mFontWidth;
+                mDrawnImages.add(new android.graphics.RectF(Math.max(clipLeft, mImageRect.left), Math.max(top, mImageRect.top),
+                    Math.min(clipRight, mImageRect.right), Math.min(y, mImageRect.bottom)));
+                mDrawnIds.add(id);
                 canvas.save();
-                canvas.clipRect(mKittyColumn[start] * mFontWidth, top, (mKittyColumn[end - 1] + 1) * mFontWidth, y);
+                canvas.clipRect(clipLeft, top, clipRight, y);
                 canvas.drawBitmap(image.bitmap, null, mImageRect, mImagePaint);
                 canvas.restore();
             }

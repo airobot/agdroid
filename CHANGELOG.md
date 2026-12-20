@@ -6,6 +6,9 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Added
+- Tap an image in the terminal to see it full screen: pinch to zoom, double-tap to zoom in or back, Back or the cross to return. The tap no longer opens the keyboard.
+
 ## [0.4.3] - 2026-12-20
 
 ### Added

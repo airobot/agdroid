@@ -3,7 +3,8 @@
  * keyboard input sends composed letters at once (ComposingDiff) instead of waiting for a space;
  * history scrolls by the pixel with the finger and its glide, settling on a whole row (as agterm's iPhone app does);
  * a tap on a web link opens it (TerminalLinks) instead of the keyboard; with TerminalViewClient.keyboardWords the
- * keyboard gets a plain text field without suggestions, so swipe typing works; setCursorHidden hides the cursor.
+ * keyboard gets a plain text field without suggestions, so swipe typing works; setCursorHidden hides the cursor;
+ * a tap on a kitty image hands a copy of it to TerminalViewClient.onOpenImage instead of opening the keyboard.
  */
 package com.termux.view;
 
@@ -45,6 +46,7 @@ import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 
 import com.termux.terminal.KeyHandler;
+import com.termux.terminal.KittyImages;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
 import com.termux.view.textselection.TextSelectionCursorController;
@@ -150,7 +152,7 @@ public final class TerminalView extends View {
                 mScrollRemainder = 0.0f;
                 if (mScroller.isFinished()) settleHistory();
                 if (mEmulator != null && mEmulator.isMouseTrackingActive() && !event.isFromSource(InputDevice.SOURCE_MOUSE) && !isSelectingText() && !scrolledWithFinger) {
-                    if (openLink(event)) return true;
+                    if (openLink(event) || openImage(event)) return true;
                     // Quick event processing when mouse tracking is active - do not wait for check of double tapping
                     // for zooming.
                     sendMouseEventCode(event, TerminalEmulator.MOUSE_LEFT_BUTTON, true);
@@ -169,7 +171,7 @@ public final class TerminalView extends View {
                     stopTextSelectionMode();
                     return true;
                 }
-                if (openLink(event)) return true;
+                if (openLink(event) || openImage(event)) return true;
                 requestFocus();
                 mClient.onSingleTapUp(event);
                 return true;
@@ -585,6 +587,22 @@ public final class TerminalView extends View {
         String url = TerminalLinks.at(mEmulator.getScreen(), mEmulator.mColumns, mEmulator.mRows, cell[0], cell[1]);
         if (url == null) return false;
         mClient.onOpenLink(url);
+        return true;
+    }
+
+    /** A tap on a kitty image shows it to the client instead of opening the keyboard (added by the agdroid authors, 2026). */
+    boolean openImage(MotionEvent event) {
+        if (mEmulator == null || mRenderer == null) return false;
+        // the render was shifted down while history shows between rows
+        float shift = mPixelOffset > 0 && mTopRow > -mEmulator.getScreen().getActiveTranscriptRows() ? mPixelOffset - mRenderer.mFontLineSpacing : 0;
+        int id = mRenderer.imageAt(event.getX(), event.getY() - shift);
+        if (id == 0) return false;
+        KittyImages.Image image = mEmulator.getKittyImages().get(id);
+        if (image == null || image.bitmap.isRecycled()) return false;
+        // a copy: the terminal recycles its bitmap once the program deletes the image or a newer one pushes it out
+        android.graphics.Bitmap copy = image.bitmap.copy(image.bitmap.getConfig() != null ? image.bitmap.getConfig() : android.graphics.Bitmap.Config.ARGB_8888, false);
+        if (copy == null) return false;
+        mClient.onOpenImage(copy);
         return true;
     }
 
