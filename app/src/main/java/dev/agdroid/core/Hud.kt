@@ -172,6 +172,8 @@ object HudMarkdown {
     const val STRIKETHROUGH = 4
     const val DIM = 8
     const val UNDERLINE = 16
+    /** Код в обратных кавычках: HUD моноширинный целиком и флаг не смотрит, текст вопроса рисует моноширинным. */
+    const val CODE = 32
     private const val ELLIPSIS = "…"
     private const val CODE_INDENT = "  "
     private const val QUOTE_BAR = "│ "
@@ -252,6 +254,13 @@ object HudMarkdown {
         rows.mapIndexed { n, runs -> Line(if (n == 0) lead else hang, hang, runs) }
 
     /** Строки абзаца: мягкий перенос — пробел, два пробела или `\` в конце — новая строка. */
+    /**
+     * Только строчная разметка с сохранёнными переносами строк (iOS `inlineOnlyPreservingWhitespace`): для текста
+     * Claude перед вопросом. Ссылка остаётся подписью без подчёркивания — цель не открывается.
+     */
+    fun inlineLines(text: String): List<List<Run>> =
+        text.split('\n').map { line -> merged(inline(line.trimEnd('\r'), 0)).map { it.copy(style = it.style and UNDERLINE.inv()) } }
+
     private fun inlineRows(source: List<String>, base: Int): List<List<Run>> {
         val rows = mutableListOf<MutableList<Run>>(mutableListOf())
         source.forEachIndexed { n, raw ->
@@ -274,7 +283,7 @@ object HudMarkdown {
             if (c == '\\' && i + 1 < text.length && text[i + 1] in "\\`*_~[]()#+-.!>") { plain.append(text[i + 1]); i += 2; continue }
             if (c == '`') {
                 val end = text.indexOf('`', i + 1)
-                if (end > i) { flushText(base); out += Run(sanitized(text.substring(i + 1, end)), base); i = end + 1; continue }
+                if (end > i) { flushText(base); out += Run(sanitized(text.substring(i + 1, end)), base or CODE); i = end + 1; continue }
             }
             if (c == '[') {
                 val close = text.indexOf("](", i + 1)

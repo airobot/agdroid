@@ -112,7 +112,7 @@ fun QuestionCard(
                     TextButton(onClick = onOpenSession) { Text(stringResource(R.string.open_session)) }
                 }
                 Text(ask.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 8.dp))
-                question.context?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                question.context?.takeIf { it.isNotBlank() }?.let { QuestionExcerpt(it) }
                 val c = ask.choices
                 c?.choices?.forEach { o ->
                     ChoiceRow(o.label, o.subtitle, c.multiple, o.id in draft.selected, "choice:${o.id}") { draft.toggle(o.id); tick++ }

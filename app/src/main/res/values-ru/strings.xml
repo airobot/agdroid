@@ -320,4 +320,7 @@
         <item quantity="other">%1$d окна</item>
     </plurals>
     <string name="host_seen_now">только что</string>
+    <string name="claude_said">Claude пишет</string>
+    <string name="excerpt_more">ещё</string>
+    <string name="excerpt_less">свернуть</string>
 </resources>
