@@ -21,7 +21,8 @@ import com.termux.terminal.WcWidth;
  * readable contrast ({@link ContrastFloor}); {@code render} can draw one extra row for history shown between rows;
  * symbols Android would draw as emoji or not at all are drawn as text shapes ({@link TextGlyphs}); web links are
  * underlined ({@link TerminalLinks}); {@link #mCursorHidden} hides the cursor; kitty image placeholder cells show their
- * image ({@link KittyImages}) instead of a glyph, and {@link #imageAt} finds the image drawn under a point.
+ * image ({@link KittyImages}) instead of a glyph, and {@link #imageAt} finds the image drawn under a point; box-drawing
+ * characters are drawn as lines that meet at the cell edges ({@link BoxDrawing}).
  */
 public final class TerminalRenderer {
 
@@ -34,6 +35,7 @@ public final class TerminalRenderer {
     final int mTextSize;
     final Typeface mTypeface;
     private final Paint mTextPaint = new Paint();
+    private final android.graphics.Path mBoxPath = new android.graphics.Path();
 
     /** The width of a single mono spaced character obtained by {@link Paint#measureText(String)} on a single 'X'. */
     final float mFontWidth;
@@ -115,6 +117,7 @@ public final class TerminalRenderer {
             int lastRunStartIndex = 0;
             boolean lastRunFontWidthMismatch = false;
             boolean lastRunFill = false;
+            boolean lastRunBox = false;
             int currentCharIndex = 0;
             float measuredWidthForRun = 0.f;
 
@@ -145,7 +148,8 @@ public final class TerminalRenderer {
 
                 // a fill glyph runs apart from text of its style, so the text next to it can still be raised
                 final boolean fill = ContrastFloor.isFill(codePoint);
-                if (style != lastRunStyle || insideCursor != lastRunInsideCursor || insideSelection != lastRunInsideSelection || fontWidthMismatch || lastRunFontWidthMismatch
+                final boolean box = BoxDrawing.arms(codePoint) != 0;
+                if (box != lastRunBox || style != lastRunStyle || insideCursor != lastRunInsideCursor || insideSelection != lastRunInsideSelection || fontWidthMismatch || lastRunFontWidthMismatch
                     || fill != lastRunFill) {
                     if (column == 0) {
                         // Skip first column as there is nothing to draw, just record the current style.
@@ -159,7 +163,7 @@ public final class TerminalRenderer {
                         }
                         drawTextRun(canvas, line, palette, heightOffset, lastRunStartColumn, columnWidthSinceLastRun,
                             lastRunStartIndex, charsSinceLastRun, measuredWidthForRun,
-                            cursorColor, cursorShape, lastRunStyle, reverseVideo || invertCursorTextColor || lastRunInsideSelection);
+                            cursorColor, cursorShape, lastRunStyle, reverseVideo || invertCursorTextColor || lastRunInsideSelection, lastRunBox);
                     }
                     measuredWidthForRun = 0.f;
                     lastRunStyle = style;
@@ -169,6 +173,7 @@ public final class TerminalRenderer {
                     lastRunStartIndex = currentCharIndex;
                     lastRunFontWidthMismatch = fontWidthMismatch;
                     lastRunFill = fill;
+                    lastRunBox = box;
                 }
                 measuredWidthForRun += kitty ? mFontWidth * codePointWcWidth : measuredCodePointWidth;
                 column += codePointWcWidth;
@@ -188,7 +193,7 @@ public final class TerminalRenderer {
                 invertCursorTextColor = true;
             }
             drawTextRun(canvas, line, palette, heightOffset, lastRunStartColumn, columnWidthSinceLastRun, lastRunStartIndex, charsSinceLastRun,
-                measuredWidthForRun, cursorColor, cursorShape, lastRunStyle, reverseVideo || invertCursorTextColor || lastRunInsideSelection);
+                measuredWidthForRun, cursorColor, cursorShape, lastRunStyle, reverseVideo || invertCursorTextColor || lastRunInsideSelection, lastRunBox);
             if (kittyCells > 0) drawImages(canvas, mEmulator.getKittyImages(), kittyCells, heightOffset);
         }
     }
@@ -282,7 +287,7 @@ public final class TerminalRenderer {
 
     private void drawTextRun(Canvas canvas, char[] text, int[] palette, float y, int startColumn, int runWidthColumns,
                              int startCharIndex, int runWidthChars, float mes, int cursor, int cursorStyle,
-                             long textStyle, boolean reverseVideo) {
+                             long textStyle, boolean reverseVideo, boolean box) {
         int foreColor = TextStyle.decodeForeColor(textStyle);
         final int effect = TextStyle.decodeEffect(textStyle);
         int backColor = TextStyle.decodeBackColor(textStyle);
@@ -316,7 +321,10 @@ public final class TerminalRenderer {
         float left = startColumn * mFontWidth;
         float right = left + runWidthColumns * mFontWidth;
 
-        if (TextGlyphs.any(text, startCharIndex, runWidthChars)) {
+        // a box run is one cell per char, drawn to the cell edges: never scaled to the font's glyph widths
+        if (box && runWidthChars == runWidthColumns) mes = runWidthColumns * mFontWidth;
+        else box = false;
+        if (!box && TextGlyphs.any(text, startCharIndex, runWidthChars)) {
             text = TextGlyphs.replace(text, startCharIndex, runWidthChars);
             startCharIndex = 0;
             mes = mTextPaint.measureText(text, 0, runWidthChars);
@@ -365,6 +373,13 @@ public final class TerminalRenderer {
             mTextPaint.setStrikeThruText(strikeThrough);
             mTextPaint.setColor(foreColor);
 
+            if (box) {
+                final float top = y - mFontLineSpacingAndAscent + mFontAscent;
+                final float light = Math.max(1, Math.round(mTextSize / 11f));
+                for (int i = 0; i < runWidthChars; i++)
+                    BoxDrawing.draw(canvas, BoxDrawing.arms(text[startCharIndex + i]), left + i * mFontWidth, top,
+                        left + (i + 1) * mFontWidth, y, light, mTextPaint, mBoxPath);
+            } else
             // The text alignment is the default Paint.Align.LEFT.
             canvas.drawTextRun(text, startCharIndex, runWidthChars, startCharIndex, runWidthChars, left, y - mFontLineSpacingAndAscent, false, mTextPaint);
         }

@@ -7,6 +7,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 ## [Unreleased]
 
 ### Added
+- Tables and frames drawn with box characters show solid lines, with no gaps between rows, as in the iPhone app.
 - Pages opened with `--persistent` keep their sign-in and cookies in one shared store; any other page gets its own, cleared when it closes, as in the iPhone app.
 - When the Mac shares its terminal theme with phones, a pane takes the Mac's colors, as in the iPhone app.
 - A "needs you" notification goes away by itself once the session no longer waits: answered on the Mac, closed, or its window closed, as in the iPhone app.
