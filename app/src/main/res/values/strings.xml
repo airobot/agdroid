@@ -335,4 +335,6 @@
     <string name="key_paired">Paired</string>
     <string name="key_presented">Presented now</string>
     <string name="key_changed_row">the host\'s identity changed · tap for details</string>
+    <string name="add_name">This phone\'s name on the host</string>
+    <string name="add_name_sub">No spaces or quotes.</string>
 </resources>

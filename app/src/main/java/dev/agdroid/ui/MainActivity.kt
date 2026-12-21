@@ -233,6 +233,10 @@ class MainActivity : ComponentActivity() {
     private fun deviceName(): String =
         Settings.Global.getString(contentResolver, "device_name")?.takeIf { it.isNotBlank() } ?: Build.MODEL
 
+    /** Имя, под которым телефон виден на хосте (iOS AddHostView `pairingName`): по умолчанию имя устройства, пробелы — дефисами. */
+    private fun pairingName(): String = getSharedPreferences("settings", MODE_PRIVATE).getString("pairingName", null)
+        ?: dev.agdroid.hosts.cleanPhoneName(deviceName().trim().replace(Regex("\\s+"), "-"))
+
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     private fun HostsScreen(hosts: List<Host>, onAdd: () -> Unit, onOpen: (Host) -> Unit, onSettings: () -> Unit) {
@@ -389,15 +393,23 @@ class MainActivity : ComponentActivity() {
         var code by remember { mutableStateOf("") }
         var status by remember { mutableStateOf("") }
         var busy by remember { mutableStateOf(false) }
+        var name by remember { mutableStateOf(pairingName()) }
         Text(stringResource(R.string.add_hint),
             color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedTextField(name, { typed ->
+                name = dev.agdroid.hosts.cleanPhoneName(typed)
+                getSharedPreferences("settings", MODE_PRIVATE).edit().putString("pairingName", name).apply()
+            }, label = { Text(stringResource(R.string.add_name)) }, supportingText = { Text(stringResource(R.string.add_name_sub)) },
+            singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("add-name"),
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrectEnabled = false,
+                capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None))
 
         fun start(text: String) {
             val parsed = try { PairingCode.parse(text) } catch (e: PairingCode.Error) { status = e.text.get(this@MainActivity); return }
             busy = true
             thread {
                 try {
-                    val host = Pairer(store, deviceName()).pair(parsed) { step ->
+                    val host = Pairer(store, name.ifEmpty { pairingName() }.ifEmpty { "android" }).pair(parsed) { step ->
                         runOnUiThread {
                             status = when (step) {
                                 Pairer.Step.Connecting -> getString(R.string.pair_connecting, parsed.host)

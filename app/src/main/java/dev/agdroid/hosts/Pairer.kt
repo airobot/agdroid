@@ -102,3 +102,7 @@ class Pairer(private val store: HostRegistry, private val deviceName: String, pr
         return host
     }
 }
+
+/** Имя телефона на хосте, как его чистит agterm (agtermCore `AuthorizedPhones.cleanName`): без пробелов, кавычек и управляющих, до 64 символов. */
+fun cleanPhoneName(name: String): String =
+    name.filter { !it.isISOControl() && !it.isWhitespace() && it !in "\"'`‘’“”" }.take(64)
