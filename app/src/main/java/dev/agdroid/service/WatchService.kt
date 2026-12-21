@@ -77,7 +77,7 @@ class WatchService : Service() {
             .setOngoing(true)
             .build()
 
-    private fun notify(h: Host, a: AlertRules.Alert) {
+    internal fun notify(h: Host, a: AlertRules.Alert) {
         val title = dev.agdroid.core.TextSymbols.plain("${h.name}: ${a.sessionName}")
         val text = when {
             a.questionId == null -> getString(R.string.alert_waiting)
@@ -102,7 +102,7 @@ class WatchService : Service() {
     }
 
     /** Снимает уведомления этого хоста о сессиях, что уже не ждут (iOS PushAlert `settled`, `unlisted`). */
-    private fun settle(h: Host, waiting: Set<String>) {
+    internal fun settle(h: Host, waiting: Set<String>) {
         val nm = getSystemService(NotificationManager::class.java)
         nm.activeNotifications.filter { it.tag == key(h) && it.notification.extras.getString(EXTRA_SESSION) !in waiting }
             .forEach { nm.cancel(it.tag, it.id) }
