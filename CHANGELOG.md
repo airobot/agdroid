@@ -7,6 +7,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 ## [Unreleased]
 
 ### Added
+- When the Mac shares its terminal theme with phones, a pane takes the Mac's colors, as in the iPhone app.
 - A "needs you" notification goes away by itself once the session no longer waits: answered on the Mac, closed, or its window closed, as in the iPhone app.
 - Adding a host lets you name this phone as the host will list it (no spaces or quotes); the name is kept for the next pairing, as in the iPhone app.
 - If a host presents another key than the one paired, the app stops dialing it and shows both fingerprints with "Forget", as in the iPhone app; before, it kept retrying with a one-line error.

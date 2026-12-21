@@ -488,15 +488,19 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
     // картинка из терминала на весь экран; закрылась — клавиатура не возвращается сама, как и после ссылки
     var viewed by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     viewed?.let { ImageViewer(it) { viewed = null } }
-    // палитра терминала по теме: общая схема Termux, затем сброс цветов эмулятора и перерисовка
+    // палитра терминала: тема мака, если он её делит (iOS TerminalScreen `restyle`), иначе телефонная по теме;
+    // общая схема Termux, затем сброс цветов эмулятора и перерисовка
     val mode = resolveTheme(Appearance.theme.value, isSystemInDarkTheme())
-    LaunchedEffect(mode) {
-        // палитра всегда телефонная, а программы подбирают цвета под тёмный фон мака: блеклый текст поднимаем до 7:1
-        com.termux.view.TerminalRenderer.sReadable = true
-        TerminalColors.COLOR_SCHEME.updateWith(terminalColors(mode))
+    val look by (stream?.look ?: remember { kotlinx.coroutines.flow.MutableStateFlow(null) }).collectAsState()
+    LaunchedEffect(mode, look) {
+        // программы подбирают цвета под фон мака: поднимаем блеклый текст до 7:1, только когда фон телефонный
+        com.termux.view.TerminalRenderer.sReadable = look == null
+        TerminalColors.COLOR_SCHEME.updateWith(terminalColors(mode, look))
+        TerminalLook.background = look?.background?.let(::hostColor)
         session.emulator?.mColors?.reset()
         holder[0]?.onScreenUpdated()
     }
+    DisposableEffect(Unit) { onDispose { TerminalLook.background = null } }
 
     // страница поверх терминала: клавиатура не должна печатать в скрытую под ней строку
     val covered = stream?.pages?.shown?.collectAsState()?.value?.isNotEmpty() == true
@@ -521,10 +525,12 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
     LaunchedEffect(phase) { if (phase != PaneController.Phase.Live) sender.drop() }
     // курсор терминала прячется, пока каретка — в «Тексте» (iOS #1295)
     LaunchedEffect(compose.open) { holder[0]?.setCursorHidden(compose.open) }
+    // схему Termux эффект выше обновит позже этой композиции: цвета мака берём из его темы напрямую
     val palette = TerminalColors.COLOR_SCHEME.mDefaultColors
-    val background = palette[com.termux.terminal.TextStyle.COLOR_INDEX_BACKGROUND]
-    // тот же порог читаемости, что у текста терминала
-    val foreground = com.termux.view.ContrastFloor.raise(palette[com.termux.terminal.TextStyle.COLOR_INDEX_FOREGROUND], background)
+    val background = look?.background?.let(::hostColor) ?: palette[com.termux.terminal.TextStyle.COLOR_INDEX_BACKGROUND]
+    // тот же порог читаемости, что у текста терминала; цвета мака не трогаем, как и в самом терминале
+    val foreground = look?.foreground?.let(::hostColor)
+        ?: com.termux.view.ContrastFloor.raise(palette[com.termux.terminal.TextStyle.COLOR_INDEX_FOREGROUND], background)
 
     TerminalChrome(
         title = title, phase = phase, ctrl = ctrl, subtitle = subtitle, onBack = onBack, agentStatus = agentStatus,
@@ -668,8 +674,17 @@ private class ViewClient(private val view: TerminalView, private val readCtrl: (
 
 /** Фон под терминалом (виден, пока эмулятор не нарисовался): как фон палитры терминала. */
 @Composable
-fun terminalBackground(): Color = when (resolveTheme(Appearance.theme.value, isSystemInDarkTheme())) {
+fun terminalBackground(): Color = TerminalLook.background?.let { Color(it) } ?: when (resolveTheme(Appearance.theme.value, isSystemInDarkTheme())) {
     ThemeMode.LIGHT -> Color.White
     ThemeMode.BLACK -> Color.Black
     else -> Color(0xFF1C1C1E)
 }
+
+/** Фон терминала по теме мака, пока открыта панель с ней: им же красится место вокруг терминала. */
+object TerminalLook {
+    var background by mutableStateOf<Int?>(null)
+}
+
+/** Цвет мака `#rrggbb`; иное (имена ghostty, `cell-foreground`) не разбираем — остаётся цвет телефона. */
+fun hostColor(value: String): Int? =
+    value.takeIf { it.matches(Regex("#[0-9a-fA-F]{6}")) }?.let { (0xFF000000 or it.drop(1).toLong(16)).toInt() }

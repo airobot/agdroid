@@ -32,8 +32,6 @@ class PresentationTest {
         assertTrue("pending.snapshot" in kinds)
         assertTrue("page.links" in kinds && "page.forward" in kinds)
         assertTrue("page.files" in kinds && "page.expand" in kinds && "page.accept" in kinds)
-        // внешний вид мака телефон не принимает
-        assertFalse("appearance" in kinds)
     }
 
     @Test fun phoneFramesCarryHostGenAndRevZero() {
@@ -100,5 +98,16 @@ class PresentationTest {
         assertFalse(g.accept(Frame.Ping(6, 5))) // чужой gen
         assertTrue(g.accept(Frame.Ping(7, 3)))
         assertFalse(g.accept(Frame.Hello(8, 4, emptyList()))) // второй hello в том же соединении не меняет gen
+    }
+
+    // объявленный «appearance» обязывает разбирать тему мака: кадр как его кодирует agtermCore (sortedKeys), пустая тема
+    // в снимке (мак тему не делит) — это «рисуем свою», а не тема без цветов
+    @Test fun macLookFramesDecode() {
+        val f = Presentation.parse("""{"appearance":{"background":"#282c34","cursor":"cell-foreground","cursorBlink":false,"cursorStyle":"bar","foreground":"#abb2bf","palette":["#000000","#e06c75"]},"gen":3,"kind":"appearance","rev":9}""") as Frame.LookChanged
+        assertEquals(HostLook("#abb2bf", "#282c34", "cell-foreground", listOf("#000000", "#e06c75"), "bar", false), f.look)
+        val empty = Presentation.parse("""{"gen":3,"kind":"snapshot","rev":1,"snapshot":{"appearance":{"palette":[]}}}""") as Frame.Snapshot
+        assertNull(empty.look)
+        val withdrawn = Presentation.parse("""{"appearance":{"palette":[]},"gen":3,"kind":"appearance","rev":10}""") as Frame.LookChanged
+        assertNull(withdrawn.look)
     }
 }

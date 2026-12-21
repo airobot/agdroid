@@ -338,4 +338,5 @@
     <string name="key_changed_row">ключ хоста изменился · нажмите, чтобы узнать подробности</string>
     <string name="add_name">Имя телефона на хосте</string>
     <string name="add_name_sub">Без пробелов и кавычек.</string>
+    <string name="theme_host_look">Панель с мака, который делится темой, выглядит как на маке.</string>
 </resources>

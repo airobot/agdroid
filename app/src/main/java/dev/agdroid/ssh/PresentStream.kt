@@ -41,6 +41,9 @@ class PresentStream(
     private val _hud = MutableStateFlow<dev.agdroid.core.Hud?>(null)
     val hud: StateFlow<dev.agdroid.core.Hud?> = _hud
     /** Статус агента сессии, как его шлёт мак (iOS `PaneSession.status`). */
+    /** Тема терминала мака; переживает переподключение, как в iOS (`appearance` хранится между attach). */
+    private val _look = MutableStateFlow<dev.agdroid.core.HostLook?>(null)
+    val look: StateFlow<dev.agdroid.core.HostLook?> = _look
     private val _status = MutableStateFlow<Presentation.Status?>(null)
     val status: StateFlow<Presentation.Status?> = _status
     /** Причины `status.clear`, уже отправленные за это открытие; новый статус снова разрешает все, кроме select. */
@@ -131,7 +134,8 @@ class PresentStream(
             is Frame.Ended -> { _link.value = Link.ENDED; pages.takeDown(); dropAsk(refuse = false); _hud.value = null; return true }
             // remaining 0 — время мака уже вышло; свой таймер на остаток держит экран
             is Frame.HudShown -> _hud.value = f.hud?.takeIf { it.over(pane) && it.remaining != 0.0 }
-            is Frame.Snapshot -> { _hud.value = f.hud?.takeIf { it.over(pane) && it.remaining != 0.0 }; status(f.status) }
+            is Frame.Snapshot -> { _hud.value = f.hud?.takeIf { it.over(pane) && it.remaining != 0.0 }; status(f.status); _look.value = f.look }
+            is Frame.LookChanged -> _look.value = f.look
             is Frame.StatusShown -> status(f.status)
             is Frame.AskRequest -> {
                 val a = f.ask

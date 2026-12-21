@@ -64,6 +64,8 @@ fun SettingsScreen(onBack: () -> Unit, notifications: @Composable () -> Unit = {
             ).forEach { (mode, label) ->
                 Choice(stringResource(label), theme == mode, "theme:${mode.name}") { Appearance.setTheme(ctx, mode) }
             }
+            Text(stringResource(R.string.theme_host_look), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             SectionTitle(stringResource(R.string.settings_screen))
             val awake = Appearance.keepAwake.value
             ListItem(modifier = Modifier.clickable { Appearance.setKeepAwake(ctx, !awake) }.testTag("keep-awake"),

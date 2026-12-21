@@ -87,6 +87,16 @@ fun resolveTheme(mode: ThemeMode, systemDark: Boolean): ThemeMode = when (mode) 
 }
 
 /** Цвета терминала под тему: фон, текст, курсор (как `background`/`foreground`/`cursor` в termux.properties). */
+/** Палитра телефона по теме, поверх неё — то, что задал мак ([look]); поле, что не разобралось, остаётся телефонным. */
+fun terminalColors(mode: ThemeMode, look: dev.agdroid.core.HostLook?): Properties = terminalColors(mode).apply {
+    if (look == null) return@apply
+    fun hex(v: String?) = v?.takeIf { hostColor(it) != null }
+    hex(look.foreground)?.let { put("foreground", it) }
+    hex(look.background)?.let { put("background", it) }
+    hex(look.cursor)?.let { put("cursor", it) }
+    look.palette.take(16).forEachIndexed { i, c -> hex(c)?.let { put("color$i", it) } }
+}
+
 fun terminalColors(mode: ThemeMode): Properties = Properties().apply {
     when (mode) {
         // белый и ярко-белый ANSI на белом фоне пропали бы — делаем их серыми

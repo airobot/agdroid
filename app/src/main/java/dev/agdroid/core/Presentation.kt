@@ -32,7 +32,7 @@ object Presentation {
      * markdown, текстом, документом и PDF, логи и текстовые действия (поиск, перенос, diff, JSON Lines), ссылки markdown,
      * проброс dev-сервера. `page.accept` — как у iPhone: страницу с `acceptFiles` берём, файлы в неё не пускаем (FILE_GUARD).
      */
-    val PHONE_KINDS = listOf("status", "status.clear", "lead.report", "offer.id", "ended", "asks.only", "ask.form", "ask.other", "pending.snapshot", "page.content", "page.document", "page.pdf", "page.text", "page.links", "page.forward", "page.files", "page.expand", "page.accept") + PAGE_KINDS
+    val PHONE_KINDS = listOf("status", "status.clear", "lead.report", "offer.id", "ended", "asks.only", "ask.form", "ask.other", "pending.snapshot", "page.content", "page.document", "page.pdf", "page.text", "page.links", "page.forward", "page.files", "page.expand", "page.accept", "appearance") + PAGE_KINDS
 
     fun cmd(session: String) = "zmx present ${Remote.shQuote(session)}"
 
@@ -150,7 +150,9 @@ object Presentation {
         /** Панель HUD сессии; [hud] null — мак её снял. */
         data class HudShown(override val gen: Int, override val rev: Int, val hud: Hud?) : Frame
         /** Снапшот: из него телефону нужны HUD и статус (нет поля — нет и их). */
-        data class Snapshot(override val gen: Int, override val rev: Int, val hud: Hud?, val status: Status?) : Frame
+        data class Snapshot(override val gen: Int, override val rev: Int, val hud: Hud?, val status: Status?, val look: HostLook? = null) : Frame
+        /** Тема терминала мака (agtermCore `PresentationAppearance`); null — мак её не делит, рисуем свою. */
+        data class LookChanged(override val gen: Int, override val rev: Int, val look: HostLook?) : Frame
         data class StatusShown(override val gen: Int, override val rev: Int, val status: Status?) : Frame
         /** status, notify… — телефону пока не нужны. */
         data class Other(override val gen: Int, override val rev: Int, val kind: String) : Frame
@@ -187,7 +189,8 @@ object Presentation {
             "pending.chunk" -> o.o("pending")?.let { p -> p.i("index")?.let { i -> p.s("data")?.let { Frame.PendingChunk(gen, rev, i, it) } } } ?: Frame.Other(gen, rev, kind)
             "pending.commit" -> Frame.PendingCommit(gen, rev)
             "hud" -> Frame.HudShown(gen, rev, o.o("hud")?.let(::hud))
-            "snapshot" -> o.o("snapshot").let { s -> Frame.Snapshot(gen, rev, s?.o("hud")?.let(::hud), s?.o("status")?.let(::status)) }
+            "snapshot" -> o.o("snapshot").let { s -> Frame.Snapshot(gen, rev, s?.o("hud")?.let(::hud), s?.o("status")?.let(::status), s?.o("appearance")?.let(::look)) }
+            "appearance" -> Frame.LookChanged(gen, rev, o.o("appearance")?.let(::look))
             "status" -> Frame.StatusShown(gen, rev, o.o("status")?.let(::status))
             else -> Frame.Other(gen, rev, kind)
         }
@@ -220,6 +223,13 @@ object Presentation {
         }
 
         private companion object { const val MAX_BATCH = 8 * 1024 * 1024 }
+    }
+
+    /** Пустая тема (`{"palette":[]}`) — мак её не делит: как отсутствие. */
+    private fun look(a: JsonObject): HostLook? {
+        val palette = (a["palette"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        return HostLook(a.s("foreground"), a.s("background"), a.s("cursor"), palette, a.s("cursorStyle"),
+            (a["cursorBlink"] as? JsonPrimitive)?.booleanOrNull).takeIf { it != HostLook.EMPTY }
     }
 
     private fun status(s: JsonObject): Status? {
@@ -276,4 +286,15 @@ object Presentation {
             return true
         }
     }
+}
+
+/**
+ * Тема терминала мака для телефона (agtermCore `PresentationAppearance`): цвета `#rrggbb`, кроме [cursor] — сырое
+ * значение ghostty; [palette] — первые 16 цветов. Мак шлёт её, только когда в его настройках телефонам дана тема.
+ */
+data class HostLook(
+    val foreground: String? = null, val background: String? = null, val cursor: String? = null,
+    val palette: List<String> = emptyList(), val cursorStyle: String? = null, val cursorBlink: Boolean? = null,
+) {
+    companion object { val EMPTY = HostLook() }
 }
