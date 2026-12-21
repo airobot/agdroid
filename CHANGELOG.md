@@ -6,6 +6,10 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-21
+
+**Connecting now asks for your fingerprint or PIN** if you have not confirmed in agdroid for 5 minutes, even right after unlocking the phone, as on the iPhone. This is expected, not a bug.
+
 ### Added
 - Settings ▸ About ▸ Changelog shows what each version brought, in the app's language, without going online.
 - Settings ▸ Security ▸ Lock with fingerprint: the app asks for your fingerprint or PIN when it opens and after a minute away, and recent apps do not show its screen. The iPhone app has no such lock.
