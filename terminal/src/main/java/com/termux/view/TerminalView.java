@@ -8,7 +8,8 @@
  * a tap on a kitty image hands a copy of it to TerminalViewClient.onOpenImage instead of opening the keyboard;
  * a grid the session keeps (TerminalSession.GridListener, the host's pane size) is drawn at that size instead of fitting
  * the view: a pinch zooms it, two fingers or a one-finger drag that sets off sideways move around it, and one-finger
- * touches act on what is drawn under them.
+ * touches act on what is drawn under them; in a split (setPaneSwitch) a clearly sideways drag pulls past the edge
+ * toward the pane beside it and switches on lift (PaneSwipe).
  */
 package com.termux.view;
 
@@ -94,6 +95,13 @@ public final class TerminalView extends View {
     /** A one-finger drag over a kept grid wider than the view: 0 undecided, 1 pans sideways until lift, -1 as before. */
     private int mSideways;
     private float mSideDownX, mSideDownY, mSideLastX;
+    /** Switches to the split pane `step` panes away; null without a split. */
+    public interface PaneSwitch { void switchPane(int step); }
+    private PaneSwitch mPaneSwitch;
+    /** The drag set off clearly sideways in a split, so it may switch panes; how far it went past the edge, in px. */
+    private boolean mTurns;
+    private float mPull;
+    private android.view.VelocityTracker mSideSpeed;
     final GestureAndScaleRecognizer mGestureRecognizer;
 
     /** Keep track of where mouse touch event started which we report as mouse scroll. */
@@ -753,6 +761,8 @@ public final class TerminalView extends View {
                 mGestureRecognizer.onTouchEvent(cancel);
                 cancel.recycle();
                 mLastSpan = 0;
+                // a pull toward the pane beside ends without switching
+                if (mSideways == 1) { mSideways = -1; letGo(); }
             }
             if (mTwoFingers) {
                 twoFingers(event);
@@ -768,7 +778,13 @@ public final class TerminalView extends View {
             inGrid.recycle();
             return handled;
         }
+        if (mPaneSwitch != null && !event.isFromSource(InputDevice.SOURCE_MOUSE) && sideways(event)) return true;
         return touch(event);
+    }
+
+    /** In a split, a sideways swipe calls [paneSwitch] on lift; null turns it off. */
+    public void setPaneSwitch(PaneSwitch paneSwitch) {
+        mPaneSwitch = paneSwitch;
     }
 
     private boolean touch(MotionEvent event) {
@@ -1229,22 +1245,35 @@ public final class TerminalView extends View {
      * As the iPhone app (agterm #1303): a one-finger drag that sets off mostly sideways over a kept grid wider than the
      * view moves the grid sideways until lift, for one hand. It never scrolls rows, sends the program keys or glides,
      * even when it turns vertical; a vertical drag, two fingers and a long-press selection behave as before.
+     * In a split (#1324) a drag that sets off more than twice as fast sideways as vertically also pulls toward the pane
+     * beside it: past the edge of a wide grid, and all of it on a pane that fits the view; the view follows the pull at
+     * half its length and switches on lift when PaneSwipe.step says so.
      */
     private boolean sideways(MotionEvent event) {
         final int masked = event.getActionMasked();
         final float x = event.getX(), y = event.getY();
         if (masked == MotionEvent.ACTION_DOWN) {
-            mSideways = 0; mSideDownX = x; mSideDownY = y;
+            mSideways = 0; mSideDownX = x; mSideDownY = y; mTurns = false;
+            if (mSideSpeed != null) mSideSpeed.clear();
             return false;
         }
         if (mSideways == 1) {
+            if (mSideSpeed != null) mSideSpeed.addMovement(event);
             if (masked == MotionEvent.ACTION_MOVE) {
-                mPanX += mSideLastX - x;
+                sidestep(x - mSideLastX);
                 mSideLastX = x;
-                clampPan();
-                invalidate();
-            } else if (masked == MotionEvent.ACTION_UP || masked == MotionEvent.ACTION_CANCEL) {
+            } else if (masked == MotionEvent.ACTION_UP) {
+                sidestep(x - mSideLastX);
                 mSideways = 0;
+                float flick = 0;
+                if (mSideSpeed != null) {
+                    mSideSpeed.computeCurrentVelocity(1000);
+                    flick = mSideSpeed.getXVelocity();
+                }
+                turn(flick);
+            } else if (masked == MotionEvent.ACTION_CANCEL || masked == MotionEvent.ACTION_POINTER_DOWN) {
+                mSideways = masked == MotionEvent.ACTION_CANCEL ? 0 : -1;
+                letGo();
             }
             return true;
         }
@@ -1252,8 +1281,10 @@ public final class TerminalView extends View {
             final float dx = x - mSideDownX, dy = y - mSideDownY;
             final int slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
             if (dx * dx + dy * dy < slop * slop) return false;
-            boolean wide = contentWidth() * mZoom > getWidth() + 0.5f;
-            if (!wide || isSelectingText() || Math.abs(dx) <= Math.abs(dy)) { mSideways = -1; return false; }
+            boolean wide = isFixedGrid() && contentWidth() * mZoom > getWidth() + 0.5f;
+            boolean free = !isSelectingText() && event.getPointerCount() == 1;
+            mTurns = free && mPaneSwitch != null && PaneSwipe.turns(dx, dy);
+            if (!mTurns && !(free && wide && Math.abs(dx) > Math.abs(dy))) { mSideways = -1; return false; }
             // decided before the recognizer saw the drag go past the slop: it gets a cancel, not a scroll
             mSideways = 1;
             MotionEvent cancel = MotionEvent.obtain(event);
@@ -1261,9 +1292,42 @@ public final class TerminalView extends View {
             mGestureRecognizer.onTouchEvent(cancel);
             cancel.recycle();
             mSideLastX = mSideDownX;
+            mPull = 0;
+            if (mSideSpeed == null) mSideSpeed = android.view.VelocityTracker.obtain();
+            mSideSpeed.clear();
+            mSideSpeed.addMovement(event);
             return sideways(event);
         }
         return false;
+    }
+
+    /** Moves a wide grid by the finger's [dx]; in a split, what goes past its edge becomes the pull. */
+    private void sidestep(float dx) {
+        final float edge = isFixedGrid() ? Math.max(0, contentWidth() * mZoom - getWidth()) : 0;
+        final float proposed = mPanX - mPull - dx;
+        final float pan = Math.max(0, Math.min(proposed, edge));
+        if (isFixedGrid() && pan != mPanX) {
+            mPanX = pan;
+            invalidate();
+        }
+        mPull = mTurns ? pan - proposed : 0;
+        animate().cancel();
+        setTranslationX(mPull / 2);
+    }
+
+    private void turn(float flick) {
+        final float pulled = letGo();
+        if (mPaneSwitch == null) return;
+        final float density = getResources().getDisplayMetrics().density;
+        final int step = PaneSwipe.step(pulled / density, flick / density, getWidth() / density);
+        if (step != 0) mPaneSwitch.switchPane(step);
+    }
+
+    private float letGo() {
+        final float pulled = mPull;
+        mPull = 0;
+        if (pulled != 0 || getTranslationX() != 0) animate().translationX(0).setDuration(200).setInterpolator(new android.view.animation.DecelerateInterpolator());
+        return pulled;
     }
 
     /** The view's point as a point of the drawn grid. */

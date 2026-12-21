@@ -463,7 +463,8 @@ enum class TerminalKey(val label: String, val keyCode: Int = 0, val bytes: Strin
 /** Экран терминала одной сессии: эмулятор Termux поверх [PaneController]. */
 @Composable
 fun TerminalScreen(title: String, controller: PaneController, subtitle: String? = null, onBack: (() -> Unit)? = null, stream: dev.agdroid.ssh.PresentStream? = null,
-                   header: @Composable () -> Unit = {}, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {}) {
+                   header: @Composable () -> Unit = {}, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
+                   switchPane: ((Int) -> Unit)? = null) {
     val context = LocalContext.current
     val phase by controller.state.collectAsState()
     var ctrl by remember { mutableStateOf(false) }
@@ -594,6 +595,8 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
                     requestFocus()
                 }
             },
+            // разделённая сессия: свайп вбок тянет к соседней половине (iOS #1324)
+            update = { v -> v.setPaneSwitch(switchPane?.let { s -> TerminalView.PaneSwitch { s(it) } }) },
         )
     }
 }

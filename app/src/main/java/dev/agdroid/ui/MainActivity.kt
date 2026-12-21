@@ -533,12 +533,14 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         // разделённая сессия: какая половина на экране; смена отпускает одну панель и берёт другую (как iOS switchPane)
         var shown by remember(host, session.id) { mutableStateOf(first.identity) }
         val pane = session.panes.firstOrNull { it.identity == shown && it.held != true && it.endpoint != null } ?: first
-        key(pane.identity) { PaneTerminal(host, session, window, pane, keeping, onBack) { if (session.panes.size > 1) PaneSwitcher(session, pane.identity) { shown = it } } }
+        // свайп вбок по терминалу тоже переключает половину (iOS #1324)
+        val swipe: ((Int) -> Unit)? = if (session.panes.size > 1) { step -> dev.agdroid.core.PaneSides.beside(session, pane.identity, step)?.let { shown = it } } else null
+        key(pane.identity) { PaneTerminal(host, session, window, pane, keeping, onBack, swipe) { if (session.panes.size > 1) PaneSwitcher(session, pane.identity) { shown = it } } }
     }
 
     @Composable
     private fun PaneTerminal(host: Host, session: CatalogSession, window: String?, pane: dev.agdroid.core.CatalogPane, keeping: Boolean?, onBack: () -> Unit,
-                             header: @Composable () -> Unit) {
+                             switchPane: ((Int) -> Unit)?, header: @Composable () -> Unit) {
         val controller = remember(host, session.id) {
             PaneController({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host)) }, pane, session.hasAgent,
                 // выбор из меню строки держится и при смене половины, пока не вернулись к списку (iOS #1301)
@@ -548,7 +550,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         val stream = remember(host, session.id) {
             dev.agdroid.ssh.PresentStream({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host)) }, session.id, pane.identity)
         }
-        TerminalScreen(session.name, controller, subtitle = host.name, onBack = onBack, stream = stream, header = header, actions = {
+        TerminalScreen(session.name, controller, subtitle = host.name, onBack = onBack, stream = stream, header = header, switchPane = switchPane, actions = {
             // в разделённой сессии — в показанной половине (`--pane-id`, новый мак)
             CustomCommandsMenu(host, session.id, window, pane.identity.takeIf { session.panes.size > 1 })
         })

@@ -6,7 +6,8 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
-## [0.6.1] - 2026-12-21
+### Added
+- In a split session, swipe sideways on the terminal to switch to the other pane: left for the right or bottom pane, right for the left or top one. On a pane kept at the host's size, keep dragging past its edge.
 
 ### Changed
 - Face unlock opens the app and connects without an extra "Confirm" tap.
