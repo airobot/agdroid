@@ -3,6 +3,7 @@ package dev.agdroid.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -69,6 +70,38 @@ fun LicensesScreen(selected: License?, onSelect: (License?) -> Unit, onBack: () 
             val text = remember(selected) { runCatching { ctx.assets.open(selected.asset).bufferedReader().readText() }.getOrDefault(selected.url) }
             Text(text, Modifier.padding(inner).fillMaxSize().verticalScroll(rememberScrollState()).horizontalScroll(rememberScrollState())
                 .padding(16.dp).testTag("license-text"), fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+        }
+    }
+}
+
+/** История изменений: вышедшие версии из CHANGELOG, вложенного в приложение при сборке, на языке приложения. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChangelogScreen(onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    val ctx = LocalContext.current
+    val language = ctx.resources.configuration.locales[0].language
+    val versions = remember(language) {
+        val file = if (language == "ru") "changelog/CHANGELOG.ru.md" else "changelog/CHANGELOG.md"
+        runCatching { ctx.assets.open(file).bufferedReader().readText() }.map { dev.agdroid.core.Updates.history(it) }.getOrDefault(emptyList())
+    }
+    val installed = dev.agdroid.BuildConfig.VERSION_NAME.substringBefore('-')
+    Scaffold(modifier = Modifier.readableScreen(MaterialTheme.colorScheme.background), topBar = {
+        TopAppBar(title = { Text(stringResource(R.string.about_changelog)) },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } })
+    }) { inner ->
+        Column(Modifier.padding(inner).fillMaxSize().readable().verticalScroll(rememberScrollState()).padding(16.dp).testTag("changelog"),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (versions.isEmpty()) Text(stringResource(R.string.update_no_notes))
+            versions.forEachIndexed { i, v ->
+                val title = buildString {
+                    append(v.version)
+                    if (v.date.isNotEmpty()) append(" · ").append(v.date)
+                    if (v.version == installed) append(" · ").append(ctx.getString(R.string.changelog_installed))
+                }
+                Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = if (i == 0) 0.dp else 24.dp))
+                Notes(remember(v) { dev.agdroid.core.Updates.notes(v.notes) })
+            }
         }
     }
 }

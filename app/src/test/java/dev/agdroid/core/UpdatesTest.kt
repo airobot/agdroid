@@ -84,4 +84,13 @@ class UpdatesTest {
         // старые релизы без русского раздела — английский текст
         assertEquals(listOf("Added", "New thing."), Updates.notes(Updates.localized("### Added\n- New thing.\n", "ru")).map { it.text })
     }
+
+    @Test fun historyShowsOnlyReleasedVersionsEachWithItsOwnText() {
+        val md = "# Changelog\n\nIntro for writers.\n\n## [Unreleased]\n\n### Added\n- Not out yet.\n\n" +
+            "## [0.5.0] - 2026-12-21\n\n**Pair again.**\n\n### Added\n- Snooze.\n\n## [0.4.3] - 2026-12-20\n\n### Added\n- Swipe typing.\n"
+        val h = Updates.history(md)
+        assertEquals(listOf("0.5.0" to "2026-12-21", "0.4.3" to "2026-12-20"), h.map { it.version to it.date })
+        assertEquals(listOf("Pair again.", "Added", "Snooze."), Updates.notes(h[0].notes).map { it.text })
+        assertEquals(listOf("Added", "Swipe typing."), Updates.notes(h[1].notes).map { it.text })
+    }
 }

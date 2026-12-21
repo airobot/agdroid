@@ -44,14 +44,18 @@ enum class AppLanguage(val tag: String?) { SYSTEM(null), ENGLISH("en"), RUSSIAN(
 @Composable
 fun SettingsScreen(onBack: () -> Unit, notifications: @Composable () -> Unit = {}) {
     val ctx = LocalContext.current
+    // до ранних return: вернувшись из лицензий или истории изменений, список на том же месте
+    val scroll = rememberScrollState()
     var licenses by remember { mutableStateOf(false) }
+    var changelog by remember { mutableStateOf(false) }
+    if (changelog) return ChangelogScreen(onBack = { changelog = false })
     var license by remember { mutableStateOf<License?>(null) }
     if (licenses) return LicensesScreen(license, { license = it }, onBack = { licenses = false })
     Scaffold(modifier = Modifier.readableScreen(MaterialTheme.colorScheme.background), topBar = {
         TopAppBar(title = { Text(stringResource(R.string.settings)) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } })
     }) { inner ->
-        Column(Modifier.padding(inner).fillMaxSize().readable().verticalScroll(rememberScrollState())) {
+        Column(Modifier.padding(inner).fillMaxSize().readable().verticalScroll(scroll)) {
             SectionTitle(stringResource(R.string.notifications))
             notifications()
             Text(stringResource(R.string.notifications_rule), style = MaterialTheme.typography.bodySmall,
@@ -153,6 +157,8 @@ fun SettingsScreen(onBack: () -> Unit, notifications: @Composable () -> Unit = {
             val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty() }
             ListItem(headlineContent = { Text("${stringResource(R.string.app_name)} $version") },
                 supportingContent = { Text(stringResource(R.string.about_unofficial)) })
+            ListItem(modifier = Modifier.clickable { changelog = true }.testTag("about-changelog"),
+                headlineContent = { Text(stringResource(R.string.about_changelog)) })
             val uri = androidx.compose.ui.platform.LocalUriHandler.current
             ListItem(modifier = Modifier.clickable { uri.openUri(SOURCE_URL) }.testTag("about-source"),
                 headlineContent = { Text(stringResource(R.string.about_source)) }, supportingContent = { Text(SOURCE_URL) })

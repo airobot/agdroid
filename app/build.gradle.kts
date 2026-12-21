@@ -103,6 +103,23 @@ dependencies {
     androidTestImplementation(libs.compose.ui.test.junit4)
 }
 
+// История изменений в приложении (Настройки ▸ О приложении): оба CHANGELOG кладутся в assets/changelog при сборке
+abstract class ChangelogAssets : DefaultTask() {
+    @get:InputFiles abstract val sources: ConfigurableFileCollection
+    @get:OutputDirectory abstract val out: DirectoryProperty
+    @TaskAction fun copy() {
+        val dir = out.get().asFile.resolve("changelog")
+        dir.deleteRecursively(); dir.mkdirs()
+        sources.forEach { it.copyTo(dir.resolve(it.name), overwrite = true) }
+    }
+}
+val changelogAssets = tasks.register<ChangelogAssets>("changelogAssets") {
+    sources.from(rootProject.file("CHANGELOG.md"), rootProject.file("CHANGELOG.ru.md"))
+}
+androidComponents {
+    onVariants { it.sources.assets?.addGeneratedSourceDirectory(changelogAssets, ChangelogAssets::out) }
+}
+
 // Тесты на JVM гоняем на Java 21 (требование Robolectric для свежих SDK), сборка остаётся на 17
 tasks.withType<Test>().configureEach {
     javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })

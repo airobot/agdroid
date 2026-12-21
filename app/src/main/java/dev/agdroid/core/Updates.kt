@@ -46,6 +46,24 @@ object Updates {
 
     const val NOTES_MAX = 16000
 
+    /** Версия из CHANGELOG: заголовок `## [X.Y.Z] - дата` и текст до следующего. */
+    data class Version(val version: String, val date: String, val notes: String)
+
+    /** Вышедшие версии CHANGELOG по порядку файла (новые сверху); `[Unreleased]` и вступление до первой версии не показываются. */
+    fun history(changelog: String): List<Version> {
+        val head = Regex("""^## \[([^\]]+)](?:\s*-\s*(.*))?$""")
+        val out = mutableListOf<Version>()
+        var version: String? = null; var date = ""; val body = StringBuilder()
+        fun flush() { version?.takeIf { parts(it) != null }?.let { out += Version(it, date, body.toString().trim()) } }
+        changelog.lines().forEach { line ->
+            val m = head.find(line.trimEnd())
+            if (m != null) { flush(); version = m.groupValues[1]; date = m.groupValues[2].trim(); body.clear() }
+            else if (version != null) body.append(line).append('\n')
+        }
+        flush()
+        return out
+    }
+
     /** Сумма из файла `.sha256` (`<hex>  <имя>`, как печатает shasum) совпала с суммой скачанного APK. */
     fun digestMatches(sha256File: String, actualHex: String): Boolean {
         val expected = sha256File.trim().substringBefore(' ').lowercase()

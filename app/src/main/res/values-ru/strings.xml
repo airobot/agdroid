@@ -206,6 +206,8 @@
     <string name="text_change_next">Следующее изменение</string>
     <string name="text_change_of">%1$d из %2$d</string>
     <plurals name="text_changes"><item quantity="one">%d изменение</item><item quantity="few">%d изменения</item><item quantity="many">%d изменений</item><item quantity="other">%d изменения</item></plurals>
+    <string name="about_changelog">История изменений</string>
+    <string name="changelog_installed">установлена</string>
     <string name="about">О приложении</string>
     <string name="about_unofficial">Неофициальный клиент agterm. Не связан с agterm и его автором.</string>
     <string name="about_source">Исходный код</string>

@@ -207,6 +207,8 @@
     <string name="text_change_next">Next change</string>
     <string name="text_change_of">%1$d of %2$d</string>
     <plurals name="text_changes"><item quantity="one">%d change</item><item quantity="other">%d changes</item></plurals>
+    <string name="about_changelog">Changelog</string>
+    <string name="changelog_installed">installed</string>
     <string name="about">About</string>
     <string name="about_unofficial">Unofficial client for agterm. Not affiliated with agterm or its author.</string>
     <string name="about_source">Source code</string>

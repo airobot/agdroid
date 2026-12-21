@@ -190,13 +190,7 @@ fun UpdateDialog(release: Updates.Release, onLater: () -> Unit, onSkip: () -> Un
                 InstallProgress(install)
                 if (!busy) {
                     if (notes.isEmpty()) Text(stringResource(R.string.update_no_notes))
-                    notes.forEach { n ->
-                        when (n.kind) {
-                            Updates.Kind.HEADING -> Text(n.text, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
-                            Updates.Kind.ITEM -> Row { Text("•  "); Text(n.text, style = MaterialTheme.typography.bodyMedium) }
-                            Updates.Kind.TEXT -> Text(n.text, style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
+                    Notes(notes)
                     // для тех, кто ставит сам, и для релиза без APK
                     if (release.apk != null) TextButton({ uri.openUri(release.page) }, Modifier.testTag("update-page")) { Text(stringResource(R.string.update_page)) }
                 }
@@ -216,4 +210,16 @@ fun UpdateDialog(release: Updates.Release, onLater: () -> Unit, onSkip: () -> Un
             }
         },
     )
+}
+
+/** Текст релиза: заголовки, пункты списком, прочее абзацами; тот же вид на экране обновления и в истории изменений. */
+@Composable
+fun Notes(notes: List<Updates.Note>) {
+    notes.forEach { n ->
+        when (n.kind) {
+            Updates.Kind.HEADING -> Text(n.text, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+            Updates.Kind.ITEM -> Row { Text("•  "); Text(n.text, style = MaterialTheme.typography.bodyMedium) }
+            Updates.Kind.TEXT -> Text(n.text, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
 }

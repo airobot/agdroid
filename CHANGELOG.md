@@ -6,8 +6,11 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Added
+- Settings ▸ About ▸ Changelog shows what each version brought, in the app's language, without going online.
+
 ### Changed
-- Settings are grouped by what they change: Language sits next to Theme, and update checks have their own Updates section before About.
+- Settings are grouped by what they change: Language sits next to Theme, and update checks have their own Updates section before About. Coming back from a page in Settings keeps your place in the list.
 
 ## [0.5.0] - 2026-12-21
 
