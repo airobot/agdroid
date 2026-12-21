@@ -1,5 +1,9 @@
 package dev.agdroid.ui
 
+import androidx.compose.ui.Alignment
+
+import androidx.compose.foundation.layout.widthIn
+
 import androidx.compose.foundation.layout.Arrangement
 
 import androidx.compose.foundation.layout.heightIn
@@ -58,7 +62,9 @@ fun WelcomeScreen(notifications: @Composable () -> Unit, onDone: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             notifications()
             AppLockRow()
-            Button(onClick = onDone, modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("welcome-done")) {
+            // на широком экране кнопка не тянется на всю строку, а стоит по центру
+            Button(onClick = onDone, modifier = Modifier.align(Alignment.CenterHorizontally).padding(16.dp).widthIn(max = 360.dp).fillMaxWidth()
+                .testTag("welcome-done")) {
                 Text(stringResource(R.string.welcome_continue))
             }
         }
