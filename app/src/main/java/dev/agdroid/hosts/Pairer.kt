@@ -37,7 +37,7 @@ interface PhoneKey {
 object KeystorePhoneKey : PhoneKey {
     override fun prepare() { DeviceKey.ensure() }
     override fun publicLine(comment: String) = DeviceKey.openSshLine(comment)
-    override fun auth() = DeviceKey.auth()
+    override fun auth() = DeviceKey.auth(presence = true)
 }
 
 class Pairer(private val store: HostRegistry, private val deviceName: String, private val key: PhoneKey = KeystorePhoneKey) {
@@ -51,7 +51,8 @@ class Pairer(private val store: HostRegistry, private val deviceName: String, pr
     class Failed(override val text: UiText) : Exception(text.toString()), HasUiText
 
     fun pair(code: PairingCode, onStep: (Step) -> Unit): Host {
-        store.find(code.host, code.port, code.user)?.let { throw Failed(UiText.of(R.string.pair_already, it.name)) }
+        // хост, сопряжённый прежним ключом без подтверждения личности, сопрягают заново поверх: запись заменится
+        store.find(code.host, code.port, code.user)?.takeIf { it.presence }?.let { throw Failed(UiText.of(R.string.pair_already, it.name)) }
         key.prepare()
         onStep(Step.Connecting)
 
@@ -96,7 +97,7 @@ class Pairer(private val store: HostRegistry, private val deviceName: String, pr
         val host = Host(
             name = code.host.substringBefore('.'),
             address = code.host, port = code.port, user = code.user,
-            hostKey = verifiedHostKey, kind = kind, phoneId = phoneId,
+            hostKey = verifiedHostKey, kind = kind, phoneId = phoneId, presence = true,
         )
         store.save(host)
         return host

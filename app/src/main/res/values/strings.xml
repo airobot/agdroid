@@ -343,4 +343,10 @@
     <string name="open_phone_size">Open at phone size</string>
     <string name="keep_host_size">Keep current size</string>
     <string name="keep_host_size_sub">A pane you open keeps the size it has on the host instead of fitting the phone: pinch zooms, two fingers move around it.</string>
+    <string name="presence_title">Unlock this phone\'s key</string>
+    <string name="presence_sub">To connect to your host</string>
+    <string name="presence_needed">Confirm it\'s you to connect</string>
+    <string name="presence_key_invalidated">This phone\'s key no longer works (the screen lock was removed). Pair the host again.</string>
+    <string name="presence_no_lock">Set a screen lock first: the phone\'s key needs a fingerprint or PIN to connect.</string>
+    <string name="presence_repair_row">Pair again: connects without a fingerprint or PIN</string>
 </resources>

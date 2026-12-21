@@ -59,7 +59,12 @@ class HostConnection private constructor(private val conn: Connection, val hostK
                     is Auth.Signer -> conn.authenticateWithPublicKey(user, auth.proxy)
                     is Auth.Key -> conn.authenticateWithPublicKey(user, auth.keyPair)
                 }
-            } catch (e: IOException) { conn.close(); throw e }
+            } catch (e: Exception) {
+                conn.close()
+                // sshlib заворачивает ошибку подписи: без подтверждения личности — его текст, а не «auth failed»
+                generateSequence<Throwable>(e) { it.cause }.filterIsInstance<PresenceNeeded>().firstOrNull()?.let { throw it }
+                throw e
+            }
             if (!ok) { conn.close(); throw KeyRefused() }
             return HostConnection(conn, presented)
         }

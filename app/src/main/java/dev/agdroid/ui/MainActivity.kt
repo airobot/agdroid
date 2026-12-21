@@ -124,7 +124,7 @@ import dev.agdroid.ssh.DeviceKey
 import dev.agdroid.ssh.HostConnection
 import kotlin.concurrent.thread
 
-class MainActivity : ComponentActivity() {
+class MainActivity : androidx.fragment.app.FragmentActivity() {
 
     private lateinit var store: HostStore
 
@@ -170,6 +170,40 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         UpdateInstall.resume(this) // вернулись из настройки «Установка приложений»
+        DeviceKey.gate.reset()
+        DeviceKey.gate.asker = ::askPresence
+        DeviceKey.dropLegacyUnless(store.all())
+    }
+
+    override fun onPause() {
+        if (DeviceKey.gate.asker == ::askPresence) DeviceKey.gate.asker = null
+        super.onPause()
+    }
+
+    /** Окно отпечатка или PIN (iOS PresenceGate.authorizeSigning): ключ телефона подпишет следующие 5 минут. */
+    private fun askPresence(done: (Boolean) -> Unit): Boolean {
+        if (!lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return false
+        runOnUiThread {
+            runCatching {
+                val prompt = androidx.biometric.BiometricPrompt(this, androidx.core.content.ContextCompat.getMainExecutor(this),
+                    object : androidx.biometric.BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: androidx.biometric.BiometricPrompt.AuthenticationResult) = done(true)
+                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = done(false)
+                    })
+                val info = androidx.biometric.BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(getString(R.string.presence_title))
+                    .setSubtitle(getString(R.string.presence_sub))
+                    .apply {
+                        // сильная биометрия вместе с PIN в одном окне есть только с Android 11
+                        if (android.os.Build.VERSION.SDK_INT >= 30) setAllowedAuthenticators(
+                            androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG or androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                        else @Suppress("DEPRECATION") setDeviceCredentialAllowed(true)
+                    }
+                    .build()
+                prompt.authenticate(info)
+            }.onFailure { done(false) }
+        }
+        return true
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -212,7 +246,7 @@ class MainActivity : ComponentActivity() {
                         is Screen.Terminal -> PaneScreen(s.host, s.session, s.window, onBack = back)
                         is Screen.Page -> {
                             val link = remember(s.host, s.session.id) {
-                                PageLink({ HostConnection.open(s.host.address, s.host.port, s.host.user, HostCheck.Pinned(s.host.hostKey), DeviceKey.auth()) }, s.session.id)
+                                PageLink({ HostConnection.open(s.host.address, s.host.port, s.host.user, HostCheck.Pinned(s.host.hostKey), DeviceKey.auth(s.host)) }, s.session.id)
                             }
                             PageScreen(s.session.name, s.host.name, link, onBack = back,
                                 actions = { live -> CustomCommandsMenu(s.host, s.session.id, s.window, null, enabled = live) })
@@ -282,7 +316,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun HostRow(h: Host, modifier: Modifier, onOpen: () -> Unit) {
         val stream = remember(h) {
-            CatalogHub.shared.acquire(h.streamKey) { HostConnection.open(h.address, h.port, h.user, HostCheck.Pinned(h.hostKey), DeviceKey.auth()) }
+            CatalogHub.shared.acquire(h.streamKey) { HostConnection.open(h.address, h.port, h.user, HostCheck.Pinned(h.hostKey), DeviceKey.auth(h)) }
         }
         DisposableEffect(stream) { onDispose { CatalogHub.shared.release(h.streamKey, stream) } }
         val state by stream.state.collectAsState()
@@ -301,7 +335,7 @@ class MainActivity : ComponentActivity() {
                         style = MaterialTheme.typography.labelSmall, color = muted)
                 }
             },
-            supportingContent = {
+            supportingContent = { Column {
                 when (val s = state.status) {
                     CatalogStream.Status.Live -> Text(stringResource(R.string.sessions_connected))
                     CatalogStream.Status.Connecting -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -309,7 +343,9 @@ class MainActivity : ComponentActivity() {
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(R.string.sessions_connecting))
                     }
-                    is CatalogStream.Status.Retrying -> {
+                    // без подтверждения личности хост не «недоступен»: связь есть, ключ ждёт отпечатка
+                    is CatalogStream.Status.Retrying -> if (s.reason.id == R.string.presence_needed || s.reason.id == R.string.presence_key_invalidated)
+                        Text(s.reason.get(this@MainActivity), color = MaterialTheme.colorScheme.error, maxLines = 2, overflow = TextOverflow.Ellipsis) else {
                         val now by produceState(System.currentTimeMillis()) { while (true) { kotlinx.coroutines.delay(30_000); value = System.currentTimeMillis() } }
                         val ago = LastSeen.get(this@MainActivity, h)?.let {
                             if (now - it < 60_000) stringResource(R.string.host_seen_now)
@@ -322,7 +358,10 @@ class MainActivity : ComponentActivity() {
                     is CatalogStream.Status.Refused -> Text(if (s.keyChanged != null) stringResource(R.string.key_changed_row) else s.reason.get(this@MainActivity),
                         color = if (s.keyChanged != null) MaterialTheme.colorScheme.error else StatusColors.blocked, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-            },
+                // сопряжён до ключа с подтверждением личности: входит без отпечатка, пока не сопрягут заново
+                if (!h.presence) Text(stringResource(R.string.presence_repair_row), color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("repair-host"))
+            } },
             trailingContent = {
                 if (state.status == CatalogStream.Status.Live) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag("host-summary")) {
                     // число окон знает только мак; пока каталог не свежий, худший статус может быть неполным
@@ -454,12 +493,12 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun PaneTerminal(host: Host, session: CatalogSession, window: String?, pane: dev.agdroid.core.CatalogPane, onBack: () -> Unit, header: @Composable () -> Unit) {
         val controller = remember(host, session.id) {
-            PaneController({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth()) }, pane, session.hasAgent,
+            PaneController({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host)) }, pane, session.hasAgent,
                 keepHostSize = { ComposePrefs.keepHostSize(this@MainActivity) })
         }
         DisposableEffect(session.id) { Watching.session = session.id; onDispose { if (Watching.session == session.id) Watching.session = null } }
         val stream = remember(host, session.id) {
-            dev.agdroid.ssh.PresentStream({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth()) }, session.id, pane.identity)
+            dev.agdroid.ssh.PresentStream({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host)) }, session.id, pane.identity)
         }
         TerminalScreen(session.name, controller, subtitle = host.name, onBack = onBack, stream = stream, header = header, actions = {
             // в разделённой сессии — в показанной половине (`--pane-id`, новый мак)
@@ -482,7 +521,7 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(enabled) { if (!enabled) { commands = false; menu = false } }
         fun request(arguments: List<String>, operands: List<String> = emptyList(), done: (ActionReply) -> Unit) = thread {
             val reply = runCatching {
-                val c = HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth())
+                val c = HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host))
                 try { c.sessionAction(arguments, operands) } finally { c.close() }
             }.getOrElse { ActionReply.Unanswered }
             runOnUiThread { done(reply) }
@@ -522,7 +561,7 @@ class MainActivity : ComponentActivity() {
                                  onRenamed: (Host) -> Unit = {}) {
         // тот же поток, что у фоновой службы: второй catalog subscribe на тот же мак не открываем
         val stream = remember(host) {
-            CatalogHub.shared.acquire(host.streamKey) { HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth()) }
+            CatalogHub.shared.acquire(host.streamKey) { HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host)) }
         }
         DisposableEffect(stream) { onDispose { CatalogHub.shared.release(host.streamKey, stream) } }
         val state by stream.state.collectAsState()
@@ -547,7 +586,7 @@ class MainActivity : ComponentActivity() {
             working = label
             thread {
                 val reply = runCatching {
-                    val c = HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth())
+                    val c = HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host))
                     try { c.sessionAction(arguments, operands) } finally { c.close() }
                 }.getOrElse { ActionReply.Unanswered }
                 runOnUiThread {
@@ -664,7 +703,7 @@ class MainActivity : ComponentActivity() {
                 busy = true; note = null
                 thread {
                     val outcome = runCatching {
-                        val c = HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth())
+                        val c = HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host))
                         try { c.answerQuestion(question.pane, answer) } finally { c.close() }
                     }.getOrElse { AnswerOutcome.Unknown(UiText.from(it)) }
                     runOnUiThread {

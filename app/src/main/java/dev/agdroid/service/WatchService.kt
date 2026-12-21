@@ -43,7 +43,7 @@ class WatchService : Service() {
             watches.values.forEach { it.stop() }
             watches.clear()
             hosts.forEach { h ->
-                val connect = { HostConnection.open(h.address, h.port, h.user, HostCheck.Pinned(h.hostKey), DeviceKey.auth()) }
+                val connect = { HostConnection.open(h.address, h.port, h.user, HostCheck.Pinned(h.hostKey), DeviceKey.auth(h)) }
                 val w = HostWatch(
                     connect = connect,
                     acquire = { CatalogHub.shared.acquire(h.streamKey, connect) },

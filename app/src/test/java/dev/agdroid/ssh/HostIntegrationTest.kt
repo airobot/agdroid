@@ -63,8 +63,18 @@ class HostIntegrationTest {
         assertEquals("abc", host.phoneId)
         assertTrue(ecOpenSsh(phone) in mac.allowed)
         assertEquals(listOf(host), hosts.all())
+        assertTrue(host.presence)
         // повторное сопряжение того же мака не начинается
         try { Pairer(hosts, "Test Phone", TestPhoneKey(phone)).pair(inviteCode()) {}; fail() } catch (e: Pairer.Failed) {}
+    }
+
+    // хост, сопряжённый прежним ключом без подтверждения личности, иначе на новый ключ не перевести
+    @Test fun hostPairedWithTheOldKeyPairsAgainInItsPlace() {
+        val hosts = MemoryHosts()
+        hosts.save(Host("mac", "127.0.0.1", mac.port, "me", mac.hostKeyLine, "mac"))
+        val host = Pairer(hosts, "Test Phone", TestPhoneKey(phone)).pair(inviteCode()) {}
+        assertEquals(listOf(host), hosts.all())
+        assertTrue(host.presence)
     }
 
     @Test fun pairingStopsWhenHostKeyNotInCode() {

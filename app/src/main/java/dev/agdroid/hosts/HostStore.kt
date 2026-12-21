@@ -15,9 +15,11 @@ data class Host(
     val hostKey: String,
     val kind: String,
     val phoneId: String? = null,
+    /** Сопряжён ключом с подтверждением личности ([dev.agdroid.ssh.DeviceKey]); false — прежним, до него. */
+    val presence: Boolean = false,
 ) {
-    /** Ключ общего потока каталога ([dev.agdroid.ssh.CatalogHub]): адрес и пиннинг. */
-    val streamKey get() = "$user@$address:$port#$hostKey"
+    /** Ключ общего потока каталога ([dev.agdroid.ssh.CatalogHub]): адрес, пиннинг и ключ телефона. */
+    val streamKey get() = "$user@$address:$port#$hostKey" + if (presence) "#presence" else ""
 }
 
 /** Хранилище маков; в тестах подменяется памятью. */
