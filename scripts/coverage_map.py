@@ -26,11 +26,11 @@ SCREENS = [
     dict(id="hosts", name="Хосты", what="Список сопряжённых маков, переход в настройки",
          shots=["docs/screenshots/fold/0-hosts-before.png"], files=["hosts/HostStore.kt"],
          main=["HostsScreen", "HostRow", "NotificationsRow", "onCreate", "onResume", "onNewIntent", "<init>", "enableNotifications"],
-         tests=["AppLockTest"], e2e=["SessionsE2ETest"]),
+         tests=["AppLockTest", "HostsJourneyTest"], e2e=["SessionsE2ETest"]),
     dict(id="add", name="Добавление хоста", what="Скан QR-кода или код текстом, сопряжение по ssh",
          shots=[], files=["ui/QrScanner.kt", "hosts/Pairer.kt", "core/PairingCode.kt", "core/QrDecode.kt"],
          main=["AddHostScreen", "AddHostContent"],
-         tests=["PairingCodeTest", "QrDecodeTest"] + [f"HostIntegrationTest.{t}" for t in (
+         tests=["PairingCodeTest", "QrDecodeTest", "HostsJourneyTest.aFirstLaunchLeadsToAddingAHostAndBack"] + [f"HostIntegrationTest.{t}" for t in (
              "pairingRegistersPhoneKeyAndPinsHost", "hostPairedWithTheOldKeyPairsAgainInItsPlace", "secondHostPairsWithTheKeyTheFirstUses",
              "pairingStopsWhenHostKeyNotInCode", "declinedPairingIsReported", "pinnedKeyMismatchStops", "unknownKeyIsOfferedOnce")],
          e2e=[]),
@@ -39,7 +39,7 @@ SCREENS = [
          files=["ui/SessionsScreen.kt", "ui/SessionActionsUi.kt", "ui/StatusMark.kt", "ui/Grouped.kt", "core/SessionList.kt",
                 "core/Snooze.kt", "core/SessionActions.kt", "core/CatalogModel.kt", "core/CatalogCursor.kt", "ssh/CatalogStream.kt", "ssh/CatalogHub.kt"],
          main=["HostDetailScreen"],
-         tests=["SessionsScreenTest", "SessionActionsTest", "CatalogTest", "CatalogHubTest"] + [f"HostIntegrationTest.{t}" for t in (
+         tests=["SessionsScreenTest", "CloseDialogTest", "SessionActionsTest", "CatalogTest", "CatalogHubTest"] + [f"HostIntegrationTest.{t}" for t in (
              "streamShowsSessionsAndAnswersPings", "blockedSessionMovesToTop", "changedHostKeyStopsTheStreamWithThePresentedKey",
              "reconnectsAfterChannelClosed", "silenceReopensStream", "oldAgtermIsRefused", "aNonLatinNameReachesTheMacIntact")],
          e2e=["SessionsE2ETest"]),
@@ -71,7 +71,7 @@ SCREENS = [
          shots=["docs/screenshots/tablet/15-about.png", "build/coverage-map/shots/changelog.png"],
          files=["ui/About.kt", "ui/UpdateCheck.kt", "ui/UpdateInstall.kt", "core/Updates.kt"], main=[], tests=["AboutTest", "UpdatesTest"], e2e=[]),
     dict(id="welcome", name="Первый запуск", what="Предложение включить уведомления и вход по отпечатку",
-         shots=["build/coverage-map/shots/welcome.png"], files=["ui/Welcome.kt"], main=[], tests=["WelcomeTest"], e2e=[]),
+         shots=["build/coverage-map/shots/welcome.png"], files=["ui/Welcome.kt"], main=[], tests=["WelcomeTest", "HostsJourneyTest.aFirstLaunchLeadsToAddingAHostAndBack"], e2e=[]),
     dict(id="lock", name="Замок и подтверждение", what="Вход по отпечатку, окно отпечатка или PIN перед подключением",
          shots=["build/coverage-map/shots/lock.png"], files=["ui/AppLock.kt", "core/LockRule.kt", "ssh/PresenceGate.kt", "ssh/DeviceKey.kt"],
          main=["unlock", "askPresence"], tests=["LockRuleTest", "PresenceGateTest", "AppLockTest"], e2e=[]),
