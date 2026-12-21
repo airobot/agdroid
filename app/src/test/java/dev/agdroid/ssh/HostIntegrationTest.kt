@@ -36,6 +36,8 @@ class HostIntegrationTest {
     }
 
     private inner class TestPhoneKey(val kp: KeyPair) : PhoneKey {
+        val prepared = mutableListOf<Boolean>()
+        override fun prepare(fresh: Boolean) { prepared += fresh }
         override fun publicLine(comment: String) = ecOpenSsh(kp) + " " + comment
         override fun auth() = HostConnection.Auth.Key(kp)
     }
@@ -72,10 +74,20 @@ class HostIntegrationTest {
     @Test fun hostPairedWithTheOldKeyPairsAgainInItsPlace() {
         val hosts = MemoryHosts()
         hosts.save(Host("MacBook Pro 14", "127.0.0.1", mac.port, "me", mac.hostKeyLine, "mac"))
-        val host = Pairer(hosts, "Test Phone", TestPhoneKey(phone)).pair(inviteCode()) {}
+        val key = TestPhoneKey(phone)
+        val host = Pairer(hosts, "Test Phone", key).pair(inviteCode()) {}
         assertEquals(listOf(host), hosts.all())
         assertTrue(host.presence)
+        assertEquals(listOf(true), key.prepared) // ключом не сопряжён ни один хост: он новый
         assertEquals("MacBook Pro 14", host.name) // своё имя хоста не теряется
+    }
+
+    @Test fun secondHostPairsWithTheKeyTheFirstUses() {
+        val hosts = MemoryHosts()
+        hosts.save(Host("other", "10.0.0.9", 22, "me", mac.hostKeyLine, "mac", presence = true))
+        val key = TestPhoneKey(phone)
+        Pairer(hosts, "Test Phone", key).pair(inviteCode()) {}
+        assertEquals(listOf(false), key.prepared) // новый ключ отрезал бы первый хост
     }
 
     @Test fun pairingStopsWhenHostKeyNotInCode() {

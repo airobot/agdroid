@@ -346,6 +346,7 @@
     <string name="keep_host_size_sub">Открытая панель остаётся в размере, который у неё на хосте, а не подгоняется под телефон: щипок масштабирует, двумя пальцами — двигать.</string>
     <string name="presence_title">Разблокировать ключ телефона</string>
     <string name="presence_sub">Чтобы подключиться к хосту</string>
+    <string name="presence_refused">Android не дал ключу телефона подписать и после подтверждения. Сопрягите хост заново.</string>
     <string name="presence_needed">Подтвердите, что это вы, чтобы подключиться</string>
     <string name="presence_key_invalidated">Ключ телефона больше не действует (снята блокировка экрана). Сопрягите хост заново.</string>
     <string name="presence_no_lock">Сначала включите блокировку экрана: ключу телефона для подключения нужен отпечаток или PIN.</string>

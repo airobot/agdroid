@@ -29,13 +29,14 @@ import java.security.KeyPair
  */
 /** Ключ телефона для сопряжения: строка публичного ключа для redeem и способ входа им. */
 interface PhoneKey {
-    fun prepare() {}
+    /** [fresh] — ключом не сопряжён ни один хост: сделать новый вместо прежнего. */
+    fun prepare(fresh: Boolean) {}
     fun publicLine(comment: String): String
     fun auth(): HostConnection.Auth
 }
 
 object KeystorePhoneKey : PhoneKey {
-    override fun prepare() { DeviceKey.ensure() }
+    override fun prepare(fresh: Boolean) { if (fresh) DeviceKey.renew() else DeviceKey.ensure() }
     override fun publicLine(comment: String) = DeviceKey.openSshLine(comment)
     override fun auth() = DeviceKey.auth(presence = true)
 }
@@ -54,7 +55,7 @@ class Pairer(private val store: HostRegistry, private val deviceName: String, pr
         // хост, сопряжённый прежним ключом без подтверждения личности, сопрягают заново поверх: запись заменится
         val previous = store.find(code.host, code.port, code.user)
         previous?.takeIf { it.presence }?.let { throw Failed(UiText.of(R.string.pair_already, it.name)) }
-        key.prepare()
+        key.prepare(fresh = store.all().none { it.presence })
         onStep(Step.Connecting)
 
         val invite = KeyPair(

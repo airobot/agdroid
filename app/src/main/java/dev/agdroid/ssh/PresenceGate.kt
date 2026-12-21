@@ -55,12 +55,23 @@ class PresenceGate(private val waitMs: Long = 180_000) {
         return a.ok
     }
 
+    /** Не спрашивать, пока пользователь не вернётся в приложение: ответ уже был, а ключ не подписал. */
+    @Synchronized
+    fun quiet() { declined = true }
+
     /** Пользователь снова в приложении: после отказа можно спросить ещё раз. */
     @Synchronized
     fun reset() { declined = false }
 }
 
-/** Ключ не подписал без подтверждения личности; [invalidated] — Android сделал ключ недействительным насовсем. */
-class PresenceNeeded(val invalidated: Boolean = false) : IOException("presence needed"), HasUiText {
-    override val text: UiText get() = UiText.of(if (invalidated) R.string.presence_key_invalidated else R.string.presence_needed)
+/**
+ * Ключ не подписал без подтверждения личности; [invalidated] — Android сделал ключ недействительным насовсем;
+ * [refused] — подтвердили, а Keystore всё равно не подписал.
+ */
+class PresenceNeeded(val invalidated: Boolean = false, val refused: Boolean = false) : IOException("presence needed"), HasUiText {
+    override val text: UiText get() = UiText.of(when {
+        invalidated -> R.string.presence_key_invalidated
+        refused -> R.string.presence_refused
+        else -> R.string.presence_needed
+    })
 }

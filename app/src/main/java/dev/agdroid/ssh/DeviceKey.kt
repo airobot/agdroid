@@ -24,7 +24,9 @@ import java.security.spec.ECGenParameterSpec
  * Хост agterm принимает для телефона только `ecdsa-sha2-nistp256`.
  *
  * Как на iPhone (ios/App/Keys/DeviceKey.swift, `.userPresence`): ключ подписывает только в течение 5 минут после
- * отпечатка, PIN или разблокировки экрана, и только на разблокированном телефоне; запрос показывает [gate].
+ * отпечатка, PIN или разблокировки экрана; запрос показывает [gate]. kSecAttrAccessibleWhenUnlocked iPhone здесь
+ * не повторяем: setUnlockedDeviceRequired на телефоне Honor не давал ключу подписать и на разблокированном экране
+ * (keystore2 «super decryption key is not in memory»), и подтверждение этого не снимало.
  * Хосты, сопряжённые до этого, входят прежним ключом без условия ([Host.presence] false), пока их не сопрягут заново.
  */
 object DeviceKey {
@@ -39,6 +41,12 @@ object DeviceKey {
 
     fun exists(): Boolean = keyStore().containsAlias(ALIAS)
 
+    /** Новый ключ вместо прежнего: сопряжение, когда этим ключом не сопряжён ни один хост. */
+    fun renew(): String {
+        runCatching { keyStore().deleteEntry(ALIAS) }
+        return ensure()
+    }
+
     /** Создаёт ключ, если его ещё нет. Без блокировки экрана Android такой ключ не создаёт: [NoScreenLock]. */
     fun ensure(): String {
         if (exists()) return "есть"
@@ -49,7 +57,6 @@ object DeviceKey {
             .setUserAuthenticationRequired(true)
             // новый отпечаток в настройках не отменяет ключ: подтверждает и PIN, как passcode на iPhone
             .setInvalidatedByBiometricEnrollment(false)
-            .setUnlockedDeviceRequired(true)
             .apply {
                 if (Build.VERSION.SDK_INT >= 30) setUserAuthenticationParameters(GRANT_SECONDS, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)
                 else @Suppress("DEPRECATION") setUserAuthenticationValidityDurationSeconds(GRANT_SECONDS)
@@ -95,7 +102,11 @@ object DeviceKey {
                             // главный поток ответа не дождётся: окно показывает он же
                             if (Looper.myLooper() == Looper.getMainLooper() || !gate.await()) throw PresenceNeeded()
                             try { once() } catch (e: Exception) {
-                                if (e.caused<UserNotAuthenticatedException>() || e.caused<android.security.KeyStoreException>()) throw PresenceNeeded() else throw e
+                                // подтвердили, а Keystore всё равно не подписывает: новое окно не поможет, не спрашивать по кругу
+                                if (e.caused<UserNotAuthenticatedException>() || e.caused<android.security.KeyStoreException>()) {
+                                    gate.quiet()
+                                    throw PresenceNeeded(refused = true)
+                                } else throw e
                             }
                         }
                         else -> throw e

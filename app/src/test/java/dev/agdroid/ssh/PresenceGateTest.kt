@@ -43,6 +43,19 @@ class PresenceGateTest {
     }
 
     // приложение не на экране (фоновое наблюдение): ответ сразу, без ожидания окна
+    @Test fun aKeyThatStillFailsAfterYesStopsAskingUntilReset() {
+        val gate = PresenceGate()
+        val asked = AtomicInteger()
+        gate.asker = { done -> asked.incrementAndGet(); done(true); true }
+        assertTrue(gate.await())
+        gate.quiet() // подтвердили, а ключ не подписал
+        assertFalse(gate.await())
+        assertEquals(1, asked.get())
+        gate.reset()
+        assertTrue(gate.await())
+        assertEquals(2, asked.get())
+    }
+
     @Test fun nobodyToAskAnswersAtOnce() {
         val gate = PresenceGate(waitMs = 60_000)
         assertFalse(gate.await())
