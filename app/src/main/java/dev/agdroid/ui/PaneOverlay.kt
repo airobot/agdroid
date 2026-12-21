@@ -121,7 +121,8 @@ fun BoxScope.PaneOverlay(pages: PanePages) {
                 } else {
                     // проброс: WebView видит ту же ссылку с портом телефона
                     val shownPage = if (fw != null) s.page.copy(source = PageSource.Url(fw.url)) else s.page
-                    PageWeb(shownPage, { path -> pages.fetch(s.page.page, path) }, Modifier.weight(1f), showNavigation = false, control = ctl, onLoad = onLoad)
+                    PageWeb(shownPage, { path -> pages.fetch(s.page.page, path) }, Modifier.weight(1f), showNavigation = false, control = ctl, onLoad = onLoad,
+                        stillOpen = { pages.shown.value.any { it.page.page == s.page.page } })
                 }
             }
         }

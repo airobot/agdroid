@@ -227,6 +227,8 @@ fun PageWeb(
     showNavigation: Boolean = page.navigation,
     control: PageControl = remember { PageControl() },
     onLoad: (WebLoad, String?) -> Unit = { _, _ -> },
+    /** Страница ещё открыта (только скрыта): её куки и вход оставляем до закрытия. */
+    stillOpen: () -> Boolean = { false },
 ) {
     if (page.source is PageSource.Pdf) return PdfPages(page.source.path, fetch, modifier, onLoad)
     if (page.source is PageSource.Text) {
@@ -270,6 +272,7 @@ fun PageWeb(
         Box(Modifier.weight(1f).fillMaxWidth().background(Color(android.graphics.Color.parseColor(colors.background)))) {
             AndroidView(modifier = Modifier.fillMaxSize().testTag("page-web"), factory = { c ->
                 WebView(c).apply {
+                    PageProfiles.attach(this, page.page, page.persistent)
                     // свой JS у markdown и текста (рендер и прокрутка), у HTML и ссылки — по флагу страницы, у документа — никогда
                     settings.javaScriptEnabled = !document && (page.javascript || page.source is PageSource.Markdown || page.source is PageSource.Text || page.source is PageSource.Image)
                     settings.domStorageEnabled = page.javascript && !document
@@ -347,7 +350,7 @@ fun PageWeb(
                     web = this
                     control.web = this
                 }
-            }, onRelease = { it.destroy() })
+            }, onRelease = { it.destroy(); if (!page.persistent && !stillOpen()) PageProfiles.drop(page.page) })
             if (error != null) {
                 Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp).testTag("page-error"),
                     verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
