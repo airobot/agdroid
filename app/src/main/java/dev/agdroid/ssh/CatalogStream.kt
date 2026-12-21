@@ -31,8 +31,8 @@ class CatalogStream(
         data object Live : Status
         /** Связь потеряна, показываем последний список; повтор через паузу. */
         data class Retrying(val reason: UiText) : Status
-        /** Мак не может отдать сессии; повтор только по кнопке. */
-        data class Refused(val reason: UiText) : Status
+        /** Мак не может отдать сессии; повтор только по кнопке. [keyChanged] — хост показал другой ключ (его отпечаток). */
+        data class Refused(val reason: UiText, val keyChanged: String? = null) : Status
     }
 
     /**
@@ -75,7 +75,9 @@ class CatalogStream(
         var failures = 0
         while (running) {
             _state.value = _state.value.copy(status = if (_state.value.rows.isEmpty()) Status.Connecting else _state.value.status)
-            val outcome = try { session { failures = 0 } } catch (e: Exception) { Outcome.Retry(UiText.from(e)) }
+            // чужой ключ хоста повтором не исправить: ждём человека, как iOS `waitsForUser`
+            val outcome = try { session { failures = 0 } } catch (e: HostKeyMismatch) { Outcome.Refused(e.text, e.presented) }
+                catch (e: Exception) { Outcome.Retry(UiText.from(e)) }
             runCatching { conn?.close() }; conn = null
             if (!running) break
             when (outcome) {
@@ -86,7 +88,7 @@ class CatalogStream(
                 }
                 is Outcome.Silent -> { _state.value = _state.value.copy(fresh = false) } // переоткрыть сразу
                 is Outcome.Refused -> {
-                    _state.value = _state.value.copy(status = Status.Refused(outcome.reason), fresh = false)
+                    _state.value = _state.value.copy(status = Status.Refused(outcome.reason, outcome.keyChanged), fresh = false)
                     pause(Long.MAX_VALUE)
                 }
             }
@@ -98,7 +100,7 @@ class CatalogStream(
     private sealed interface Outcome {
         data class Retry(val reason: UiText) : Outcome
         data object Silent : Outcome
-        data class Refused(val reason: UiText) : Outcome
+        data class Refused(val reason: UiText, val keyChanged: String? = null) : Outcome
     }
 
     private fun session(onSnapshot: () -> Unit): Outcome {

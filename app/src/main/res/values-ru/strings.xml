@@ -331,4 +331,9 @@
     <string name="about_discussions">Обсуждения agterm</string>
     <string name="page_slot_session">Сессия: %1$s</string>
     <string name="page_slot_pane">Панель: %1$s</string>
+    <string name="key_changed_title">Ключ хоста изменился</string>
+    <string name="key_changed_body">Подключение отклонено. Если %1$s переустановили или заменили его ключи, удалите хост и сопрягите заново по новому коду с хоста.</string>
+    <string name="key_paired">При сопряжении</string>
+    <string name="key_presented">Сейчас предъявлен</string>
+    <string name="key_changed_row">ключ хоста изменился · нажмите, чтобы узнать подробности</string>
 </resources>

@@ -315,7 +315,8 @@ class MainActivity : ComponentActivity() {
                         Text(ago?.let { stringResource(R.string.host_unreachable_seen, it) } ?: stringResource(R.string.host_unreachable),
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    is CatalogStream.Status.Refused -> Text(s.reason.get(this@MainActivity), color = StatusColors.blocked, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    is CatalogStream.Status.Refused -> Text(if (s.keyChanged != null) stringResource(R.string.key_changed_row) else s.reason.get(this@MainActivity),
+                        color = if (s.keyChanged != null) MaterialTheme.colorScheme.error else StatusColors.blocked, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             },
             trailingContent = {
@@ -566,7 +567,10 @@ class MainActivity : ComponentActivity() {
         fun unsnooze(row: SessionRow.Item, then: () -> Unit = {}) = perform(getString(R.string.working_unsnoozing, row.session.name),
             getString(R.string.action_unanswered_unsnooze, host.name, row.session.name),
             dev.agdroid.core.Snooze.unsnoozeArguments(row.session.id, row.window), onOk = { then() })
-        SessionsScreen(
+        val keyChanged = (state.status as? CatalogStream.Status.Refused)?.keyChanged
+        if (keyChanged != null) HostKeyMismatchScreen(host.name, pairedFingerprint(host.hostKey), keyChanged, onBack = onBack,
+            onRemove = { confirmForget = true })
+        else SessionsScreen(
             title = host.name, state = state,
             // усыплённую, чьи уведомления мак держит, сначала будим, как клик на маке (iOS `HostSessions.reach`)
             onOpen = { row -> if (row.snooze?.held == true && acting) unsnooze(row) { onOpen(row) } else onOpen(row) },

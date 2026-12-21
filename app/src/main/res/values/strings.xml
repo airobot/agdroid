@@ -330,4 +330,9 @@
     <string name="about_discussions">agterm discussions</string>
     <string name="page_slot_session">Session: %1$s</string>
     <string name="page_slot_pane">Pane: %1$s</string>
+    <string name="key_changed_title">The host\'s identity changed</string>
+    <string name="key_changed_body">The connection is refused. If %1$s was reinstalled or its host keys were replaced, remove it and pair it again with a new code from the host.</string>
+    <string name="key_paired">Paired</string>
+    <string name="key_presented">Presented now</string>
+    <string name="key_changed_row">the host\'s identity changed · tap for details</string>
 </resources>

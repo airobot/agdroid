@@ -1,5 +1,9 @@
 package dev.agdroid.ui
 
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.GppBad
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -242,3 +246,47 @@ private fun ClearButton(text: String, onClear: () -> Unit) {
         Icon(androidx.compose.material.icons.Icons.Filled.Clear, stringResource(R.string.clear))
     }
 }
+
+/**
+ * Хост показал не тот ключ, что закреплён при сопряжении (iOS HostKeyMismatchView.swift): подключиться всё равно
+ * нельзя, только удалить хост и сопрячь заново. Отпечатки можно выделить, чтобы сверить с маком.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun HostKeyMismatchScreen(name: String, paired: String, presented: String, onBack: () -> Unit, onRemove: () -> Unit) {
+    androidx.compose.material3.Scaffold(topBar = {
+        androidx.compose.material3.TopAppBar(title = { Text(name) }, navigationIcon = {
+            androidx.compose.material3.IconButton(onClick = onBack) {
+                androidx.compose.material3.Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
+            }
+        })
+    }) { inner ->
+        androidx.compose.foundation.layout.Column(Modifier.padding(inner).padding(16.dp).testTag("key-mismatch"),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+            androidx.compose.foundation.layout.Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                androidx.compose.material3.Icon(Icons.Filled.GppBad, null, tint = MaterialTheme.colorScheme.error)
+                androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.key_changed_title), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
+            }
+            Text(stringResource(R.string.key_changed_body, name), style = MaterialTheme.typography.bodyMedium)
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.key_paired), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(paired, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                    androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
+                    Text(stringResource(R.string.key_presented), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(presented, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("mismatch-presented"))
+                }
+            }
+            androidx.compose.material3.Button(onClick = onRemove, modifier = Modifier.testTag("mismatch-remove"),
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError)) { Text(stringResource(R.string.forget)) }
+        }
+    }
+}
+
+/** Отпечаток закреплённого ключа (`"<type> <base64>"`) в том же виде, что у предъявленного. */
+fun pairedFingerprint(openSshKey: String): String =
+    openSshKey.split(' ').getOrNull(1)?.let { runCatching { dev.agdroid.core.Remote.fingerprint(java.util.Base64.getDecoder().decode(it)) }.getOrNull() }
+        ?: openSshKey

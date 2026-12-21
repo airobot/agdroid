@@ -21,7 +21,8 @@ sealed interface HostCheck {
     data class Pinned(val openSshKey: String) : HostCheck
 }
 
-class HostKeyMismatch(override val text: UiText) : IOException(text.toString()), HasUiText
+/** [presented] — отпечаток ключа, что показал хост сейчас (`SHA256:…`). */
+class HostKeyMismatch(override val text: UiText, val presented: String = "") : IOException(text.toString()), HasUiText
 class KeyRefused : IOException("phone key refused"), HasUiText { override val text = UiText.of(R.string.key_refused) }
 
 /**
@@ -37,6 +38,7 @@ class HostConnection private constructor(private val conn: Connection, val hostK
             val conn = Connection(host, port)
             var presented = ""
             var mismatch: String? = null
+            var presentedPrint = ""
             try {
                 conn.connect(ServerHostKeyVerifier { _, _, algorithm, key ->
                     presented = algorithm + " " + Base64.getEncoder().encodeToString(key)
@@ -44,12 +46,12 @@ class HostConnection private constructor(private val conn: Connection, val hostK
                         is HostCheck.Fingerprints -> Remote.fingerprint(key) in check.allowed
                         is HostCheck.Pinned -> presented == check.openSshKey
                     }
-                    if (!ok) mismatch = "$algorithm ${Remote.fingerprint(key)}"
+                    if (!ok) { mismatch = "$algorithm ${Remote.fingerprint(key)}"; presentedPrint = Remote.fingerprint(key) }
                     ok
                 }, CONNECT_TIMEOUT_MS, CONNECT_TIMEOUT_MS)
             } catch (e: IOException) {
                 conn.close()
-                mismatch?.let { throw HostKeyMismatch(UiText.of(R.string.host_key_mismatch, it)) }
+                mismatch?.let { throw HostKeyMismatch(UiText.of(R.string.host_key_mismatch, it), presentedPrint) }
                 throw e
             }
             val ok = try {

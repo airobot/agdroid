@@ -7,6 +7,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 ## [Unreleased]
 
 ### Added
+- If a host presents another key than the one paired, the app stops dialing it and shows both fingerprints with "Forget", as in the iPhone app; before, it kept retrying with a one-line error.
 - With two pages hidden over a pane, the show-page button offers a menu of both, each marked by the place it fills, so the lower one is reachable too, as in the iPhone app.
 - Settings: a "Smooth scrolling" switch (off, history scrolls a whole line at a time), and links to agterm's phone guide and discussions under About, as in the iPhone app.
 - When a session ends while text is waiting in Compose, its card offers "Copy draft", as in the iPhone app.

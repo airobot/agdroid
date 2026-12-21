@@ -3,6 +3,7 @@ package dev.agdroid.ssh
 import dev.agdroid.ssh.sessionAction
 import dev.agdroid.core.UiText
 import dev.agdroid.R
+import dev.agdroid.core.Remote
 import com.google.crypto.tink.subtle.Ed25519Sign
 import dev.agdroid.core.PairingCode
 import dev.agdroid.core.SessionRow
@@ -130,6 +131,18 @@ class HostIntegrationTest {
         mac.catalogOut!!("""{"frame":{"epoch":"$epoch","kind":"session.changed","rev":3,"session":{"id":"${target.id}","name":"${target.name}","primary":"${target.primary}","lifecycle":"live","status":{"state":"blocked"}}},"kind":"catalog.window","window":"7AD05211-9E89-434B-BA33-41F431BE096D"}""")
         val after = s.await { it.rows.firstOrNull() == SessionRow.Header("", SessionRow.Kind.NEEDS_YOU) }
         assertEquals(target.id, (after.rows[1] as SessionRow.Item).session.id)
+    }
+
+    // чужой ключ повтором не исправить: поток встаёт на «ключ изменился» с отпечатком, а не дозванивается по кругу
+    @Test fun changedHostKeyStopsTheStreamWithThePresentedKey() {
+        mac.allowed += ecOpenSsh(phone)
+        // повтор поставил бы Retrying: до Refused поток доходит, только если не дозванивается снова
+        val s = CatalogStream({
+            HostConnection.open("127.0.0.1", mac.port, "me", HostCheck.Pinned(ecOpenSsh(ecKeyPair())), HostConnection.Auth.Key(phone))
+        }, backoffMs = { 50 }).also { streams += it; it.start() }
+        val st = s.await { it.status is CatalogStream.Status.Refused }
+        assertEquals(Remote.fingerprint(Base64.getDecoder().decode(mac.hostKeyLine.split(' ')[1])),
+            (st.status as CatalogStream.Status.Refused).keyChanged)
     }
 
     @Test fun reconnectsAfterChannelClosed() {
