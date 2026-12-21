@@ -7,6 +7,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 ## [Unreleased]
 
 ### Added
+- With two pages hidden over a pane, the show-page button offers a menu of both, each marked by the place it fills, so the lower one is reachable too, as in the iPhone app.
 - Settings: a "Smooth scrolling" switch (off, history scrolls a whole line at a time), and links to agterm's phone guide and discussions under About, as in the iPhone app.
 - When a session ends while text is waiting in Compose, its card offers "Copy draft", as in the iPhone app.
 - Page sessions get the same "⋮ → Custom commands" menu as the terminal, as in the iPhone app.

@@ -328,4 +328,6 @@
     <string name="smooth_scroll_sub">Off, history scrolls a whole line at a time.</string>
     <string name="about_phone_guide">agterm phone guide</string>
     <string name="about_discussions">agterm discussions</string>
+    <string name="page_slot_session">Session: %1$s</string>
+    <string name="page_slot_pane">Pane: %1$s</string>
 </resources>

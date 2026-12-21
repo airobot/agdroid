@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -125,17 +126,29 @@ fun BoxScope.PaneOverlay(pages: PanePages) {
             }
         }
     }
-    // все страницы скрыты — кнопка вернуть верхнюю
+    // все страницы скрыты — кнопка вернуть верхнюю; две скрытые — меню, иначе нижняя осталась бы недоступна (iOS PageLayer `pageButton`)
     val top = shown.lastOrNull()?.takeIf { shown.all { s -> hidden[s.page.page] == true } }
     if (top != null) {
-        Surface(Modifier.align(Alignment.TopEnd).padding(8.dp).testTag("page-show").clickable {
-                hidden[top.page.page] = false; pages.report(top.page.page) { it.copy(hidden = false) }
-            }, shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+        var pick by remember { mutableStateOf(false) }
+        fun show(s: PanePages.Shown) { hidden[s.page.page] = false; pages.report(s.page.page) { it.copy(hidden = false) } }
+        Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+        Surface(Modifier.testTag("page-show").clickable { if (shown.size > 1) pick = true else show(top) },
+            shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
             Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Web, null, Modifier.size(18.dp))
                 Text(top.page.identity, Modifier.padding(start = 8.dp).width(160.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.labelLarge)
             }
+        }
+        androidx.compose.material3.DropdownMenu(pick, { pick = false }) {
+            shown.reversed().forEach { s ->
+                // у двух страниц может быть одно имя: каждая говорит, какое место занимает
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(stringResource(if (s.slot == "session") R.string.page_slot_session else R.string.page_slot_pane, s.page.identity),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    onClick = { pick = false; show(s) }, modifier = Modifier.testTag("page-show:${s.slot}"))
+            }
+        }
         }
     }
 }
