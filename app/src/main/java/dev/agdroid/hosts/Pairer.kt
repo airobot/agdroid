@@ -52,7 +52,8 @@ class Pairer(private val store: HostRegistry, private val deviceName: String, pr
 
     fun pair(code: PairingCode, onStep: (Step) -> Unit): Host {
         // хост, сопряжённый прежним ключом без подтверждения личности, сопрягают заново поверх: запись заменится
-        store.find(code.host, code.port, code.user)?.takeIf { it.presence }?.let { throw Failed(UiText.of(R.string.pair_already, it.name)) }
+        val previous = store.find(code.host, code.port, code.user)
+        previous?.takeIf { it.presence }?.let { throw Failed(UiText.of(R.string.pair_already, it.name)) }
         key.prepare()
         onStep(Step.Connecting)
 
@@ -95,7 +96,8 @@ class Pairer(private val store: HostRegistry, private val deviceName: String, pr
             if (out.contains("\"macCatalog\"")) "mac" else if (out.contains("\"versions\"")) "server" else "unknown"
         }
         val host = Host(
-            name = code.host.substringBefore('.'),
+            // имя, данное хосту в приложении, переживает сопряжение заново
+            name = previous?.name ?: code.host.substringBefore('.'),
             address = code.host, port = code.port, user = code.user,
             hostKey = verifiedHostKey, kind = kind, phoneId = phoneId, presence = true,
         )

@@ -71,10 +71,11 @@ class HostIntegrationTest {
     // хост, сопряжённый прежним ключом без подтверждения личности, иначе на новый ключ не перевести
     @Test fun hostPairedWithTheOldKeyPairsAgainInItsPlace() {
         val hosts = MemoryHosts()
-        hosts.save(Host("mac", "127.0.0.1", mac.port, "me", mac.hostKeyLine, "mac"))
+        hosts.save(Host("MacBook Pro 14", "127.0.0.1", mac.port, "me", mac.hostKeyLine, "mac"))
         val host = Pairer(hosts, "Test Phone", TestPhoneKey(phone)).pair(inviteCode()) {}
         assertEquals(listOf(host), hosts.all())
         assertTrue(host.presence)
+        assertEquals("MacBook Pro 14", host.name) // своё имя хоста не теряется
     }
 
     @Test fun pairingStopsWhenHostKeyNotInCode() {
