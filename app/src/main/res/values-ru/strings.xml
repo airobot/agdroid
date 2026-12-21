@@ -13,6 +13,15 @@
     <string name="theme_dark">Тёмная</string>
     <string name="theme_black">Чёрная</string>
     <string name="settings_updates">Обновления</string>
+    <string name="settings_security">Безопасность</string>
+    <string name="app_lock">Вход по отпечатку</string>
+    <string name="app_lock_sub_setting">Спрашивать отпечаток или PIN при открытии приложения и после минуты в фоне. В списке недавних приложений его экран не виден.</string>
+    <string name="app_lock_no_screen_lock">Нужна блокировка экрана на телефоне.</string>
+    <string name="presence_rule">Подключение к хосту спрашивает отпечаток или PIN, если в agdroid их не подтверждали 5 минут, как на iPhone; разблокировка телефона не в счёт.</string>
+    <string name="app_lock_locked">agdroid заблокирован</string>
+    <string name="app_lock_unlock">Разблокировать</string>
+    <string name="app_lock_title">Разблокировать agdroid</string>
+    <string name="app_lock_sub">Чтобы увидеть сессии</string>
     <string name="settings_screen">Экран</string>
     <string name="keep_awake">Не гасить экран</string>
     <string name="keep_awake_sub">Экран не гаснет, пока agdroid на переднем плане. Кнопка питания по-прежнему блокирует телефон.</string>

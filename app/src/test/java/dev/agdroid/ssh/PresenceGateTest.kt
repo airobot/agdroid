@@ -62,4 +62,21 @@ class PresenceGateTest {
         gate.asker = { false }
         assertFalse(gate.await())
     }
+
+    // подключение из приложения не должно пройти по разблокировке экрана: только ответ в приложении, и не дольше 5 минут
+    @Test fun onlyAYesInTheAppWithinFiveMinutesCountsAsFresh() {
+        var clock = 1_000L
+        val gate = PresenceGate(waitMs = 1000, now = { clock })
+        assertFalse(gate.fresh())
+        var answer = false
+        gate.asker = { done -> done(answer); true }
+        assertFalse(gate.await())
+        assertFalse(gate.fresh())
+        gate.reset(); answer = true
+        assertTrue(gate.await())
+        clock += PresenceGate.LIFETIME_MS - 1
+        assertTrue(gate.fresh())
+        clock += 1
+        assertFalse(gate.fresh())
+    }
 }

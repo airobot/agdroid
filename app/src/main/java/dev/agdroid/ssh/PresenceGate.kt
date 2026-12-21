@@ -8,11 +8,14 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Запрос подтверждения личности для ключа телефона (iOS Keys/PresenceGate.swift). Пять минут ответа держит сам
- * Keystore; здесь — один запрос на все подключения, что ждут его одновременно, и тишина после отказа, пока
- * пользователь не вернётся в приложение ([reset]): иначе каждый повтор потока снова открывал бы окно.
+ * Запрос подтверждения личности для ключа телефона (iOS Keys/PresenceGate.swift). Один запрос на все подключения,
+ * что ждут его одновременно, и тишина после отказа, пока пользователь не вернётся в приложение ([reset]): иначе
+ * каждый повтор потока снова открывал бы окно.
+ *
+ * Пять минут ответа держит и Keystore, но ему засчитывается любая разблокировка экрана. iPhone всегда спрашивает
+ * своим окном, поэтому подключение из приложения смотрит на [fresh] — ответ, данный здесь, а не разблокировку.
  */
-class PresenceGate(private val waitMs: Long = 180_000) {
+class PresenceGate(private val waitMs: Long = 180_000, private val now: () -> Long = { System.nanoTime() / 1_000_000 }) {
     /** Показывает запрос и отвечает через done один раз; false — показать негде (приложение не на экране). */
     @Volatile var asker: ((done: (Boolean) -> Unit) -> Boolean)? = null
 
@@ -23,6 +26,10 @@ class PresenceGate(private val waitMs: Long = 180_000) {
 
     private var pending: Attempt? = null
     private var declined = false
+    @Volatile private var grantedAt: Long? = null
+
+    /** Подтверждали в приложении меньше [LIFETIME_MS] назад (iOS PresenceGate.lifetime). */
+    fun fresh(): Boolean = grantedAt?.let { now() - it < LIFETIME_MS } == true
 
     @Synchronized
     private fun attempt(): Attempt? {
@@ -44,6 +51,7 @@ class PresenceGate(private val waitMs: Long = 180_000) {
             pending = null
             if (!ok) declined = true
         }
+        if (ok) grantedAt = now()
         a.ok = ok
         a.latch.countDown()
     }
@@ -62,6 +70,10 @@ class PresenceGate(private val waitMs: Long = 180_000) {
     /** Пользователь снова в приложении: после отказа можно спросить ещё раз. */
     @Synchronized
     fun reset() { declined = false }
+
+    companion object {
+        const val LIFETIME_MS = 300_000L
+    }
 }
 
 /**

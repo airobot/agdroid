@@ -14,6 +14,15 @@
     <string name="theme_dark">Dark</string>
     <string name="theme_black">Black</string>
     <string name="settings_updates">Updates</string>
+    <string name="settings_security">Security</string>
+    <string name="app_lock">Lock with fingerprint</string>
+    <string name="app_lock_sub_setting">Ask for your fingerprint or PIN when the app opens and after a minute away. Recent apps do not show its screen.</string>
+    <string name="app_lock_no_screen_lock">Needs a screen lock on this phone.</string>
+    <string name="presence_rule">Connecting to a host asks for your fingerprint or PIN if you have not confirmed in agdroid for 5 minutes, as on the iPhone; unlocking the phone does not count.</string>
+    <string name="app_lock_locked">agdroid is locked</string>
+    <string name="app_lock_unlock">Unlock</string>
+    <string name="app_lock_title">Unlock agdroid</string>
+    <string name="app_lock_sub">To see your sessions</string>
     <string name="settings_screen">Screen</string>
     <string name="keep_awake">Keep screen awake</string>
     <string name="keep_awake_sub">The screen stays on while agdroid is the app in front. The power button still locks the phone.</string>

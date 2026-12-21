@@ -8,9 +8,11 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ### Added
 - Settings ▸ About ▸ Changelog shows what each version brought, in the app's language, without going online.
+- Settings ▸ Security ▸ Lock with fingerprint: the app asks for your fingerprint or PIN when it opens and after a minute away, and recent apps do not show its screen. The iPhone app has no such lock.
 
 ### Changed
 - Settings are grouped by what they change: Language sits next to Theme, and update checks have their own Updates section before About. Coming back from a page in Settings keeps your place in the list.
+- Connecting to a host asks for your fingerprint or PIN when you have not confirmed in agdroid for 5 minutes, as on the iPhone: unlocking the phone no longer counts, so whoever picks up your just-unlocked phone cannot open your sessions. Background alerts keep working as before.
 
 ## [0.5.0] - 2026-12-21
 

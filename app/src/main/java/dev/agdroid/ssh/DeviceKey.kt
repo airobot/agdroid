@@ -24,7 +24,8 @@ import java.security.spec.ECGenParameterSpec
  * Хост agterm принимает для телефона только `ecdsa-sha2-nistp256`.
  *
  * Как на iPhone (ios/App/Keys/DeviceKey.swift, `.userPresence`): ключ подписывает только в течение 5 минут после
- * отпечатка, PIN или разблокировки экрана; запрос показывает [gate]. kSecAttrAccessibleWhenUnlocked iPhone здесь
+ * отпечатка, PIN или разблокировки экрана; запрос показывает [gate], и из приложения он нужен, даже если экран
+ * только что разблокировали ([PresenceGate.fresh]). kSecAttrAccessibleWhenUnlocked iPhone здесь
  * не повторяем: setUnlockedDeviceRequired на телефоне Honor не давал ключу подписать и на разблокированном экране
  * (keystore2 «super decryption key is not in memory»), и подтверждение этого не снимало.
  * Хосты, сопряжённые до этого, входят прежним ключом без условия ([Host.presence] false), пока их не сопрягут заново.
@@ -94,6 +95,11 @@ object DeviceKey {
             override fun sign(message: ByteArray, hashAlgorithm: String): ByteArray {
                 fun once() = ECDSASHA2NISTP256Verify.get().generateSignature(message, privateKey(alias), null)
                 if (!presence) return once()
+                // подключение из приложения (окно спросить есть) — как на iPhone, своё подтверждение раз в 5 минут,
+                // разблокировка экрана не в счёт; фоновое наблюдение за уведомлениями спросить не может и идёт по Keystore
+                if (gate.asker != null && !gate.fresh()) {
+                    if (Looper.myLooper() == Looper.getMainLooper() || !gate.await()) throw PresenceNeeded()
+                }
                 return try { once() } catch (e: Exception) {
                     when {
                         e.caused<KeyPermanentlyInvalidatedException>() -> throw PresenceNeeded(invalidated = true)

@@ -83,6 +83,9 @@ class ReadmeShots {
     }
 
     @Test @Config(qualifiers = "en-w411dp-h891dp-notnight-xxhdpi", sdk = [35]) fun settingsLight() {
+        // у телефона на снимке есть блокировка экрана: иначе «Вход по отпечатку» недоступен
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        org.robolectric.Shadows.shadowOf(ctx.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceSecure(true)
         rule.setContent { AgTheme { SettingsScreen(onBack = {}) } }
         save("settings-light")
     }

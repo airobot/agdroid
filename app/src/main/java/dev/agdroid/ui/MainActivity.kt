@@ -111,6 +111,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -168,12 +169,36 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         } else WatchService.setEnabled(this, on)
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (AppLock.started(this)) lockAsk = true
+    }
+
+    override fun onStop() {
+        AppLock.stopped()
+        super.onStop()
+    }
+
+    /** Замок только что встал: спросить отпечаток при первом onResume, а не при каждом (окно само ставит экран на паузу). */
+    private var lockAsk = false
+    private val unlocking = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Отпечаток для замка — тем же окном, что и для ключа: ответ засчитывается и подключениям на 5 минут. */
+    private fun unlock() {
+        if (!unlocking.compareAndSet(false, true)) return
+        DeviceKey.gate.reset()
+        thread(name = "app-unlock") {
+            try { if (DeviceKey.gate.await()) runOnUiThread { AppLock.locked.value = false } } finally { unlocking.set(false) }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         UpdateInstall.resume(this) // вернулись из настройки «Установка приложений»
         DeviceKey.gate.reset()
         DeviceKey.gate.asker = ::askPresence
         DeviceKey.dropLegacyUnless(store.all())
+        if (lockAsk) { lockAsk = false; unlock() }
     }
 
     override fun onPause() {
@@ -192,8 +217,11 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                         override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = done(false)
                     })
                 val info = androidx.biometric.BiometricPrompt.PromptInfo.Builder()
-                    .setTitle(getString(R.string.presence_title))
-                    .setSubtitle(getString(R.string.presence_sub))
+                    .apply {
+                        // одно окно на замок и ключ; под замком — подписи замка
+                        if (AppLock.locked.value) setTitle(getString(R.string.app_lock_title)).setSubtitle(getString(R.string.app_lock_sub))
+                        else setTitle(getString(R.string.presence_title)).setSubtitle(getString(R.string.presence_sub))
+                    }
                     .apply {
                         // сильная биометрия вместе с PIN в одном окне есть только с Android 11
                         if (android.os.Build.VERSION.SDK_INT >= 30) setAllowedAuthenticators(
@@ -216,6 +244,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         val assumeAway = dev.agdroid.BuildConfig.DEBUG && intent.getBooleanExtra(WatchService.EXTRA_ASSUME_AWAY, false)
         if (WatchService.enabled(this)) WatchService.start(this, assumeAway)
         notified = fromNotification(intent)
+        AppLock.hideRecents(this)
         setContent {
             AgTheme {
                 // смена языка пересоздаёт экран: настройки остаются открытыми
@@ -235,7 +264,10 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                     hosts = store.all()
                 }
                 BackHandler(enabled = screen != Screen.Hosts) { back() }
-                Surface(Modifier.fillMaxSize()) {
+                val locked = AppLock.locked.value
+                androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+                // под замком приложение не видно и спецвозможностям: дерево семантики пустое
+                Surface(Modifier.fillMaxSize().then(if (locked) Modifier.clearAndSetSemantics {} else Modifier)) {
                     when (val s = screen) {
                         Screen.Hosts -> HostsScreen(hosts, onAdd = { screen = Screen.AddHost }, onOpen = { screen = Screen.HostDetail(it) }, onSettings = { screen = Screen.Settings })
                         Screen.Settings -> SettingsScreen(onBack = back, notifications = { NotificationsRow() })
@@ -253,6 +285,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                                 actions = { live -> CustomCommandsMenu(s.host, s.session.id, s.window, null, enabled = live) })
                         }
                     }
+                }
+                if (locked) LockScreen(onUnlock = ::unlock, onBack = { moveTaskToBack(true) })
                 }
             }
         }

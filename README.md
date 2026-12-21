@@ -13,7 +13,7 @@ over a pane from the phone.
   <img src="docs/readme/sessions.png" width="24%" alt="Sessions with a Needs you section, dark theme">
   <img src="docs/readme/question.png" width="24%" alt="Answering a Claude Code question from the phone">
   <img src="docs/readme/sessions-light.png" width="24%" alt="Sessions, light theme">
-  <img src="docs/readme/settings-light.png" width="24%" alt="Settings: theme, language, screen">
+  <img src="docs/readme/settings-light.png" width="24%" alt="Settings: theme, language, security">
 </p>
 <p>
   <img src="docs/readme/terminal.png" width="100%" alt="A live terminal pane on a tablet">
