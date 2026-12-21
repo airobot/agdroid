@@ -7,6 +7,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 ## [Unreleased]
 
 ### Added
+- Page sessions get the same "⋮ → Custom commands" menu as the terminal, as in the iPhone app.
 - In a Claude question card, the text Claude wrote before the question is folded to five lines with "more", so the choices stay in view, and shows bold, italic, code and struck-through text, as in the iPhone app. Links show their label only and do not open.
 - With the "busy or changed in the last 5/15/60 minutes" filter on, each session shows when its status changed, as in the iPhone app.
 - Status marks take the shape, color and blinking the Mac sets (`agtermctl session status --shape --color --blink`): star, bolt, bell, checkmark and the rest, as in the iPhone app.

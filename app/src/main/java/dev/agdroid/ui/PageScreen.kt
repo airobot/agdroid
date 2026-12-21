@@ -127,7 +127,7 @@ suspend fun buildMarkdown(fetch: (String) -> PageServeClient.Response, path: Str
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PageScreen(title: String, subtitle: String?, link: PageLink, onBack: () -> Unit) {
+fun PageScreen(title: String, subtitle: String?, link: PageLink, onBack: () -> Unit, actions: @Composable (live: Boolean) -> Unit = {}) {
     val phase by link.state.collectAsState()
     DisposableEffect(link) { link.start(); onDispose { link.close() } }
     val page = when (val p = phase) {
@@ -146,6 +146,8 @@ fun PageScreen(title: String, subtitle: String?, link: PageLink, onBack: () -> U
                     }
                 },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back)) } },
+                // свои команды мака, как в iOS PageView; пока страница не на связи, запуск только заменил бы её ошибкой
+                actions = { actions(phase is PageLink.Phase.Live) },
             )
         },
     ) { inner ->

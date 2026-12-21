@@ -136,7 +136,7 @@ class MainActivity : ComponentActivity() {
         data class HostDetail(val host: Host, val focus: String? = null) : Screen
         /** [window] — окно каталога сессии: его ждут команды мака (`keymap run --window`). */
         data class Terminal(val host: Host, val session: CatalogSession, val window: String? = null) : Screen
-        data class Page(val host: Host, val session: CatalogSession) : Screen
+        data class Page(val host: Host, val session: CatalogSession, val window: String? = null) : Screen
     }
 
     /** Переход из уведомления; читает экран при каждом новом интенте. */
@@ -206,7 +206,7 @@ class MainActivity : ComponentActivity() {
                         Screen.Settings -> SettingsScreen(onBack = back, notifications = { NotificationsRow() })
                         Screen.AddHost -> AddHostScreen(onBack = back, onDone = { screen = Screen.HostDetail(it); hosts = store.all() })
                         is Screen.HostDetail -> HostDetailScreen(s.host, s.focus, onBack = back,
-                            onOpen = { screen = if (it.session.isPage) Screen.Page(s.host, it.session) else Screen.Terminal(s.host, it.session, it.window) },
+                            onOpen = { screen = if (it.session.isPage) Screen.Page(s.host, it.session, it.window) else Screen.Terminal(s.host, it.session, it.window) },
                             onRemoved = { store.remove(s.host); hosts = store.all(); screen = Screen.Hosts },
                             onRenamed = { renamed -> store.save(renamed); hosts = store.all(); screen = s.copy(host = renamed) })
                         is Screen.Terminal -> PaneScreen(s.host, s.session, s.window, onBack = back)
@@ -214,7 +214,8 @@ class MainActivity : ComponentActivity() {
                             val link = remember(s.host, s.session.id) {
                                 PageLink({ HostConnection.open(s.host.address, s.host.port, s.host.user, HostCheck.Pinned(s.host.hostKey), DeviceKey.auth()) }, s.session.id)
                             }
-                            PageScreen(s.session.name, s.host.name, link, onBack = back)
+                            PageScreen(s.session.name, s.host.name, link, onBack = back,
+                                actions = { live -> CustomCommandsMenu(s.host, s.session.id, s.window, null, enabled = live) })
                         }
                     }
                 }
@@ -446,12 +447,25 @@ class MainActivity : ComponentActivity() {
         val stream = remember(host, session.id) {
             dev.agdroid.ssh.PresentStream({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth()) }, session.id, pane.identity)
         }
-        // свои команды мака (iOS CustomCommands, #1272): в разделённой сессии — в показанной половине (`--pane-id`, новый мак)
+        TerminalScreen(session.name, controller, subtitle = host.name, onBack = onBack, stream = stream, header = header, actions = {
+            // в разделённой сессии — в показанной половине (`--pane-id`, новый мак)
+            CustomCommandsMenu(host, session.id, window, pane.identity.takeIf { session.panes.size > 1 })
+        })
+    }
+
+    /**
+     * «⋮ → Свои команды» мака (iOS CustomCommands, #1272) для терминала и страницы: список `keymap list`, запуск
+     * `keymap run` в окне сессии. У agterm-server своих команд нет — меню не показываем; [enabled] — канал живой.
+     */
+    @Composable
+    private fun CustomCommandsMenu(host: Host, session: String, window: String?, pane: String?, enabled: Boolean = true) {
+        if (host.kind == "server" || window == null) return
         var commands by remember { mutableStateOf(false) }
         var names by remember { mutableStateOf<List<String>?>(null) }
         var failure by remember { mutableStateOf<String?>(null) }
         var commandOutcome by remember { mutableStateOf<String?>(null) }
         var menu by remember { mutableStateOf(false) }
+        LaunchedEffect(enabled) { if (!enabled) { commands = false; menu = false } }
         fun request(arguments: List<String>, operands: List<String> = emptyList(), done: (ActionReply) -> Unit) = thread {
             val reply = runCatching {
                 val c = HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth())
@@ -459,28 +473,25 @@ class MainActivity : ComponentActivity() {
             }.getOrElse { ActionReply.Unanswered }
             runOnUiThread { done(reply) }
         }
-        TerminalScreen(session.name, controller, subtitle = host.name, onBack = onBack, stream = stream, header = header, actions = {
-            if (host.kind != "server" && window != null) Box {
-                IconButton(onClick = { menu = true }, modifier = Modifier.testTag("terminal-more")) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }
-                DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem(text = { Text(stringResource(R.string.custom_commands)) }, modifier = Modifier.testTag("custom-commands-open"), onClick = {
-                        menu = false; commands = true; names = null; failure = null
-                        request(listOf("keymap", "list")) { r ->
-                            when (r) {
-                                is ActionReply.Ok -> names = ActionReply.commandNames(r.result)
-                                is ActionReply.Refused -> failure = r.reason.get(this@MainActivity)
-                                ActionReply.TooOld -> failure = getString(R.string.action_too_old, host.name)
-                                ActionReply.Unanswered -> failure = getString(R.string.custom_commands_unanswered, host.name)
-                            }
+        Box {
+            IconButton(onClick = { menu = true }, enabled = enabled, modifier = Modifier.testTag("terminal-more")) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }
+            DropdownMenu(menu, { menu = false }) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.custom_commands)) }, modifier = Modifier.testTag("custom-commands-open"), onClick = {
+                    menu = false; commands = true; names = null; failure = null
+                    request(listOf("keymap", "list")) { r ->
+                        when (r) {
+                            is ActionReply.Ok -> names = ActionReply.commandNames(r.result)
+                            is ActionReply.Refused -> failure = r.reason.get(this@MainActivity)
+                            ActionReply.TooOld -> failure = getString(R.string.action_too_old, host.name)
+                            ActionReply.Unanswered -> failure = getString(R.string.custom_commands_unanswered, host.name)
                         }
-                    })
-                }
+                    }
+                })
             }
-        })
+        }
         if (commands) CustomCommandsSheet(host.name, names, failure, onDismiss = { commands = false }, onRun = { name ->
             commands = false
-            if (window == null) return@CustomCommandsSheet
-            request(SessionAction.runArguments(session.id, window, pane.identity.takeIf { session.panes.size > 1 }), listOf(name)) { r ->
+            request(SessionAction.runArguments(session, window, pane), listOf(name)) { r ->
                 commandOutcome = when (r) {
                     is ActionReply.Ok -> null
                     is ActionReply.Refused -> r.reason.get(this@MainActivity)
