@@ -26,7 +26,7 @@ SCREENS = [
     dict(id="hosts", name="Хосты", what="Список сопряжённых маков, переход в настройки",
          shots=["docs/screenshots/fold/0-hosts-before.png"], files=["hosts/HostStore.kt"],
          main=["HostsScreen", "HostRow", "NotificationsRow", "onCreate", "onResume", "onNewIntent", "<init>", "enableNotifications"],
-         tests=[], e2e=["SessionsE2ETest"]),
+         tests=["AppLockTest"], e2e=["SessionsE2ETest"]),
     dict(id="add", name="Добавление хоста", what="Скан QR-кода или код текстом, сопряжение по ssh",
          shots=[], files=["ui/QrScanner.kt", "hosts/Pairer.kt", "core/PairingCode.kt", "core/QrDecode.kt"],
          main=["AddHostScreen", "AddHostContent"],
@@ -74,10 +74,10 @@ SCREENS = [
          shots=["build/coverage-map/shots/welcome.png"], files=["ui/Welcome.kt"], main=[], tests=["WelcomeTest"], e2e=[]),
     dict(id="lock", name="Замок и подтверждение", what="Вход по отпечатку, окно отпечатка или PIN перед подключением",
          shots=["build/coverage-map/shots/lock.png"], files=["ui/AppLock.kt", "core/LockRule.kt", "ssh/PresenceGate.kt", "ssh/DeviceKey.kt"],
-         main=["unlock", "askPresence"], tests=["LockRuleTest", "PresenceGateTest"], e2e=[]),
+         main=["unlock", "askPresence"], tests=["LockRuleTest", "PresenceGateTest", "AppLockTest"], e2e=[]),
     dict(id="notify", name="Уведомления в фоне", what="Служба наблюдения: агент ждёт, вопрос, мак свободен",
          shots=[], files=["service/WatchService.kt", "service/BootReceiver.kt", "core/AlertRules.kt", "core/MacFeed.kt", "ssh/HostWatch.kt"],
-         main=[], tests=["AlertRulesTest", "BootReceiverTest", "HostIntegrationTest.watchAlertsOnlyWhenMacIsFree"], e2e=["NotificationE2ETest"]),
+         main=[], tests=["AlertRulesTest", "BootReceiverTest", "WatchNotificationsTest", "HostIntegrationTest.watchAlertsOnlyWhenMacIsFree"], e2e=["NotificationE2ETest"]),
 ]
 
 LEVELS = [
