@@ -8,7 +8,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ### Added
 - The phone's key now works only within 5 minutes of a fingerprint, PIN or screen unlock, as on the iPhone: past that, connecting asks for your fingerprint or PIN first. It needs a screen lock. Hosts paired before are marked "Pair again": they keep connecting with the old key until you pair them again, keeping the name you gave the host (then remove the old phone entry in agterm on the Mac).
-- Keep current size setting: a pane opens at the size it has on the Mac instead of fitting the phone; pinch zooms, two fingers move around it. If the size cannot be read, the pane offers Retry or Open at phone size. As in the iPhone app.
+- Keep current size setting: a pane opens at the size it has on the Mac instead of fitting the phone; pinch zooms, two fingers move around it. If the size cannot be read, the pane offers Retry or Open at phone size. As in the iPhone app. A session can also pick its own size in ⋮ → Host size, kept for that session: wide tables at the Mac size, the rest at phone width (the iPhone app has only the one setting).
 - Tables and frames drawn with box characters show solid lines, with no gaps between rows, as in the iPhone app.
 - Pages opened with `--persistent` keep their sign-in and cookies in one shared store; any other page gets its own, cleared when it closes, as in the iPhone app.
 - When the Mac shares its terminal theme with phones, a pane takes the Mac's colors, as in the iPhone app.

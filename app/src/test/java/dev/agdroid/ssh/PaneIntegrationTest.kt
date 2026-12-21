@@ -37,10 +37,12 @@ class PaneIntegrationTest {
         override fun onExit(code: Int) { exits += code }
     }
 
-    private fun open(agent: Boolean = true, deadline: Long = 10_000, keepHostSize: Boolean = false): Pair<PaneController, Screen> {
+    private fun open(agent: Boolean = true, deadline: Long = 10_000, keepHostSize: Boolean = false) = open(agent, deadline) { keepHostSize }
+
+    private fun open(agent: Boolean = true, deadline: Long = 10_000, keepHostSize: () -> Boolean): Pair<PaneController, Screen> {
         val c = PaneController(
             { HostConnection.open("127.0.0.1", mac.port, "me", HostCheck.Pinned(mac.hostKeyLine), HostConnection.Auth.Key(phone)) },
-            pane, agent, openDeadlineMs = deadline, redrawDelayMs = 100, backoffMs = { 100 }, keepHostSize = { keepHostSize },
+            pane, agent, openDeadlineMs = deadline, redrawDelayMs = 100, backoffMs = { 100 }, keepHostSize = keepHostSize,
         )
         controller = c
         val screen = Screen(c)
@@ -201,5 +203,23 @@ class PaneIntegrationTest {
         assertEquals("50x26", mac.attachSizes[0])
         assertTrue(mac.attaches[0].contains("'ZMX_MANAGED_CLAIM=1'"))
         assertTrue(screen.grids.isEmpty())
+    }
+
+    @Test fun sizeChosenInTheSessionReopensAtTheMacSizeAndBack() {
+        var keep = false
+        val (c, screen) = open { keep }
+        waitFor(what = "Live") { c.state.value == PaneController.Phase.Live }
+        assertEquals("50x26", mac.attachSizes[0])
+        keep = true
+        c.reopenAtChosenSize()
+        waitFor(what = "второй attach") { mac.attaches.size == 2 && c.state.value == PaneController.Phase.Live }
+        assertEquals("142x56", mac.attachSizes.last())
+        assertTrue("ведущий телефон захват не отдаёт", mac.attaches[1].contains("'ZMX_MANAGED_CLAIM=1'"))
+        assertEquals(listOf("142x56"), screen.grids.toList())
+        keep = false
+        c.reopenAtChosenSize()
+        waitFor(what = "третий attach") { mac.attaches.size == 3 && c.state.value == PaneController.Phase.Live }
+        assertEquals("50x26", mac.attachSizes.last()) // снова по виду телефона, а не по сетке мака
+        assertEquals(listOf("142x56", "0x0"), screen.grids.toList())
     }
 }

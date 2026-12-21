@@ -376,6 +376,12 @@ object ComposePrefs {
     fun setSmoothScroll(c: Context, on: Boolean) = prefs(c).edit().putBoolean("smoothScroll", on).apply()
     fun keepHostSize(c: Context) = prefs(c).getBoolean("keepHostSize", false)
     fun setKeepHostSize(c: Context, on: Boolean) = prefs(c).edit().putBoolean("keepHostSize", on).apply()
+    /** Размер этой сессии из ⋮ → «Размер хоста» (только у нас, на iPhone одна общая настройка); не выбран — общая. */
+    private fun paneSize(c: Context) = c.getSharedPreferences("pane_size", Context.MODE_PRIVATE)
+    fun keepsHostSize(c: Context, session: String) =
+        paneSize(c).getString(session, null)?.let { it == "host" } ?: keepHostSize(c)
+    fun setKeepsHostSize(c: Context, session: String, on: Boolean) =
+        paneSize(c).edit().putString(session, if (on) "host" else "phone").apply()
     fun setAtBottom(c: Context, on: Boolean) = prefs(c).edit().putBoolean(AT_BOTTOM, on).apply()
 }
 

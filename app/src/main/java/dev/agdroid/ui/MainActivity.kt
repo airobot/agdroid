@@ -37,6 +37,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.BatteryAlert
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.LaptopMac
@@ -492,9 +493,12 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
 
     @Composable
     private fun PaneTerminal(host: Host, session: CatalogSession, window: String?, pane: dev.agdroid.core.CatalogPane, onBack: () -> Unit, header: @Composable () -> Unit) {
+        // выбор размера запоминается на хост и сессию
+        val sizeKey = "${host.address}:${host.port}/${session.id}"
+        var hostSize by remember(sizeKey) { mutableStateOf(ComposePrefs.keepsHostSize(this@MainActivity, sizeKey)) }
         val controller = remember(host, session.id) {
             PaneController({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host)) }, pane, session.hasAgent,
-                keepHostSize = { ComposePrefs.keepHostSize(this@MainActivity) })
+                keepHostSize = { ComposePrefs.keepsHostSize(this@MainActivity, sizeKey) })
         }
         DisposableEffect(session.id) { Watching.session = session.id; onDispose { if (Watching.session == session.id) Watching.session = null } }
         val stream = remember(host, session.id) {
@@ -502,7 +506,16 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         }
         TerminalScreen(session.name, controller, subtitle = host.name, onBack = onBack, stream = stream, header = header, actions = {
             // в разделённой сессии — в показанной половине (`--pane-id`, новый мак)
-            CustomCommandsMenu(host, session.id, window, pane.identity.takeIf { session.panes.size > 1 })
+            CustomCommandsMenu(host, session.id, window, pane.identity.takeIf { session.panes.size > 1 }, sizeItem = { close ->
+                DropdownMenuItem(text = { Text(stringResource(R.string.pane_host_size)) }, modifier = Modifier.testTag("pane-host-size"),
+                    trailingIcon = { if (hostSize) Icon(Icons.Outlined.Check, null) },
+                    onClick = {
+                        close()
+                        hostSize = !hostSize
+                        ComposePrefs.setKeepsHostSize(this@MainActivity, sizeKey, hostSize)
+                        controller.reopenAtChosenSize()
+                    })
+            })
         })
     }
 
@@ -511,8 +524,10 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
      * `keymap run` в окне сессии. У agterm-server своих команд нет — меню не показываем; [enabled] — канал живой.
      */
     @Composable
-    private fun CustomCommandsMenu(host: Host, session: String, window: String?, pane: String?, enabled: Boolean = true) {
-        if (host.kind == "server" || window == null) return
+    private fun CustomCommandsMenu(host: Host, session: String, window: String?, pane: String?, enabled: Boolean = true,
+                                   sizeItem: (@Composable (close: () -> Unit) -> Unit)? = null) {
+        val hasCommands = host.kind != "server" && window != null
+        if (!hasCommands && sizeItem == null) return
         var commands by remember { mutableStateOf(false) }
         var names by remember { mutableStateOf<List<String>?>(null) }
         var failure by remember { mutableStateOf<String?>(null) }
@@ -529,7 +544,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         Box {
             IconButton(onClick = { menu = true }, enabled = enabled, modifier = Modifier.testTag("terminal-more")) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }
             DropdownMenu(menu, { menu = false }) {
-                DropdownMenuItem(text = { Text(stringResource(R.string.custom_commands)) }, modifier = Modifier.testTag("custom-commands-open"), onClick = {
+                sizeItem?.invoke { menu = false }
+                if (hasCommands) DropdownMenuItem(text = { Text(stringResource(R.string.custom_commands)) }, modifier = Modifier.testTag("custom-commands-open"), onClick = {
                     menu = false; commands = true; names = null; failure = null
                     request(listOf("keymap", "list")) { r ->
                         when (r) {
@@ -544,7 +560,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         }
         if (commands) CustomCommandsSheet(host.name, names, failure, onDismiss = { commands = false }, onRun = { name ->
             commands = false
-            request(SessionAction.runArguments(session, window, pane), listOf(name)) { r ->
+            request(SessionAction.runArguments(session, window ?: return@CustomCommandsSheet, pane), listOf(name)) { r ->
                 commandOutcome = when (r) {
                     is ActionReply.Ok -> null
                     is ActionReply.Refused -> r.reason.get(this@MainActivity)
