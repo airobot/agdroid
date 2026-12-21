@@ -550,7 +550,19 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         val stream = remember(host, session.id) {
             dev.agdroid.ssh.PresentStream({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host)) }, session.id, pane.identity)
         }
-        TerminalScreen(session.name, controller, subtitle = host.name, onBack = onBack, stream = stream, header = header, switchPane = switchPane, actions = {
+        // в разделённой сессии — половина, которую ведёт телефон: первая — primary
+        val side = if (session.panes.size > 1) (if (session.panes.indexOfFirst { it.identity == pane.identity } == 0) "primary" else "split") else null
+        val openOriginal: (String, (Boolean) -> Unit) -> Unit = { path, done ->
+            thread {
+                val reply = runCatching {
+                    val c = HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host))
+                    try { c.sessionAction(SessionAction.imageArguments(session.id, window, side, path)) } finally { c.close() }
+                }.getOrElse { ActionReply.Unanswered }
+                done(reply is ActionReply.Ok)
+            }
+        }
+        TerminalScreen(session.name, controller, subtitle = host.name, onBack = onBack, stream = stream, header = header, switchPane = switchPane,
+            openOriginal = openOriginal, actions = {
             // в разделённой сессии — в показанной половине (`--pane-id`, новый мак)
             CustomCommandsMenu(host, session.id, window, pane.identity.takeIf { session.panes.size > 1 })
         })

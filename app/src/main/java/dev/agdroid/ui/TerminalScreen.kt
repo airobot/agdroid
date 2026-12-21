@@ -464,7 +464,10 @@ enum class TerminalKey(val label: String, val keyCode: Int = 0, val bytes: Strin
 @Composable
 fun TerminalScreen(title: String, controller: PaneController, subtitle: String? = null, onBack: (() -> Unit)? = null, stream: dev.agdroid.ssh.PresentStream? = null,
                    header: @Composable () -> Unit = {}, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
-                   switchPane: ((Int) -> Unit)? = null) {
+                   switchPane: ((Int) -> Unit)? = null,
+                   /** Открыть оригинал картинки с мака по пути; ответ — открылся ли (иначе показываем превью). */
+                   openOriginal: ((String, (Boolean) -> Unit) -> Unit)? = null) {
+    val original = androidx.compose.runtime.rememberUpdatedState(openOriginal)
     val context = LocalContext.current
     val phase by controller.state.collectAsState()
     var ctrl by remember { mutableStateOf(false) }
@@ -588,7 +591,7 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
                     setSmoothScroll(ComposePrefs.smoothScroll(ctx))
                     // Nerd Font: значки приглашений (git, папки) вместо квадратов
                     setTypeface(Typeface.createFromAsset(ctx.assets, "fonts/JetBrainsMonoNerdFontMono-Regular.ttf"))
-                    setTerminalViewClient(ViewClient(this, readCtrl = { ctrl.also { if (it) ctrl = false } }, zoomable = { zoomable.value }, onImage = { viewed = it }))
+                    setTerminalViewClient(ViewClient(this, readCtrl = { ctrl.also { if (it) ctrl = false } }, zoomable = { zoomable.value }, onImage = { viewed = it }, openOriginal = { original.value }))
                     isFocusable = true
                     isFocusableInTouchMode = true
                     attachSession(session)
@@ -637,7 +640,8 @@ fun saveFontSize(c: Context, sp: Float) =
     c.getSharedPreferences(FONT_PREFS, Context.MODE_PRIVATE).edit().putFloat(FONT_KEY, TerminalFontSize.clamped(sp)).apply()
 
 private class ViewClient(private val view: TerminalView, private val readCtrl: () -> Boolean, private val zoomable: () -> Boolean,
-                         private val onImage: (android.graphics.Bitmap) -> Unit) : TerminalViewClient {
+                         private val onImage: (android.graphics.Bitmap) -> Unit,
+                         private val openOriginal: () -> ((String, (Boolean) -> Unit) -> Unit)? = { null }) : TerminalViewClient {
     private var sp = storedFontSize(view.context)
     /** Накопленный масштаб жеста: шаг — целый пункт, как в iOS. */
     override fun onScale(scale: Float): Float {
@@ -666,6 +670,14 @@ private class ViewClient(private val view: TerminalView, private val readCtrl: (
         // клавиатура закрывается, чтобы после просмотра терминал был виден целиком
         view.context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(view.windowToken, 0)
         onImage(image)
+    }
+    override fun onOpenImage(image: android.graphics.Bitmap, below: String) {
+        val path = dev.agdroid.core.ImagePath.find(below)
+        val original = openOriginal()
+        if (path == null || original == null) return onOpenImage(image)
+        view.context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(view.windowToken, 0)
+        // оригинал придёт страницей поверх панели; мак отказал или молчит — показываем превью
+        original(path) { opened -> if (!opened) view.post { onImage(image) } }
     }
     override fun shouldBackButtonBeMappedToEscape() = false
     override fun shouldEnforceCharBasedInput() = true

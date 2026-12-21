@@ -632,7 +632,10 @@ public final class TerminalView extends View {
         // a copy: the terminal recycles its bitmap once the program deletes the image or a newer one pushes it out
         android.graphics.Bitmap copy = image.bitmap.copy(image.bitmap.getConfig() != null ? image.bitmap.getConfig() : android.graphics.Bitmap.Config.ARGB_8888, false);
         if (copy == null) return false;
-        mClient.onOpenImage(copy);
+        // the text from the tapped row down, where a hook may name the picture's file (dev.agdroid.core.ImagePath)
+        int row = Math.max(getColumnAndRow(event, true)[1], -mEmulator.getScreen().getActiveTranscriptRows());
+        String below = mEmulator.getScreen().getSelectedText(0, row, mEmulator.mColumns, Math.min(row + 60, mEmulator.mRows - 1), false);
+        mClient.onOpenImage(copy, below);
         return true;
     }
 

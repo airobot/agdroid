@@ -31,6 +31,14 @@ sealed interface SessionAction {
         fun renameArguments(id: String, window: String?) =
             listOf("session", "rename", "--target", id) + (window?.let { listOf("--window", it) } ?: emptyList())
 
+        /**
+         * Оригинал картинки страницей-картинкой на панели, которую ведёт телефон (docs/protocol/04: `overlay open --image`);
+         * мак сам проверяет, что файл — картинка, и отдаёт её телефону. [side] — `primary`/`split` в разделённой сессии.
+         */
+        fun imageArguments(id: String, window: String?, side: String?, path: String) =
+            listOf("session", "overlay", "open", "--target", id) + (window?.let { listOf("--window", it) } ?: emptyList()) +
+                (side?.let { listOf("--pane", it) } ?: emptyList()) + optionArgument("--image", path)
+
         /** `--pane-id` только для разделённой сессии: одиночная работает и со старым маком. */
         fun runArguments(id: String, window: String, pane: String?) =
             listOf("keymap", "run", "--target", id, "--window", window) + (pane?.let { listOf("--pane-id", it) } ?: emptyList())

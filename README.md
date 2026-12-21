@@ -47,7 +47,21 @@ Download the APK from [Releases](https://github.com/airobot/agdroid/releases).
   what's new in its language. Update downloads the release APK, checks it against the release's SHA-256 file and hands
   it to Android, which asks you to confirm and installs it only if it carries the same signature. Daily checks can be
   turned off in Settings.
+- **Pictures** Claude Code shows in the terminal: tap one to see it full screen. Claude Code sends the terminal only a
+  small preview; to get the original, see below.
 - Light, dark and black themes; English and Russian.
+
+### Original pictures
+
+Claude Code does not print where a picture it read came from. This hook in `~/.claude/settings.json` on the Mac prints
+`🖼 <path>` under each picture it reads with Read; tapping such a picture on the phone then asks agterm to show the file
+as an image page (`agtermctl session overlay open --image`), and the original comes over the same ssh. Pictures pasted
+into Claude have no path and open as the preview.
+
+```json
+{ "hooks": { "PostToolUse": [ { "matcher": "Read", "hooks": [ { "type": "command",
+  "command": "f=$(jq -r '.tool_input.file_path // empty'); case \"$f\" in *.[pP][nN][gG]|*.[jJ][pP][gG]|*.[jJ][pP][eE][gG]|*.[gG][iI][fF]|*.[wW][eE][bB][pP]) jq -cn --arg p \"$f\" '{systemMessage: (\"🖼 \" + $p)}';; esac" } ] } ] } }
+```
 
 ## Requirements
 
