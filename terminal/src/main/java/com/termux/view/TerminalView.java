@@ -5,7 +5,9 @@
  * or a whole row at a time with setSmoothScroll(false);
  * a tap on a web link opens it (TerminalLinks) instead of the keyboard; with TerminalViewClient.keyboardWords the
  * keyboard gets a plain text field without suggestions, so swipe typing works; setCursorHidden hides the cursor;
- * a tap on a kitty image hands a copy of it to TerminalViewClient.onOpenImage instead of opening the keyboard.
+ * a tap on a kitty image hands a copy of it to TerminalViewClient.onOpenImage instead of opening the keyboard;
+ * a grid the session keeps (TerminalSession.GridListener, the host's pane size) is drawn at that size instead of fitting
+ * the view: a pinch zooms it and two fingers move around it, and one-finger touches act on what is drawn under them.
  */
 package com.termux.view;
 
@@ -81,6 +83,13 @@ public final class TerminalView extends View {
     int[] mDefaultSelectors = new int[]{-1,-1,-1,-1};
 
     float mScaleFactor = 1.f;
+
+    // a kept grid (0 while the terminal fits the view), its zoom and where the view sits over it, in pixels
+    private int mFixedColumns, mFixedRows;
+    private float mZoom = 1f, mPanX, mPanY;
+    private boolean mZoomFitted, mTwoFingers;
+    private float mLastFocusX, mLastFocusY, mLastSpan;
+    private final android.graphics.Matrix mToContent = new android.graphics.Matrix();
     final GestureAndScaleRecognizer mGestureRecognizer;
 
     /** Keep track of where mouse touch event started which we report as mouse scroll. */
@@ -320,6 +329,7 @@ public final class TerminalView extends View {
         mTermSession = session;
         mEmulator = null;
         mCombiningAccent = 0;
+        session.setGridListener(this::setFixedGrid);
 
         updateSize();
 
@@ -728,6 +738,35 @@ public final class TerminalView extends View {
     @TargetApi(23)
     public boolean onTouchEvent(MotionEvent event) {
         if (mEmulator == null) return true;
+        if (isFixedGrid() && !event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            final int masked = event.getActionMasked();
+            if (masked == MotionEvent.ACTION_DOWN) mTwoFingers = false;
+            if (!mTwoFingers && event.getPointerCount() >= 2 && !isSelectingText()) {
+                // the first finger's touch is not a tap or a scroll any more
+                mTwoFingers = true;
+                MotionEvent cancel = MotionEvent.obtain(event);
+                cancel.setAction(MotionEvent.ACTION_CANCEL);
+                mGestureRecognizer.onTouchEvent(cancel);
+                cancel.recycle();
+                mLastSpan = 0;
+            }
+            if (mTwoFingers) {
+                twoFingers(event);
+                if (masked == MotionEvent.ACTION_UP || masked == MotionEvent.ACTION_CANCEL) mTwoFingers = false;
+                return true;
+            }
+            mToContent.setTranslate(mPanX, mPanY);
+            mToContent.postScale(1f / mZoom, 1f / mZoom);
+            MotionEvent inGrid = MotionEvent.obtain(event);
+            inGrid.transform(mToContent);
+            boolean handled = touch(inGrid);
+            inGrid.recycle();
+            return handled;
+        }
+        return touch(event);
+    }
+
+    private boolean touch(MotionEvent event) {
         final int action = event.getAction();
         // a touch brakes a glide where it is drawn; the lift settles it on a whole row
         if (action == MotionEvent.ACTION_DOWN && !mScroller.isFinished()) mScroller.forceFinished(true);
@@ -1098,6 +1137,96 @@ public final class TerminalView extends View {
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         updateSize();
+        if (isFixedGrid()) { fitZoom(); invalidate(); }
+    }
+
+    /** Keeps {@code columns} by {@code rows} whatever the view's size; 0, 0 fits the view again. */
+    public void setFixedGrid(int columns, int rows) {
+        if (columns == mFixedColumns && rows == mFixedRows) return;
+        mFixedColumns = Math.max(0, columns);
+        mFixedRows = Math.max(0, rows);
+        mZoomFitted = false;
+        mZoom = 1f; mPanX = 0; mPanY = 0;
+        updateSize();
+        invalidate();
+    }
+
+    public boolean isFixedGrid() {
+        return mFixedColumns > 0 && mFixedRows > 0;
+    }
+
+    private float contentWidth() {
+        return mFixedColumns * mRenderer.mFontWidth;
+    }
+
+    private float contentHeight() {
+        return mFixedRows * mRenderer.mFontLineSpacing + mRenderer.mFontLineSpacingAndAscent;
+    }
+
+    /** The smallest zoom shows the whole grid, the largest four times its size; it opens fitting the width. */
+    private float clampZoom(float zoom) {
+        float whole = Math.min(getWidth() / contentWidth(), getHeight() / contentHeight());
+        return Math.max(Math.min(whole, 1f), Math.min(zoom, 4f));
+    }
+
+    private void clampPan() {
+        mPanX = Math.max(0, Math.min(mPanX, contentWidth() * mZoom - getWidth()));
+        mPanY = Math.max(0, Math.min(mPanY, contentHeight() * mZoom - getHeight()));
+    }
+
+    private void fitZoom() {
+        if (!isFixedGrid() || getWidth() == 0) return;
+        if (!mZoomFitted) {
+            mZoom = clampZoom(Math.min(getWidth() / contentWidth(), 2f));
+            mZoomFitted = true;
+        } else {
+            mZoom = clampZoom(mZoom);
+        }
+        clampPan();
+    }
+
+    /** Pinch and two-finger moves over a kept grid, in the view's own pixels: the point under the fingers stays there. */
+    private void twoFingers(MotionEvent event) {
+        final int action = event.getActionMasked();
+        final int lifted = action == MotionEvent.ACTION_POINTER_UP ? event.getActionIndex() : -1;
+        float sumX = 0, sumY = 0;
+        int count = 0;
+        for (int i = 0; i < event.getPointerCount(); i++) {
+            if (i == lifted) continue;
+            sumX += event.getX(i); sumY += event.getY(i); count++;
+        }
+        if (count == 0) return;
+        final float fx = sumX / count, fy = sumY / count;
+        float span = 0;
+        for (int i = 0; i < event.getPointerCount(); i++) {
+            if (i == lifted) continue;
+            span += (float) Math.hypot(event.getX(i) - fx, event.getY(i) - fy);
+        }
+        span /= count;
+        if (action == MotionEvent.ACTION_MOVE && count >= 2 && mLastSpan > 0) {
+            final float cx = (mLastFocusX + mPanX) / mZoom, cy = (mLastFocusY + mPanY) / mZoom;
+            mZoom = clampZoom(mZoom * span / mLastSpan);
+            mPanX = cx * mZoom - fx;
+            mPanY = cy * mZoom - fy;
+            clampPan();
+            invalidate();
+        } else if (action == MotionEvent.ACTION_MOVE && count == 1) {
+            // one finger left of a two-finger gesture still moves the grid until it lifts
+            mPanX += mLastFocusX - fx;
+            mPanY += mLastFocusY - fy;
+            clampPan();
+            invalidate();
+        }
+        mLastFocusX = fx; mLastFocusY = fy; mLastSpan = count >= 2 ? span : 0;
+    }
+
+    /** The view's point as a point of the drawn grid. */
+    private float contentX(float x) {
+        return isFixedGrid() ? (x + mPanX) / mZoom : x;
+    }
+
+    private float contentY(float y) {
+        return isFixedGrid() ? (y + mPanY) / mZoom : y;
     }
 
     /** Check if the terminal size in rows and columns should be updated. */
@@ -1109,6 +1238,11 @@ public final class TerminalView extends View {
         // Set to 80 and 24 if you want to enable vttest.
         int newColumns = Math.max(4, (int) (viewWidth / mRenderer.mFontWidth));
         int newRows = Math.max(4, (viewHeight - mRenderer.mFontLineSpacingAndAscent) / mRenderer.mFontLineSpacing);
+        if (isFixedGrid()) {
+            newColumns = mFixedColumns;
+            newRows = mFixedRows;
+            fitZoom();
+        }
 
         if (mEmulator == null || (newColumns != mEmulator.mColumns || newRows != mEmulator.mRows)) {
             mTermSession.updateSize(newColumns, newRows, (int) mRenderer.getFontWidth(), mRenderer.getFontLineSpacing());
@@ -1146,6 +1280,12 @@ public final class TerminalView extends View {
                 mTextSelectionCursorController.getSelectors(sel);
             }
 
+            final boolean fixed = isFixedGrid();
+            if (fixed) {
+                canvas.save();
+                canvas.translate(-mPanX, -mPanY);
+                canvas.scale(mZoom, mZoom);
+            }
             if (mPixelOffset > 0 && mTopRow > -mEmulator.getScreen().getActiveTranscriptRows()) {
                 // between rows: one more row, from the one above, shifted down by the part of it that shows
                 canvas.save();
@@ -1155,6 +1295,7 @@ public final class TerminalView extends View {
             } else {
                 mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3]);
             }
+            if (fixed) canvas.restore();
 
             // render the text selection handles
             renderTextSelection();
@@ -1170,22 +1311,24 @@ public final class TerminalView extends View {
     }
 
     public int getCursorX(float x) {
-        return (int) (x / mRenderer.mFontWidth);
+        return (int) (contentX(x) / mRenderer.mFontWidth);
     }
 
     public int getCursorY(float y) {
-        return (int) (((y - 40) / mRenderer.mFontLineSpacing) + mTopRow);
+        return (int) (((contentY(y) - 40) / mRenderer.mFontLineSpacing) + mTopRow);
     }
 
     public int getPointX(int cx) {
         if (cx > mEmulator.mColumns) {
             cx = mEmulator.mColumns;
         }
-        return Math.round(cx * mRenderer.mFontWidth);
+        float x = cx * mRenderer.mFontWidth;
+        return Math.round(isFixedGrid() ? x * mZoom - mPanX : x);
     }
 
     public int getPointY(int cy) {
-        return Math.round((cy - mTopRow) * mRenderer.mFontLineSpacing);
+        float y = (cy - mTopRow) * mRenderer.mFontLineSpacing;
+        return Math.round(isFixedGrid() ? y * mZoom - mPanY : y);
     }
 
     public int getTopRow() {

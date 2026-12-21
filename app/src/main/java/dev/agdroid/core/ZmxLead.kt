@@ -62,6 +62,27 @@ object ZmxLead {
     private val AGENTS = setOf("claude", "codex", "gemini", "opencode")
 
     /** Разовая команда: напечатать байты в панель (для Ctrl+L маку после того, как телефон отпустил сессию). */
+    /** Снимок экрана панели (agtermCore RemoteSession.screenCommand): первая строка — ревизия, размер, курсор. */
+    fun screenCommand(pane: CatalogPane): String {
+        val ep = requireNotNull(pane.endpoint) { "у панели нет адреса zmx" }
+        require(daemonRe.matches(pane.daemon)) { "странное имя демона: ${pane.daemon}" }
+        require(ep.executable.none { it.isISOControl() } && ep.socketDirectory.none { it.isISOControl() }) { "управляющие символы в пути" }
+        return listOf("/usr/bin/env", "ZMX_SESSION=", "ZMX_SESSION_PREFIX=", "ZMX_DIR=${ep.socketDirectory}", ep.executable, "screen", pane.daemon)
+            .joinToString(" ") { Remote.shQuote(it) }
+    }
+
+    /**
+     * Размер панели из заголовка `zmx screen` (agtermCore ZmxScreen): шесть чисел, столбцы и строки — второе и третье.
+     * Заголовок пришёл с хоста: размер вне 2…1000 × 2…500 или больше 200 000 клеток не берём.
+     */
+    fun screenGrid(output: String): Pair<Int, Int>? {
+        val fields = output.substringBefore('\n').split(' ').map { it.toULongOrNull() ?: return null }
+        if (fields.size != 6) return null
+        val cols = fields[1].takeIf { it <= 1000u }?.toInt() ?: return null
+        val rows = fields[2].takeIf { it <= 500u }?.toInt() ?: return null
+        return (cols to rows).takeIf { cols >= 2 && rows >= 2 && cols * rows <= 200_000 }
+    }
+
     fun typeCommand(pane: CatalogPane): String {
         val ep = requireNotNull(pane.endpoint)
         require(daemonRe.matches(pane.daemon))

@@ -28,6 +28,8 @@ class PaneController(
     private val redrawDelayMs: Long = 800,
     private val presenceEveryMs: Long = 10_000,
     private val backoffMs: (Int) -> Long = { n -> (1000L shl (n - 1).coerceIn(0, 5)).coerceAtMost(30_000) },
+    /** «Сохранять размер мака» (iOS `keepsHostSize`): читается перед каждым attach. */
+    private val keepHostSize: () -> Boolean = { false },
 ) : RemotePty {
 
     sealed interface Phase {
@@ -39,6 +41,8 @@ class PaneController(
         data class Reconnecting(val reason: UiText) : Phase
         data class Gone(val reason: UiText) : Phase
         data class Failed(val reason: UiText) : Phase
+        /** Размер панели на хосте не прочитался: ждём «Повторить» или «Открыть по размеру телефона»; захват не сделан. */
+        data object SizeUnread : Phase
     }
 
     private val _state = MutableStateFlow<Phase>(Phase.Opening)
@@ -56,6 +60,10 @@ class PaneController(
     private val viewer = java.util.UUID.randomUUID().toString()
     @Volatile var presenceOk = false
         private set
+    /** Сетка хоста, которую держит терминал; null — терминал по размеру телефона. */
+    @Volatile private var fixed: Pair<Int, Int>? = null
+    @Volatile private var phoneSize = false
+    @Volatile private var pending: Pair<Boolean, String?>? = null
 
     override fun start(columns: Int, rows: Int, sink: RemotePty.Sink) {
         cols = columns; this.rows = rows; this.sink = sink
@@ -120,6 +128,8 @@ class PaneController(
     }
 
     override fun resize(columns: Int, rows: Int) {
+        // у панели в размере хоста размер вида на хост не уходит
+        if (fixed != null) return
         cols = columns; this.rows = rows
         if (_state.value != Phase.Live) return
         val s = session ?: return
@@ -168,6 +178,7 @@ class PaneController(
         val t = LeadTracker(nonce)
         tracker = t
         if (_state.value !is Phase.Reconnecting) _state.value = Phase.Opening
+        if (!grid(claim, reclaim)) return
         val s = try {
             connection().open(ZmxLead.attachCommand(pane, nonce, claim, reclaim), HostConnection.Pty(cols, rows))
         } catch (e: Exception) {
@@ -207,6 +218,42 @@ class PaneController(
             // переподключение не делает claim, только reclaim (docs §3.4)
             else -> retry(UiText.of(R.string.link_dropped), claim = false, reclaim = t.reclaimAfterDrop(claim, reclaim), failures = failures)
         }
+    }
+
+    /**
+     * Сетка этого attach (iOS PaneSession.startAttach): с «Сохранять размер мака» — размер панели на хосте, иначе
+     * телефона. Не прочитался — [Phase.SizeUnread] с отложенным захватом, false.
+     */
+    private fun grid(claim: Boolean, reclaim: String?): Boolean {
+        if (!keepHostSize() || phoneSize || pane.endpoint == null) {
+            if (fixed != null) { fixed = null; sink?.onGrid(0, 0) }
+            return true
+        }
+        val host = runCatching { ZmxLead.screenGrid(connection().run(ZmxLead.screenCommand(pane), timeoutMs = 5000).stdout) }.getOrNull()
+        if (host == null) {
+            pending = claim to reclaim
+            _state.value = Phase.SizeUnread
+            return false
+        }
+        fixed = host
+        cols = host.first; rows = host.second
+        sink?.onGrid(host.first, host.second)
+        return true
+    }
+
+    /** «Повторить»: снова прочитать размер, с тем же отложенным захватом. */
+    fun retrySize() {
+        if (_state.value != Phase.SizeUnread) return
+        val (claim, reclaim) = pending ?: (true to null)
+        pending = null
+        _state.value = Phase.Opening
+        thread(name = "pane-open") { attach(claim = claim, reclaim = reclaim, failures = 0) }
+    }
+
+    /** «Открыть по размеру телефона» до конца этого открытия. */
+    fun openAtPhoneSize() {
+        phoneSize = true
+        retrySize()
     }
 
     private fun retry(reason: UiText, claim: Boolean, reclaim: String?, failures: Int) {

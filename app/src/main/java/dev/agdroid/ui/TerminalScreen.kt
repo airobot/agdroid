@@ -111,6 +111,7 @@ fun phaseLabel(p: PaneController.Phase): UiText? = when (p) {
     is PaneController.Phase.Reconnecting -> UiText.of(R.string.phase_reconnecting, p.reason)
     is PaneController.Phase.Gone -> p.reason
     is PaneController.Phase.Failed -> UiText.of(R.string.failed_with, p.reason)
+    PaneController.Phase.SizeUnread -> UiText.of(R.string.size_unread)
 }
 
 /** Короткое состояние для подзаголовка шапки. */
@@ -121,6 +122,7 @@ fun phaseShort(p: PaneController.Phase): Int = when (p) {
     is PaneController.Phase.Reconnecting -> R.string.short_reconnecting
     is PaneController.Phase.Gone -> R.string.short_gone
     is PaneController.Phase.Failed -> R.string.short_failed
+    PaneController.Phase.SizeUnread -> R.string.short_size_unread
 }
 
 /** Шапка, карточка состояния и полоса клавиш без самого терминала: проверяется UI-тестами. */
@@ -132,6 +134,8 @@ fun TerminalChrome(
     ctrl: Boolean,
     onTakeBack: () -> Unit,
     onKey: (TerminalKey) -> Unit,
+    onRetrySize: () -> Unit = {},
+    onPhoneSize: () -> Unit = {},
     onCtrl: () -> Unit,
     onCompose: (text: String, send: Boolean) -> Unit = { _, _ -> },
     subtitle: String? = null,
@@ -176,6 +180,14 @@ fun TerminalChrome(
             if (label != null && phase != PaneController.Phase.Opening) {
                 Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                    // iOS PaneView `sizeUnread`: два действия под текстом, главное справа
+                    if (phase == PaneController.Phase.SizeUnread) Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp)) {
+                        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("phase"))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = onPhoneSize, modifier = Modifier.testTag("phone-size")) { Text(stringResource(R.string.open_phone_size)) }
+                            TextButton(onClick = onRetrySize, modifier = Modifier.testTag("retry-size")) { Text(stringResource(R.string.retry)) }
+                        }
+                    } else
                     Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).testTag("phase"))
                         if (phase == PaneController.Phase.TakenBack || phase is PaneController.Phase.Failed) {
@@ -362,6 +374,8 @@ object ComposePrefs {
     /** Плавная прокрутка истории (iOS `SmoothScroll`); выключена — построчно. */
     fun smoothScroll(c: Context) = prefs(c).getBoolean("smoothScroll", true)
     fun setSmoothScroll(c: Context, on: Boolean) = prefs(c).edit().putBoolean("smoothScroll", on).apply()
+    fun keepHostSize(c: Context) = prefs(c).getBoolean("keepHostSize", false)
+    fun setKeepHostSize(c: Context, on: Boolean) = prefs(c).edit().putBoolean("keepHostSize", on).apply()
     fun setAtBottom(c: Context, on: Boolean) = prefs(c).edit().putBoolean(AT_BOTTOM, on).apply()
 }
 
@@ -545,6 +559,8 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
         header = header,
         actions = actions,
         onTakeBack = { controller.takeBack() },
+        onRetrySize = { controller.retrySize() },
+        onPhoneSize = { controller.openAtPhoneSize() },
         onPaste = { SessionClient(context) { holder[0] }.onPasteTextFromClipboard(session) },
         onKeyboard = {
             val view = holder[0] ?: return@TerminalChrome

@@ -84,4 +84,13 @@ class ZmxLeadTest {
         assertFalse(ZmxLead.agentInForeground(tree, "agterm-zzz"))
         assertFalse(ZmxLead.agentInForeground("not json", "agterm-a"))
     }
+
+    // заголовок `zmx screen` приходит с хоста: огромная сетка не должна дойти до эмулятора
+    @Test fun screenHeaderGivesTheGridWithinBounds() {
+        assertEquals(142 to 56, ZmxLead.screenGrid("78 142 56 2 9 0\nprompt"))
+        assertEquals(null, ZmxLead.screenGrid("78 1001 56 2 9 0"))
+        assertEquals(null, ZmxLead.screenGrid("78 1000 500 2 9 0"))
+        assertEquals(null, ZmxLead.screenGrid("78 142 56 2 9"))
+        assertEquals(null, ZmxLead.screenGrid("78 -1 56 2 9 0"))
+    }
 }

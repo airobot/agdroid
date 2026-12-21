@@ -87,6 +87,12 @@ fun SettingsScreen(onBack: () -> Unit, notifications: @Composable () -> Unit = {
                 enabled = size != TerminalFontSize.STANDARD, modifier = Modifier.padding(horizontal = 4.dp)) {
                 Text(stringResource(R.string.text_size_reset, TerminalFontSize.STANDARD.toInt()))
             }
+            // iOS SettingsView «Keep current size»
+            var keep by remember { mutableStateOf(ComposePrefs.keepHostSize(ctx)) }
+            ListItem(modifier = Modifier.clickable { keep = !keep; ComposePrefs.setKeepHostSize(ctx, keep) }.testTag("keep-host-size"),
+                headlineContent = { Text(stringResource(R.string.keep_host_size)) },
+                supportingContent = { Text(stringResource(R.string.keep_host_size_sub)) },
+                trailingContent = { androidx.compose.material3.Switch(keep, { keep = it; ComposePrefs.setKeepHostSize(ctx, it) }) })
             var smooth by remember { mutableStateOf(ComposePrefs.smoothScroll(ctx)) }
             ListItem(modifier = Modifier.clickable { smooth = !smooth; ComposePrefs.setSmoothScroll(ctx, smooth) }.testTag("smooth-scroll"),
                 headlineContent = { Text(stringResource(R.string.smooth_scroll)) },

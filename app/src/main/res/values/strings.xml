@@ -338,4 +338,9 @@
     <string name="add_name">This phone\'s name on the host</string>
     <string name="add_name_sub">No spaces or quotes.</string>
     <string name="theme_host_look">A pane from a Mac that shares its theme keeps that theme\'s look.</string>
+    <string name="size_unread">Couldn\'t read the size this pane has on the host</string>
+    <string name="short_size_unread">size unread</string>
+    <string name="open_phone_size">Open at phone size</string>
+    <string name="keep_host_size">Keep current size</string>
+    <string name="keep_host_size_sub">A pane you open keeps the size it has on the host instead of fitting the phone: pinch zooms, two fingers move around it.</string>
 </resources>

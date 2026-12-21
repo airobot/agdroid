@@ -16,6 +16,12 @@ public interface RemotePty {
     interface Sink {
         void onBytes(byte[] data, int count);
 
+        /**
+         * Сетка, которую держать вместо размера вида (размер панели на хосте); 0, 0 — снова по виду. Вызывать до байтов
+         * attach в этой сетке: эмулятор примет её раньше них.
+         */
+        default void onGrid(int columns, int rows) {}
+
         /** Канал закрыт; code &lt; 0 — без кода выхода (обрыв связи). */
         void onExit(int code);
     }

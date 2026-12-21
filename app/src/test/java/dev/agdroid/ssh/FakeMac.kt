@@ -66,6 +66,8 @@ class FakeMac : AutoCloseable {
     @Volatile var answerReply = """{"ok":true}"""
     /** Ответ проверки «мак свободен». */
     @Volatile var awayReply = "agdroid-away 0 3 none"
+    /** Ответ `zmx screen`: заголовок и текст; null — команда падает. */
+    @Volatile var screenReply: String? = "78 142 56 2 9 0\nprompt"
     val awayProbes = AtomicInteger()
     /** page-attach: ответ мака; page-serve: файлы по путям, токены, принятые запросы, ручка обрыва. */
     @Volatile var pageAttachReply = ""
@@ -142,6 +144,7 @@ class FakeMac : AutoCloseable {
                         command.contains("phone redeem") -> redeem()
                         command.contains("catalog subscribe") -> catalog()
                         command.contains("' 'attach' '") -> attach(channel, env)
+                        command.contains("' 'screen' '") -> screenReply?.let { write(it); exit.onExit(0) } ?: exit.onExit(1)
                         command.contains("' 'type' '") -> { typed += input.readBytes().toString(Charsets.ISO_8859_1); exit.onExit(0) }
                         else -> { error.write("unknown\n".toByteArray()); error.flush(); exit.onExit(127) }
                     }

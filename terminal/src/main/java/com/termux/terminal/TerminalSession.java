@@ -1,7 +1,8 @@
 /*
  * Modified by the agdroid authors (2026) from Termux terminal-emulator v0.118.3 (Apache License 2.0):
  * no local process through JNI; bytes go through RemotePty (an ssh channel with a pty), and zmx role
- * reports (OSC 2 zmx-role;...) go to a RoleListener instead of the title.
+ * reports (OSC 2 zmx-role;...) go to a RoleListener instead of the title; a grid the pty asks to keep (RemotePty.Sink.onGrid)
+ * reaches the view through a GridListener before the bytes that follow it.
  */
 package com.termux.terminal;
 
@@ -20,6 +21,21 @@ public final class TerminalSession extends TerminalOutput {
 
     private static final int MSG_NEW_INPUT = 1;
     private static final int MSG_PROCESS_EXITED = 4;
+    private static final int MSG_GRID = 5;
+
+    /** Сетка, которую вид держит вместо своего размера; 0, 0 — по виду. */
+    public interface GridListener {
+        void onGrid(int columns, int rows);
+    }
+
+    private GridListener mGridListener;
+    private int mGridColumns, mGridRows;
+
+    /** Слушатель сразу получает уже заданную сетку. */
+    public void setGridListener(GridListener listener) {
+        mGridListener = listener;
+        if (listener != null && mGridColumns > 0) listener.onGrid(mGridColumns, mGridRows);
+    }
     private static final String ROLE_PREFIX = "zmx-role;";
 
     /** Слушатель отчётов zmx о роли: заголовок OSC 2 вида {@code zmx-role;<nonce>:<role>:<generation>}. */
@@ -83,6 +99,11 @@ public final class TerminalSession extends TerminalOutput {
             public void onBytes(byte[] data, int count) {
                 if (!mProcessToTerminalIOQueue.write(data, 0, count)) return;
                 mMainThreadHandler.sendEmptyMessage(MSG_NEW_INPUT);
+            }
+
+            @Override
+            public void onGrid(int columns, int rows) {
+                mMainThreadHandler.sendMessage(mMainThreadHandler.obtainMessage(MSG_GRID, columns, rows));
             }
 
             @Override
@@ -208,6 +229,12 @@ public final class TerminalSession extends TerminalOutput {
 
         @Override
         public void handleMessage(Message msg) {
+            // the grid goes first: the queue may already hold bytes drawn in it
+            if (msg.what == MSG_GRID) {
+                mGridColumns = msg.arg1;
+                mGridRows = msg.arg2;
+                if (mGridListener != null) mGridListener.onGrid(mGridColumns, mGridRows);
+            }
             int bytesRead;
             while ((bytesRead = mProcessToTerminalIOQueue.read(mReceiveBuffer, false)) > 0) {
                 mEmulator.append(mReceiveBuffer, bytesRead);

@@ -27,6 +27,8 @@ class PaneIntegrationTest {
     private inner class Screen(val c: PaneController) : RemotePty.Sink {
         val text = StringBuffer()
         val exits = CopyOnWriteArrayList<Int>()
+        val grids = CopyOnWriteArrayList<String>()
+        override fun onGrid(columns: Int, rows: Int) { grids += "${columns}x$rows" }
         private val osc = Regex("\u001b]2;zmx-role;([^\u001b]*)\u001b\\\\")
         override fun onBytes(data: ByteArray, count: Int) {
             val chunk = String(data, 0, count, Charsets.UTF_8)
@@ -35,10 +37,10 @@ class PaneIntegrationTest {
         override fun onExit(code: Int) { exits += code }
     }
 
-    private fun open(agent: Boolean = true, deadline: Long = 10_000): Pair<PaneController, Screen> {
+    private fun open(agent: Boolean = true, deadline: Long = 10_000, keepHostSize: Boolean = false): Pair<PaneController, Screen> {
         val c = PaneController(
             { HostConnection.open("127.0.0.1", mac.port, "me", HostCheck.Pinned(mac.hostKeyLine), HostConnection.Auth.Key(phone)) },
-            pane, agent, openDeadlineMs = deadline, redrawDelayMs = 100, backoffMs = { 100 },
+            pane, agent, openDeadlineMs = deadline, redrawDelayMs = 100, backoffMs = { 100 }, keepHostSize = { keepHostSize },
         )
         controller = c
         val screen = Screen(c)
@@ -174,5 +176,30 @@ class PaneIntegrationTest {
         waitFor(what = "аренда") { c.presenceOk }
         c.write("y".toByteArray(), 0, 1)
         assertEquals('y'.code, mac.attachInput.poll(3, TimeUnit.SECONDS))
+    }
+
+    // «Сохранять текущий размер»: attach в размере панели на маке, и размер телефона маку не уходит — иначе панель
+    // на маке сжалась бы под телефон, ради чего настройка и есть
+    @Test fun keptHostSizeAttachesAtTheMacSizeAndHoldsBackPhoneResizes() {
+        val (c, screen) = open(keepHostSize = true)
+        waitFor(what = "Live") { c.state.value == PaneController.Phase.Live }
+        assertEquals("142x56", mac.attachSizes[0])
+        assertEquals(listOf("142x56"), screen.grids.toList())
+        c.resize(50, 26)
+        c.write("x".toByteArray(), 0, 1) // после resize в той же очереди: дошёл ввод — дошёл бы и resize
+        while (mac.attachInput.poll(3, TimeUnit.SECONDS).let { it != null && it != 'x'.code }) {}
+        assertEquals(listOf("142x56"), mac.attachSizes.toList())
+    }
+
+    @Test fun unreadHostSizeWaitsThenOpensAtPhoneSize() {
+        mac.screenReply = null
+        val (c, screen) = open(keepHostSize = true)
+        waitFor(what = "SizeUnread") { c.state.value == PaneController.Phase.SizeUnread }
+        assertTrue("без attach, пока не выбрали", mac.attaches.isEmpty())
+        c.openAtPhoneSize()
+        waitFor(what = "Live") { c.state.value == PaneController.Phase.Live }
+        assertEquals("50x26", mac.attachSizes[0])
+        assertTrue(mac.attaches[0].contains("'ZMX_MANAGED_CLAIM=1'"))
+        assertTrue(screen.grids.isEmpty())
     }
 }

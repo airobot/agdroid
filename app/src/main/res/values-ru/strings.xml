@@ -339,4 +339,9 @@
     <string name="add_name">Имя телефона на хосте</string>
     <string name="add_name_sub">Без пробелов и кавычек.</string>
     <string name="theme_host_look">Панель с мака, который делится темой, выглядит как на маке.</string>
+    <string name="size_unread">Не удалось прочитать размер панели на хосте</string>
+    <string name="short_size_unread">размер не прочитан</string>
+    <string name="open_phone_size">По размеру телефона</string>
+    <string name="keep_host_size">Сохранять текущий размер</string>
+    <string name="keep_host_size_sub">Открытая панель остаётся в размере, который у неё на хосте, а не подгоняется под телефон: щипок масштабирует, двумя пальцами — двигать.</string>
 </resources>

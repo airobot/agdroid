@@ -7,6 +7,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 ## [Unreleased]
 
 ### Added
+- Keep current size setting: a pane opens at the size it has on the Mac instead of fitting the phone; pinch zooms, two fingers move around it. If the size cannot be read, the pane offers Retry or Open at phone size. As in the iPhone app.
 - Tables and frames drawn with box characters show solid lines, with no gaps between rows, as in the iPhone app.
 - Pages opened with `--persistent` keep their sign-in and cookies in one shared store; any other page gets its own, cleared when it closes, as in the iPhone app.
 - When the Mac shares its terminal theme with phones, a pane takes the Mac's colors, as in the iPhone app.

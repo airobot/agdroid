@@ -454,7 +454,8 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun PaneTerminal(host: Host, session: CatalogSession, window: String?, pane: dev.agdroid.core.CatalogPane, onBack: () -> Unit, header: @Composable () -> Unit) {
         val controller = remember(host, session.id) {
-            PaneController({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth()) }, pane, session.hasAgent)
+            PaneController({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth()) }, pane, session.hasAgent,
+                keepHostSize = { ComposePrefs.keepHostSize(this@MainActivity) })
         }
         DisposableEffect(session.id) { Watching.session = session.id; onDispose { if (Watching.session == session.id) Watching.session = null } }
         val stream = remember(host, session.id) {
