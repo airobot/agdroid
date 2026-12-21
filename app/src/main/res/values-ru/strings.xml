@@ -325,4 +325,8 @@
     <string name="excerpt_less">свернуть</string>
     <string name="copy_draft">Копировать черновик</string>
     <string name="draft_copied">Скопировано</string>
+    <string name="smooth_scroll">Плавная прокрутка</string>
+    <string name="smooth_scroll_sub">Выключена — история прокручивается построчно.</string>
+    <string name="about_phone_guide">Руководство agterm по телефону</string>
+    <string name="about_discussions">Обсуждения agterm</string>
 </resources>

@@ -85,6 +85,11 @@ fun SettingsScreen(onBack: () -> Unit, notifications: @Composable () -> Unit = {
                 enabled = size != TerminalFontSize.STANDARD, modifier = Modifier.padding(horizontal = 4.dp)) {
                 Text(stringResource(R.string.text_size_reset, TerminalFontSize.STANDARD.toInt()))
             }
+            var smooth by remember { mutableStateOf(ComposePrefs.smoothScroll(ctx)) }
+            ListItem(modifier = Modifier.clickable { smooth = !smooth; ComposePrefs.setSmoothScroll(ctx, smooth) }.testTag("smooth-scroll"),
+                headlineContent = { Text(stringResource(R.string.smooth_scroll)) },
+                supportingContent = { Text(stringResource(R.string.smooth_scroll_sub)) },
+                trailingContent = { androidx.compose.material3.Switch(smooth, { smooth = it; ComposePrefs.setSmoothScroll(ctx, it) }) })
             // iOS SettingsView, раздел Compose (#1291)
             SectionTitle(stringResource(R.string.compose_title))
             var sends by remember { mutableStateOf(ComposePrefs.sends(ctx)) }
@@ -141,6 +146,11 @@ fun SettingsScreen(onBack: () -> Unit, notifications: @Composable () -> Unit = {
             val uri = androidx.compose.ui.platform.LocalUriHandler.current
             ListItem(modifier = Modifier.clickable { uri.openUri(SOURCE_URL) }.testTag("about-source"),
                 headlineContent = { Text(stringResource(R.string.about_source)) }, supportingContent = { Text(SOURCE_URL) })
+            // iOS SettingsView, About: руководство по телефону и обсуждения agterm
+            ListItem(modifier = Modifier.clickable { uri.openUri(PHONE_GUIDE_URL) }.testTag("about-guide"),
+                headlineContent = { Text(stringResource(R.string.about_phone_guide)) }, supportingContent = { Text(PHONE_GUIDE_URL) })
+            ListItem(modifier = Modifier.clickable { uri.openUri(DISCUSSIONS_URL) }.testTag("about-discussions"),
+                headlineContent = { Text(stringResource(R.string.about_discussions)) }, supportingContent = { Text(DISCUSSIONS_URL) })
             ListItem(modifier = Modifier.clickable { licenses = true }.testTag("about-licenses"),
                 headlineContent = { Text(stringResource(R.string.about_licenses)) })
         }
@@ -148,6 +158,8 @@ fun SettingsScreen(onBack: () -> Unit, notifications: @Composable () -> Unit = {
 }
 
 const val SOURCE_URL = "https://github.com/airobot/agdroid"
+const val PHONE_GUIDE_URL = "https://agterm.com/docs#phone"
+const val DISCUSSIONS_URL = "https://github.com/umputun/agterm/discussions"
 
 @Composable
 private fun SectionTitle(text: String) {

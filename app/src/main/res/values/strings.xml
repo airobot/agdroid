@@ -324,4 +324,8 @@
     <string name="excerpt_less">less</string>
     <string name="copy_draft">Copy draft</string>
     <string name="draft_copied">Copied</string>
+    <string name="smooth_scroll">Smooth scrolling</string>
+    <string name="smooth_scroll_sub">Off, history scrolls a whole line at a time.</string>
+    <string name="about_phone_guide">agterm phone guide</string>
+    <string name="about_discussions">agterm discussions</string>
 </resources>

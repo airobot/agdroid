@@ -1,7 +1,8 @@
 /*
  * Modified by the agdroid authors (2026) from Termux terminal-view v0.118.3 (Apache License 2.0):
  * keyboard input sends composed letters at once (ComposingDiff) instead of waiting for a space;
- * history scrolls by the pixel with the finger and its glide, settling on a whole row (as agterm's iPhone app does);
+ * history scrolls by the pixel with the finger and its glide, settling on a whole row (as agterm's iPhone app does),
+ * or a whole row at a time with setSmoothScroll(false);
  * a tap on a web link opens it (TerminalLinks) instead of the keyboard; with TerminalViewClient.keyboardWords the
  * keyboard gets a plain text field without suggestions, so swipe typing works; setCursorHidden hides the cursor;
  * a tap on a kitty image hands a copy of it to TerminalViewClient.onOpenImage instead of opening the keyboard.
@@ -96,6 +97,13 @@ public final class TerminalView extends View {
      * shows while a finger or glide is between rows. Zero at rest, so taps and selection map rows as before.
      */
     float mPixelOffset;
+    /** Off, history moves a whole row at a time, as the iPhone app's Smooth scrolling setting turned off. */
+    boolean mSmoothScroll = true;
+
+    public void setSmoothScroll(boolean on) {
+        mSmoothScroll = on;
+        if (!on && mPixelOffset != 0) { mPixelOffset = 0; invalidate(); }
+    }
 
     /** If non-zero, this is the last unicode code point received if that was a combining character. */
     int mCombiningAccent;
@@ -638,8 +646,8 @@ public final class TerminalView extends View {
         int line = mRenderer.mFontLineSpacing;
         float top = -mEmulator.getScreen().getActiveTranscriptRows() * (float) line;
         position = Math.min(0, Math.max(top, position));
-        int row = (int) Math.ceil(position / line);
-        float offset = row * line - position;
+        int row = mSmoothScroll ? (int) Math.ceil(position / line) : Math.round(position / line);
+        float offset = mSmoothScroll ? row * line - position : 0;
         if (offset < 0.5f) offset = 0;
         if (row == mTopRow && offset == mPixelOffset) return;
         mTopRow = row;

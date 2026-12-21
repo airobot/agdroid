@@ -7,6 +7,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 ## [Unreleased]
 
 ### Added
+- Settings: a "Smooth scrolling" switch (off, history scrolls a whole line at a time), and links to agterm's phone guide and discussions under About, as in the iPhone app.
 - When a session ends while text is waiting in Compose, its card offers "Copy draft", as in the iPhone app.
 - Page sessions get the same "⋮ → Custom commands" menu as the terminal, as in the iPhone app.
 - In a Claude question card, the text Claude wrote before the question is folded to five lines with "more", so the choices stay in view, and shows bold, italic, code and struck-through text, as in the iPhone app. Links show their label only and do not open.

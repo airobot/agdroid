@@ -359,6 +359,9 @@ object ComposePrefs {
     fun sends(c: Context) = prefs(c).getBoolean(SENDS, true)
     fun setSends(c: Context, on: Boolean) = prefs(c).edit().putBoolean(SENDS, on).apply()
     fun atBottom(c: Context) = prefs(c).getBoolean(AT_BOTTOM, false)
+    /** Плавная прокрутка истории (iOS `SmoothScroll`); выключена — построчно. */
+    fun smoothScroll(c: Context) = prefs(c).getBoolean("smoothScroll", true)
+    fun setSmoothScroll(c: Context, on: Boolean) = prefs(c).edit().putBoolean("smoothScroll", on).apply()
     fun setAtBottom(c: Context, on: Boolean) = prefs(c).edit().putBoolean(AT_BOTTOM, on).apply()
 }
 
@@ -559,6 +562,7 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
                 TerminalView(ctx, null).apply {
                     holder[0] = this
                     setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, storedFontSize(ctx), ctx.resources.displayMetrics).toInt())
+                    setSmoothScroll(ComposePrefs.smoothScroll(ctx))
                     // Nerd Font: значки приглашений (git, папки) вместо квадратов
                     setTypeface(Typeface.createFromAsset(ctx.assets, "fonts/JetBrainsMonoNerdFontMono-Regular.ttf"))
                     setTerminalViewClient(ViewClient(this, readCtrl = { ctrl.also { if (it) ctrl = false } }, zoomable = { zoomable.value }, onImage = { viewed = it }))
