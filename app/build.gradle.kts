@@ -35,6 +35,8 @@ android {
     }
 
     buildTypes {
+        // карта покрытия (scripts/coverage-map.sh): JaCoCo только по -Pcoverage, обычный прогон тестов без него быстрее
+        debug { enableUnitTestCoverage = project.hasProperty("coverage") }
         release {
             // R8 ужимает (иконки Compose, лишнее из AndroidX), но не переименовывает; sshlib, Termux, Tink — целиком
             isMinifyEnabled = true
@@ -123,4 +125,13 @@ androidComponents {
 // Тесты на JVM гоняем на Java 21 (требование Robolectric для свежих SDK), сборка остаётся на 17
 tasks.withType<Test>().configureEach {
     javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
+}
+
+// Robolectric грузит классы приложения своим загрузчиком: без includeNoLocationClasses JaCoCo не видит в них ни строки
+if (project.hasProperty("coverage")) apply(plugin = "jacoco")
+if (project.hasProperty("coverage")) tasks.withType<Test>().configureEach {
+    extensions.getByType<JacocoTaskExtension>().apply {
+        isIncludeNoLocationClasses = true
+        excludes = listOf("jdk.internal.*")
+    }
 }
