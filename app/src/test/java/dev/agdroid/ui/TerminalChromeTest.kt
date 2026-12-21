@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.platform.testTag
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.agdroid.ssh.PaneController
@@ -94,6 +95,37 @@ class TerminalChromeTest {
         rule.onNodeWithTag("compose-field").performTextInput("привет, Claude")
         rule.onNodeWithText("Вставить").performClick()
         assertEquals(listOf("да" to true, "привет, Claude" to false), composed)
+        assertEquals(emptyList<TerminalKey>(), keys)
+    }
+
+    // набранное для Claude не теряется: ни системным «Назад», ни страницей поверх, ни концом сессии — тогда его можно скопировать
+    @Test fun aDraftOutlivesBackAPageAndTheSessionEnding() {
+        val compose = ComposeState()
+        var phase by mutableStateOf<PaneController.Phase>(PaneController.Phase.Live)
+        var covered by mutableStateOf(false)
+        var back: androidx.activity.OnBackPressedDispatcher? = null
+        rule.setContent {
+            back = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                TerminalChrome("agdroid-test", phase, false, onTakeBack = {}, onKey = { keys += it }, onCtrl = {},
+                    onCompose = { t, send -> composed += t to send }, compose = compose, covered = covered) { Box(it.testTag("term")) }
+            }
+        }
+        rule.onNodeWithContentDescription("Текст").performClick()
+        rule.onNodeWithTag("compose-field").performTextInput("миграцию не катим")
+        rule.runOnUiThread { back!!.onBackPressed() }
+        rule.onNodeWithTag("compose-field").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Текст").performClick()
+        rule.onNodeWithTag("compose-field").assertTextEquals("миграцию не катим")
+        covered = true
+        rule.onNodeWithTag("compose-field").assertDoesNotExist()
+        covered = false
+        phase = PaneController.Phase.Gone(UiText.of(R.string.session_gone))
+        rule.onNodeWithTag("copy-draft").performClick()
+        val clip = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+            .getSystemService(android.content.ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString()
+        assertEquals("миграцию не катим", clip)
+        assertEquals(emptyList<Pair<String, Boolean>>(), composed)
         assertEquals(emptyList<TerminalKey>(), keys)
     }
 
