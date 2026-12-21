@@ -341,9 +341,10 @@
     <string name="size_unread">Couldn\'t read the size this pane has on the host</string>
     <string name="short_size_unread">size unread</string>
     <string name="open_phone_size">Open at phone size</string>
+    <string name="open_host_size_once">Open at current size</string>
+    <string name="open_phone_size_once">Open at phone size</string>
     <string name="keep_host_size">Keep current size</string>
-    <string name="keep_host_size_sub">A pane you open keeps the size it has on the host instead of fitting the phone: pinch zooms, two fingers move around it. A session can pick its own size in ⋮.</string>
-    <string name="pane_host_size">Host size</string>
+    <string name="keep_host_size_sub">A pane you open keeps the size it has on the host instead of fitting the phone: pinch zooms, a sideways drag or two fingers move around it. To pick the other size for one open, touch and hold the session in the list.</string>
     <string name="presence_title">Unlock this phone\'s key</string>
     <string name="presence_sub">To connect to your host</string>
     <string name="presence_refused">Android would not let this phone\'s key sign even after you confirmed. Pair the host again.</string>

@@ -37,7 +37,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.BatteryAlert
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.LaptopMac
@@ -136,7 +135,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         /** [focus] — сессия из уведомления: открыть её вопрос или терминал, когда придёт список. */
         data class HostDetail(val host: Host, val focus: String? = null) : Screen
         /** [window] — окно каталога сессии: его ждут команды мака (`keymap run --window`). */
-        data class Terminal(val host: Host, val session: CatalogSession, val window: String? = null) : Screen
+        /** [keeping] — размер на это открытие из меню строки (iOS `open(keeping:)`); null — настройка «Сохранять текущий размер». */
+        data class Terminal(val host: Host, val session: CatalogSession, val window: String? = null, val keeping: Boolean? = null) : Screen
         data class Page(val host: Host, val session: CatalogSession, val window: String? = null) : Screen
     }
 
@@ -241,10 +241,10 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                         Screen.Settings -> SettingsScreen(onBack = back, notifications = { NotificationsRow() })
                         Screen.AddHost -> AddHostScreen(onBack = back, onDone = { screen = Screen.HostDetail(it); hosts = store.all() })
                         is Screen.HostDetail -> HostDetailScreen(s.host, s.focus, onBack = back,
-                            onOpen = { screen = if (it.session.isPage) Screen.Page(s.host, it.session, it.window) else Screen.Terminal(s.host, it.session, it.window) },
+                            onOpen = { row, keeping -> screen = if (row.session.isPage) Screen.Page(s.host, row.session, row.window) else Screen.Terminal(s.host, row.session, row.window, keeping) },
                             onRemoved = { store.remove(s.host); hosts = store.all(); screen = Screen.Hosts },
                             onRenamed = { renamed -> store.save(renamed); hosts = store.all(); screen = s.copy(host = renamed) })
-                        is Screen.Terminal -> PaneScreen(s.host, s.session, s.window, onBack = back)
+                        is Screen.Terminal -> PaneScreen(s.host, s.session, s.window, s.keeping, onBack = back)
                         is Screen.Page -> {
                             val link = remember(s.host, s.session.id) {
                                 PageLink({ HostConnection.open(s.host.address, s.host.port, s.host.user, HostCheck.Pinned(s.host.hostKey), DeviceKey.auth(s.host)) }, s.session.id)
@@ -482,23 +482,22 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     }
 
     @Composable
-    private fun PaneScreen(host: Host, session: CatalogSession, window: String?, onBack: () -> Unit) {
+    private fun PaneScreen(host: Host, session: CatalogSession, window: String?, keeping: Boolean?, onBack: () -> Unit) {
         val first = session.attachPane()
         if (first == null) { Text(stringResource(R.string.no_pane)); return }
         // разделённая сессия: какая половина на экране; смена отпускает одну панель и берёт другую (как iOS switchPane)
         var shown by remember(host, session.id) { mutableStateOf(first.identity) }
         val pane = session.panes.firstOrNull { it.identity == shown && it.held != true && it.endpoint != null } ?: first
-        key(pane.identity) { PaneTerminal(host, session, window, pane, onBack) { if (session.panes.size > 1) PaneSwitcher(session, pane.identity) { shown = it } } }
+        key(pane.identity) { PaneTerminal(host, session, window, pane, keeping, onBack) { if (session.panes.size > 1) PaneSwitcher(session, pane.identity) { shown = it } } }
     }
 
     @Composable
-    private fun PaneTerminal(host: Host, session: CatalogSession, window: String?, pane: dev.agdroid.core.CatalogPane, onBack: () -> Unit, header: @Composable () -> Unit) {
-        // выбор размера запоминается на хост и сессию
-        val sizeKey = "${host.address}:${host.port}/${session.id}"
-        var hostSize by remember(sizeKey) { mutableStateOf(ComposePrefs.keepsHostSize(this@MainActivity, sizeKey)) }
+    private fun PaneTerminal(host: Host, session: CatalogSession, window: String?, pane: dev.agdroid.core.CatalogPane, keeping: Boolean?, onBack: () -> Unit,
+                             header: @Composable () -> Unit) {
         val controller = remember(host, session.id) {
             PaneController({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host)) }, pane, session.hasAgent,
-                keepHostSize = { ComposePrefs.keepsHostSize(this@MainActivity, sizeKey) })
+                // выбор из меню строки держится и при смене половины, пока не вернулись к списку (iOS #1301)
+                keepHostSize = { keeping ?: ComposePrefs.keepHostSize(this@MainActivity) })
         }
         DisposableEffect(session.id) { Watching.session = session.id; onDispose { if (Watching.session == session.id) Watching.session = null } }
         val stream = remember(host, session.id) {
@@ -506,16 +505,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         }
         TerminalScreen(session.name, controller, subtitle = host.name, onBack = onBack, stream = stream, header = header, actions = {
             // в разделённой сессии — в показанной половине (`--pane-id`, новый мак)
-            CustomCommandsMenu(host, session.id, window, pane.identity.takeIf { session.panes.size > 1 }, sizeItem = { close ->
-                DropdownMenuItem(text = { Text(stringResource(R.string.pane_host_size)) }, modifier = Modifier.testTag("pane-host-size"),
-                    trailingIcon = { if (hostSize) Icon(Icons.Outlined.Check, null) },
-                    onClick = {
-                        close()
-                        hostSize = !hostSize
-                        ComposePrefs.setKeepsHostSize(this@MainActivity, sizeKey, hostSize)
-                        controller.reopenAtChosenSize()
-                    })
-            })
+            CustomCommandsMenu(host, session.id, window, pane.identity.takeIf { session.panes.size > 1 })
         })
     }
 
@@ -524,10 +514,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
      * `keymap run` в окне сессии. У agterm-server своих команд нет — меню не показываем; [enabled] — канал живой.
      */
     @Composable
-    private fun CustomCommandsMenu(host: Host, session: String, window: String?, pane: String?, enabled: Boolean = true,
-                                   sizeItem: (@Composable (close: () -> Unit) -> Unit)? = null) {
-        val hasCommands = host.kind != "server" && window != null
-        if (!hasCommands && sizeItem == null) return
+    private fun CustomCommandsMenu(host: Host, session: String, window: String?, pane: String?, enabled: Boolean = true) {
+        if (host.kind == "server" || window == null) return
         var commands by remember { mutableStateOf(false) }
         var names by remember { mutableStateOf<List<String>?>(null) }
         var failure by remember { mutableStateOf<String?>(null) }
@@ -544,8 +532,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         Box {
             IconButton(onClick = { menu = true }, enabled = enabled, modifier = Modifier.testTag("terminal-more")) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }
             DropdownMenu(menu, { menu = false }) {
-                sizeItem?.invoke { menu = false }
-                if (hasCommands) DropdownMenuItem(text = { Text(stringResource(R.string.custom_commands)) }, modifier = Modifier.testTag("custom-commands-open"), onClick = {
+                DropdownMenuItem(text = { Text(stringResource(R.string.custom_commands)) }, modifier = Modifier.testTag("custom-commands-open"), onClick = {
                     menu = false; commands = true; names = null; failure = null
                     request(listOf("keymap", "list")) { r ->
                         when (r) {
@@ -560,7 +547,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         }
         if (commands) CustomCommandsSheet(host.name, names, failure, onDismiss = { commands = false }, onRun = { name ->
             commands = false
-            request(SessionAction.runArguments(session, window ?: return@CustomCommandsSheet, pane), listOf(name)) { r ->
+            request(SessionAction.runArguments(session, window, pane), listOf(name)) { r ->
                 commandOutcome = when (r) {
                     is ActionReply.Ok -> null
                     is ActionReply.Refused -> r.reason.get(this@MainActivity)
@@ -573,7 +560,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     }
 
     @Composable
-    private fun HostDetailScreen(host: Host, focus: String?, onBack: () -> Unit, onOpen: (SessionRow.Item) -> Unit, onRemoved: () -> Unit,
+    private fun HostDetailScreen(host: Host, focus: String?, onBack: () -> Unit, onOpen: (SessionRow.Item, Boolean?) -> Unit, onRemoved: () -> Unit,
                                  onRenamed: (Host) -> Unit = {}) {
         // тот же поток, что у фоновой службы: второй catalog subscribe на тот же мак не открываем
         val stream = remember(host) {
@@ -641,7 +628,13 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         else SessionsScreen(
             title = host.name, state = state,
             // усыплённую, чьи уведомления мак держит, сначала будим, как клик на маке (iOS `HostSessions.reach`)
-            onOpen = { row -> if (row.snooze?.held == true && acting) unsnooze(row) { onOpen(row) } else onOpen(row) },
+            onOpen = { row -> if (row.snooze?.held == true && acting) unsnooze(row) { onOpen(row, null) } else onOpen(row, null) },
+            // другой размер на одно открытие (iOS SessionsView `otherSize`): те же правила snooze, что у нажатия
+            otherSize = if (ComposePrefs.keepHostSize(this@MainActivity)) R.string.open_phone_size_once else R.string.open_host_size_once,
+            onOpenOtherSize = { row ->
+                val keeping = !ComposePrefs.keepHostSize(this@MainActivity)
+                if (row.snooze?.held == true && acting) unsnooze(row) { onOpen(row, keeping) } else onOpen(row, keeping)
+            },
             onRetry = { stream.retryNow() },
             onForget = { confirmForget = true },
             onRenameHost = { renamingHost = true },
@@ -687,7 +680,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         created?.let { id ->
             WorkingDialog(stringResource(R.string.working_creating))
             val item = state.rows.firstOrNull { it is SessionRow.Item && it.session.id.equals(id, ignoreCase = true) && it.session.openable } as? SessionRow.Item
-            LaunchedEffect(item != null) { if (item != null) { created = null; onOpen(item) } }
+            LaunchedEffect(item != null) { if (item != null) { created = null; onOpen(item, null) } }
             LaunchedEffect(id) { kotlinx.coroutines.delay(10_000); if (created == id) { created = null; outcome = getString(R.string.action_not_yet) } }
         }
         working?.let { WorkingDialog(it) }
@@ -698,7 +691,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             val target = state.rows.firstOrNull { it is SessionRow.Item && it.session.id == focus } as? SessionRow.Item
             if (target != null) LaunchedEffect(target.session.id) {
                 focusDone = true
-                if (target.session.question != null) asking = target.session.id else if (target.session.openable || target.session.isPage) onOpen(target)
+                if (target.session.question != null) asking = target.session.id else if (target.session.openable || target.session.isPage) onOpen(target, null)
             }
         }
         val row = asking?.let { id -> state.rows.firstOrNull { it is SessionRow.Item && it.session.id == id } as? SessionRow.Item }
@@ -733,7 +726,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                     }
                 }
             },
-            onOpenSession = { asking = null; onOpen(row) },
+            onOpenSession = { asking = null; onOpen(row, null) },
             onDismiss = { asking = null },
         )
         // имя хоста живёт только на телефоне (на iPhone оно задаётся при добавлении): мак об этом не знает

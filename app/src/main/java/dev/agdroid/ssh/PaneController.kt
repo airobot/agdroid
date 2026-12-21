@@ -28,7 +28,7 @@ class PaneController(
     private val redrawDelayMs: Long = 800,
     private val presenceEveryMs: Long = 10_000,
     private val backoffMs: (Int) -> Long = { n -> (1000L shl (n - 1).coerceIn(0, 5)).coerceAtMost(30_000) },
-    /** «Сохранять размер мака» (iOS `keepsHostSize`) или выбор этой сессии: читается перед каждым attach. */
+    /** «Сохранять размер мака» (iOS `keepsHostSize`): читается перед каждым attach. */
     private val keepHostSize: () -> Boolean = { false },
 ) : RemotePty {
 
@@ -64,13 +64,9 @@ class PaneController(
     @Volatile private var fixed: Pair<Int, Int>? = null
     @Volatile private var phoneSize = false
     @Volatile private var pending: Pair<Boolean, String?>? = null
-    /** Размер вида на телефоне: к нему возвращается панель, что была в размере хоста. */
-    @Volatile private var viewCols = 80
-    @Volatile private var viewRows = 24
 
     override fun start(columns: Int, rows: Int, sink: RemotePty.Sink) {
         cols = columns; this.rows = rows; this.sink = sink
-        viewCols = columns; viewRows = rows
         thread(name = "pane-open") {
             renewPresence() // сначала аренда, потом attach
             thread(name = "pane-presence", isDaemon = true) {
@@ -109,26 +105,6 @@ class PaneController(
         }
     }
 
-    /**
-     * Размер выбран заново (⋮ → «Размер хоста»): тот же attach, что у «Забрать», в новой сетке. Ведёт телефон —
-     * захват остаётся за ним; смотрит — смотрит дальше.
-     */
-    fun reopenAtChosenSize() {
-        when (_state.value) {
-            Phase.SizeUnread -> { phoneSize = false; retrySize(); return }
-            is Phase.Gone, is Phase.Failed -> return
-            else -> {}
-        }
-        val claim = _state.value == Phase.Live
-        phoneSize = false
-        val old = session
-        thread(name = "pane-size") {
-            synchronized(lock) { attachSerial++ }
-            runCatching { old?.close() }
-            attach(claim = claim, reclaim = null, failures = 0)
-        }
-    }
-
     /** Ввод, ушедший маку: поток презентации говорит маку, что метку, может быть, пора снять. */
     @Volatile var onTyped: ((ByteArray) -> Unit)? = null
 
@@ -152,7 +128,6 @@ class PaneController(
     }
 
     override fun resize(columns: Int, rows: Int) {
-        viewCols = columns; viewRows = rows
         // у панели в размере хоста размер вида на хост не уходит
         if (fixed != null) return
         cols = columns; this.rows = rows
@@ -251,7 +226,7 @@ class PaneController(
      */
     private fun grid(claim: Boolean, reclaim: String?): Boolean {
         if (!keepHostSize() || phoneSize || pane.endpoint == null) {
-            if (fixed != null) { fixed = null; cols = viewCols; rows = viewRows; sink?.onGrid(0, 0) }
+            if (fixed != null) { fixed = null; sink?.onGrid(0, 0) }
             return true
         }
         val host = runCatching { ZmxLead.screenGrid(connection().run(ZmxLead.screenCommand(pane), timeoutMs = 5000).stdout) }.getOrNull()

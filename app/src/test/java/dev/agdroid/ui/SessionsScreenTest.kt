@@ -6,10 +6,14 @@ import dev.agdroid.R
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.agdroid.core.CatalogPane
 import dev.agdroid.core.CatalogSession
@@ -53,6 +57,26 @@ class SessionsScreenTest {
         assertEquals(listOf("A"), opened)
         // панель без запущенного демона не открывается
         rule.onNodeWithTag("session:C").assertIsNotEnabled()
+    }
+
+    @Test fun theOtherSizeOpensFromTheRowMenuOnlyForALiveTerminalInAFreshList() {
+        val other = mutableListOf<String>()
+        val rows = listOf(SessionRow.Header("Релизы"), SessionRow.Item(done, "Релизы", "W", 0))
+        var fresh by androidx.compose.runtime.mutableStateOf(true)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                SessionsScreen("mac", CatalogStream.State(CatalogStream.Status.Live, rows, fresh = fresh), onOpen = {}, onRetry = {}, onForget = {},
+                    otherSize = R.string.open_host_size_once, onOpenOtherSize = { other += it.session.id })
+            }
+        }
+        rule.onNodeWithTag("session:B").performTouchInput { longClick() }
+        rule.onNodeWithText("Открыть в текущем размере").performClick()
+        assertEquals(listOf("B"), other)
+        // каталог переподключается: строку видно, но действовать по ней нельзя (iOS `stale`)
+        fresh = false
+        rule.waitForIdle()
+        rule.onNodeWithTag("session:B").performTouchInput { longClick() }
+        rule.onNodeWithTag("row-other-size").assertDoesNotExist()
     }
 
     @Test fun retryingShowsReasonAndButton() {

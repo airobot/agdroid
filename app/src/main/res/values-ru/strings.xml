@@ -342,9 +342,10 @@
     <string name="size_unread">Не удалось прочитать размер панели на хосте</string>
     <string name="short_size_unread">размер не прочитан</string>
     <string name="open_phone_size">По размеру телефона</string>
+    <string name="open_host_size_once">Открыть в текущем размере</string>
+    <string name="open_phone_size_once">Открыть по размеру телефона</string>
     <string name="keep_host_size">Сохранять текущий размер</string>
-    <string name="keep_host_size_sub">Открытая панель остаётся в размере, который у неё на хосте, а не подгоняется под телефон: щипок масштабирует, двумя пальцами — двигать. Сессия может выбрать свой размер в ⋮.</string>
-    <string name="pane_host_size">Размер хоста</string>
+    <string name="keep_host_size_sub">Открытая панель остаётся в размере, который у неё на хосте, а не подгоняется под телефон: щипок масштабирует, свайп вбок или два пальца двигают. Другой размер на одно открытие — долгим нажатием на сессию в списке.</string>
     <string name="presence_title">Разблокировать ключ телефона</string>
     <string name="presence_sub">Чтобы подключиться к хосту</string>
     <string name="presence_refused">Android не дал ключу телефона подписать и после подтверждения. Сопрягите хост заново.</string>

@@ -7,7 +7,8 @@
  * keyboard gets a plain text field without suggestions, so swipe typing works; setCursorHidden hides the cursor;
  * a tap on a kitty image hands a copy of it to TerminalViewClient.onOpenImage instead of opening the keyboard;
  * a grid the session keeps (TerminalSession.GridListener, the host's pane size) is drawn at that size instead of fitting
- * the view: a pinch zooms it and two fingers move around it, and one-finger touches act on what is drawn under them.
+ * the view: a pinch zooms it, two fingers or a one-finger drag that sets off sideways move around it, and one-finger
+ * touches act on what is drawn under them.
  */
 package com.termux.view;
 
@@ -90,6 +91,9 @@ public final class TerminalView extends View {
     private boolean mZoomFitted, mTwoFingers;
     private float mLastFocusX, mLastFocusY, mLastSpan;
     private final android.graphics.Matrix mToContent = new android.graphics.Matrix();
+    /** A one-finger drag over a kept grid wider than the view: 0 undecided, 1 pans sideways until lift, -1 as before. */
+    private int mSideways;
+    private float mSideDownX, mSideDownY, mSideLastX;
     final GestureAndScaleRecognizer mGestureRecognizer;
 
     /** Keep track of where mouse touch event started which we report as mouse scroll. */
@@ -755,6 +759,7 @@ public final class TerminalView extends View {
                 if (masked == MotionEvent.ACTION_UP || masked == MotionEvent.ACTION_CANCEL) mTwoFingers = false;
                 return true;
             }
+            if (sideways(event)) return true;
             mToContent.setTranslate(mPanX, mPanY);
             mToContent.postScale(1f / mZoom, 1f / mZoom);
             MotionEvent inGrid = MotionEvent.obtain(event);
@@ -1218,6 +1223,47 @@ public final class TerminalView extends View {
             invalidate();
         }
         mLastFocusX = fx; mLastFocusY = fy; mLastSpan = count >= 2 ? span : 0;
+    }
+
+    /**
+     * As the iPhone app (agterm #1303): a one-finger drag that sets off mostly sideways over a kept grid wider than the
+     * view moves the grid sideways until lift, for one hand. It never scrolls rows, sends the program keys or glides,
+     * even when it turns vertical; a vertical drag, two fingers and a long-press selection behave as before.
+     */
+    private boolean sideways(MotionEvent event) {
+        final int masked = event.getActionMasked();
+        final float x = event.getX(), y = event.getY();
+        if (masked == MotionEvent.ACTION_DOWN) {
+            mSideways = 0; mSideDownX = x; mSideDownY = y;
+            return false;
+        }
+        if (mSideways == 1) {
+            if (masked == MotionEvent.ACTION_MOVE) {
+                mPanX += mSideLastX - x;
+                mSideLastX = x;
+                clampPan();
+                invalidate();
+            } else if (masked == MotionEvent.ACTION_UP || masked == MotionEvent.ACTION_CANCEL) {
+                mSideways = 0;
+            }
+            return true;
+        }
+        if (mSideways == 0 && masked == MotionEvent.ACTION_MOVE) {
+            final float dx = x - mSideDownX, dy = y - mSideDownY;
+            final int slop = android.view.ViewConfiguration.get(getContext()).getScaledTouchSlop();
+            if (dx * dx + dy * dy < slop * slop) return false;
+            boolean wide = contentWidth() * mZoom > getWidth() + 0.5f;
+            if (!wide || isSelectingText() || Math.abs(dx) <= Math.abs(dy)) { mSideways = -1; return false; }
+            // decided before the recognizer saw the drag go past the slop: it gets a cancel, not a scroll
+            mSideways = 1;
+            MotionEvent cancel = MotionEvent.obtain(event);
+            cancel.setAction(MotionEvent.ACTION_CANCEL);
+            mGestureRecognizer.onTouchEvent(cancel);
+            cancel.recycle();
+            mSideLastX = mSideDownX;
+            return sideways(event);
+        }
+        return false;
     }
 
     /** The view's point as a point of the drawn grid. */

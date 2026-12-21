@@ -198,6 +198,9 @@ fun SessionsScreen(
     /** Срок ([preset]) или режим ([wake]) snooze строки; меняется snooze владельца (своей или родителя). */
     onSnooze: (SessionRow.Item, String?, dev.agdroid.core.SnoozeWake?) -> Unit = { _, _, _ -> },
     onNewSession: (() -> Unit)? = null,
+    /** Пункт меню строки «открыть в другом размере» (iOS #1301): его надпись и действие; null — пункта нет. */
+    otherSize: Int? = null,
+    onOpenOtherSize: (SessionRow.Item) -> Unit = {},
     /** Свёрнутые окна и папки хоста: живут между запусками, как в iOS (`HostSessions.foldedWindows`). */
     initialFolded: Set<String> = emptySet(),
     onFolded: (Set<String>) -> Unit = {},
@@ -335,7 +338,9 @@ fun SessionsScreen(
                                 actions = rowActions(row), onAction = { onRowAction(it, row) },
                                 snoozedAt = if (section == SessionRow.Kind.SNOOZED) now / 1000.0 else null,
                                 changedSince = cutoff, nowMs = now,
-                                onSnooze = { preset, wake -> onSnooze(row, preset, wake) })
+                                onSnooze = { preset, wake -> onSnooze(row, preset, wake) },
+                                // терминальная, живая, из свежего каталога (iOS `sizable`)
+                                otherSize = otherSize?.takeIf { row.session.openable && state.fresh }, onOtherSize = { onOpenOtherSize(row) })
                         }
                     }
                 }
@@ -439,13 +444,13 @@ private fun sessionIcon(s: CatalogSession): ImageVector = when {
 private fun SessionItem(row: SessionRow.Item, needs: Boolean, group: Pair<Int, Int>, onOpen: (SessionRow.Item) -> Unit, onQuestion: (SessionRow.Item) -> Unit,
                         plainIcon: Boolean = false, actions: List<RowAction> = emptyList(), onAction: (RowAction) -> Unit = {},
                         snoozedAt: Double? = null, onSnooze: (String?, dev.agdroid.core.SnoozeWake?) -> Unit = { _, _ -> },
-                        changedSince: Double? = null, nowMs: Long = 0) {
+                        changedSince: Double? = null, nowMs: Long = 0, otherSize: Int? = null, onOtherSize: () -> Unit = {}) {
     var menu by remember { mutableStateOf(false) }
     // подменю: сроки snooze или режим пробуждения — на месте основного меню, как вложенное меню Material
     var sub by remember { mutableStateOf<RowAction?>(null) }
     val parent = row.snooze != null && !row.snooze.owner.equals(row.session.id, ignoreCase = true)
     Box {
-    SessionItemRow(row, needs, group, onOpen, onQuestion, plainIcon, onLongClick = if (actions.isEmpty()) null else ({ sub = null; menu = true }), snoozedAt = snoozedAt,
+    SessionItemRow(row, needs, group, onOpen, onQuestion, plainIcon, onLongClick = if (actions.isEmpty() && otherSize == null) null else ({ sub = null; menu = true }), snoozedAt = snoozedAt,
         changedSince = changedSince, nowMs = nowMs)
     // долгое нажатие: действия с сессией на маке (iOS contextMenu)
     DropdownMenu(menu, { menu = false }) {
@@ -458,7 +463,12 @@ private fun SessionItem(row: SessionRow.Item, needs: Boolean, group: Pair<Int, I
                 DropdownMenuItem(text = { Text(stringResource(wakeLabel(mode))) }, onClick = { menu = false; onSnooze(null, mode) },
                     leadingIcon = { androidx.compose.material3.RadioButton(row.snooze?.mode == mode, null) }, modifier = Modifier.testTag("wake:$mode"))
             }
-            else -> actions.forEach { a ->
+            else -> {
+              otherSize?.let { label ->
+                DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = { menu = false; onOtherSize() }, modifier = Modifier.testTag("row-other-size"))
+                if (actions.isNotEmpty()) androidx.compose.material3.HorizontalDivider()
+              }
+              actions.forEach { a ->
                 val submenu = a == RowAction.SNOOZE || a == RowAction.WAKE_MODE
                 DropdownMenuItem(
                     text = { Text(stringResource(when (a) {
@@ -474,6 +484,7 @@ private fun SessionItem(row: SessionRow.Item, needs: Boolean, group: Pair<Int, I
                     onClick = { if (submenu) sub = a else { menu = false; onAction(a) } },
                     modifier = Modifier.testTag("row-action:$a"),
                 )
+              }
             }
         }
     }
