@@ -10,6 +10,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 - With a Claude Code hook on the Mac that prints a picture's path under it (README, "Original pictures"), tapping the picture opens the original from the Mac in full quality instead of the preview.
 
 ### Changed
+- The welcome screen of a fresh install sits in the middle of the screen instead of at the top.
 - A picture opened full screen from the terminal shows sharp at a whole multiple of its size instead of stretched and blurry; pinch or double-tap to zoom. Claude Code sends the terminal a small preview, not the original.
 
 ## [0.7.0] - 2026-12-21

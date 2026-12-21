@@ -1,5 +1,9 @@
 package dev.agdroid.ui
 
+import androidx.compose.foundation.layout.Arrangement
+
+import androidx.compose.foundation.layout.heightIn
+
 import android.content.Context
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -44,9 +48,12 @@ fun WelcomeScreen(notifications: @Composable () -> Unit, onDone: () -> Unit) {
     // ушли с экрана любым путём (кнопка, Назад) — больше не показывать
     DisposableEffect(Unit) { onDispose { Welcome.done(ctx) } }
     Scaffold(modifier = Modifier.readableScreen(MaterialTheme.colorScheme.background)) { inner ->
-        Column(Modifier.padding(inner).fillMaxSize().readable().verticalScroll(rememberScrollState()).testTag("welcome")) {
+        // блок по центру экрана; не влез (альбомный, крупный шрифт) — прокручивается целиком
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.padding(inner).fillMaxSize()) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).readable().testTag("welcome"),
+            verticalArrangement = Arrangement.Center) {
             Text(stringResource(R.string.welcome_title), style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 32.dp, bottom = 8.dp))
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 8.dp))
             Text(stringResource(R.string.welcome_sub), style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             notifications()
@@ -55,5 +62,6 @@ fun WelcomeScreen(notifications: @Composable () -> Unit, onDone: () -> Unit) {
                 Text(stringResource(R.string.welcome_continue))
             }
         }
+    }
     }
 }
