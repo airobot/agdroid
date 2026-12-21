@@ -49,6 +49,12 @@ object AppLock {
 
     fun stopped() { leftAt = SystemClock.elapsedRealtime() }
 
+    /**
+     * Приложение открыто заново (иконкой, после «Назад» или смахивания из недавних), а не возвращено из фона:
+     * это запуск, хоть процесс и жив — его держит служба уведомлений.
+     */
+    fun launched() { leftAt = null }
+
     /** С замком снимок приложения в списке недавних не показывается (Android 13+; скриншоты остаются). */
     fun hideRecents(a: android.app.Activity) {
         if (android.os.Build.VERSION.SDK_INT >= 33) a.setRecentsScreenshotEnabled(!enabled(a))

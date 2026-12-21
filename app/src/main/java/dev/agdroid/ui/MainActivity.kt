@@ -245,6 +245,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         if (WatchService.enabled(this)) WatchService.start(this, assumeAway)
         notified = fromNotification(intent)
         AppLock.hideRecents(this)
+        // без сохранённого состояния экран открыт заново, а не пересоздан сменой языка или поворотом
+        if (savedInstanceState == null) AppLock.launched()
         setContent {
             AgTheme {
                 // смена языка пересоздаёт экран: настройки остаются открытыми
