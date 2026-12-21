@@ -133,6 +133,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         data object Hosts : Screen
         data object AddHost : Screen
         data object Settings : Screen
+        data object Welcome : Screen
         /** [focus] — сессия из уведомления: открыть её вопрос или терминал, когда придёт список. */
         data class HostDetail(val host: Host, val focus: String? = null) : Screen
         /** [window] — окно каталога сессии: его ждут команды мака (`keymap run --window`). */
@@ -198,7 +199,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         DeviceKey.gate.reset()
         DeviceKey.gate.asker = ::askPresence
         DeviceKey.dropLegacyUnless(store.all())
-        if (lockAsk) { lockAsk = false; unlock() }
+        // после onResume: окно отпечатка показывается только экрану в состоянии RESUMED, а оно наступает после возврата отсюда
+        if (lockAsk) { lockAsk = false; window.decorView.post { unlock() } }
     }
 
     override fun onPause() {
@@ -250,7 +252,11 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         setContent {
             AgTheme {
                 // смена языка пересоздаёт экран: настройки остаются открытыми
-                var screen by remember { mutableStateOf<Screen>(if (savedInstanceState?.getBoolean("settings") == true) Screen.Settings else Screen.Hosts) }
+                var screen by remember { mutableStateOf<Screen>(when {
+                    savedInstanceState?.getBoolean("settings") == true -> Screen.Settings
+                    Welcome.due(this@MainActivity, store.all().isNotEmpty()) -> Screen.Welcome
+                    else -> Screen.Hosts
+                }) }
                 SideEffect { onSettings = screen == Screen.Settings }
                 // флаг окна действует, только пока окно видно: ушли из приложения — экран снова гаснет сам
                 val awake = Appearance.keepAwake.value
@@ -273,6 +279,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                     when (val s = screen) {
                         Screen.Hosts -> HostsScreen(hosts, onAdd = { screen = Screen.AddHost }, onOpen = { screen = Screen.HostDetail(it) }, onSettings = { screen = Screen.Settings })
                         Screen.Settings -> SettingsScreen(onBack = back, notifications = { NotificationsRow() })
+                        Screen.Welcome -> WelcomeScreen(notifications = { NotificationsRow() }, onDone = { screen = Screen.Hosts })
                         Screen.AddHost -> AddHostScreen(onBack = back, onDone = { screen = Screen.HostDetail(it); hosts = store.all() })
                         is Screen.HostDetail -> HostDetailScreen(s.host, s.focus, onBack = back,
                             onOpen = { row, keeping -> screen = if (row.session.isPage) Screen.Page(s.host, row.session, row.window) else Screen.Terminal(s.host, row.session, row.window, keeping) },

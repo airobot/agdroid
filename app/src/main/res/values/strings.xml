@@ -23,6 +23,9 @@
     <string name="app_lock_unlock">Unlock</string>
     <string name="app_lock_title">Unlock agdroid</string>
     <string name="app_lock_sub">To see your sessions</string>
+    <string name="welcome_title">Welcome to agdroid</string>
+    <string name="welcome_sub">Two things you may want before adding a host. Both can be changed later in Settings.</string>
+    <string name="welcome_continue">Continue</string>
     <string name="settings_screen">Screen</string>
     <string name="keep_awake">Keep screen awake</string>
     <string name="keep_awake_sub">The screen stays on while agdroid is the app in front. The power button still locks the phone.</string>

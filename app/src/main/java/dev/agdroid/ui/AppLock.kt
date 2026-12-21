@@ -17,7 +17,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -73,4 +80,18 @@ fun LockScreen(onUnlock: () -> Unit, onBack: () -> Unit) {
             Button(onClick = onUnlock, modifier = Modifier.testTag("app-unlock")) { Text(stringResource(R.string.app_lock_unlock)) }
         }
     }
+}
+
+/** Переключатель «Вход по отпечатку»: в настройках и на экране первого запуска. */
+@Composable
+fun AppLockRow() {
+    val ctx = LocalContext.current
+    val secure = remember { AppLock.secure(ctx) }
+    var lock by remember { mutableStateOf(AppLock.enabled(ctx)) }
+    fun set(on: Boolean) { lock = on; AppLock.setEnabled(ctx, on); (ctx as? android.app.Activity)?.let { AppLock.hideRecents(it) } }
+    ListItem(modifier = Modifier.clickable(enabled = secure) { set(!lock) }.testTag("app-lock-setting"),
+        leadingContent = { Icon(Icons.Outlined.Lock, null) },
+        headlineContent = { Text(stringResource(R.string.app_lock)) },
+        supportingContent = { Text(stringResource(if (secure) R.string.app_lock_sub_setting else R.string.app_lock_no_screen_lock)) },
+        trailingContent = { Switch(lock, { set(it) }, enabled = secure) })
 }

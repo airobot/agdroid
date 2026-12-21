@@ -89,14 +89,7 @@ fun SettingsScreen(onBack: () -> Unit, notifications: @Composable () -> Unit = {
             }
             // Android: замок приложения (на iPhone его нет) и правило ключа, которое повторяет iPhone
             SectionTitle(stringResource(R.string.settings_security))
-            val secure = remember { AppLock.secure(ctx) }
-            var lock by remember { mutableStateOf(AppLock.enabled(ctx)) }
-            fun setLock(on: Boolean) { lock = on; AppLock.setEnabled(ctx, on); (ctx as? android.app.Activity)?.let { AppLock.hideRecents(it) } }
-            ListItem(modifier = Modifier.clickable(enabled = secure) { setLock(!lock) }.testTag("app-lock-setting"),
-                leadingContent = { Icon(Icons.Outlined.Lock, null) },
-                headlineContent = { Text(stringResource(R.string.app_lock)) },
-                supportingContent = { Text(stringResource(if (secure) R.string.app_lock_sub_setting else R.string.app_lock_no_screen_lock)) },
-                trailingContent = { androidx.compose.material3.Switch(lock, { setLock(it) }, enabled = secure) })
+            AppLockRow()
             Text(stringResource(R.string.presence_rule), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             SectionTitle(stringResource(R.string.settings_screen))

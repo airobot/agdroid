@@ -22,6 +22,9 @@
     <string name="app_lock_unlock">Разблокировать</string>
     <string name="app_lock_title">Разблокировать agdroid</string>
     <string name="app_lock_sub">Чтобы увидеть сессии</string>
+    <string name="welcome_title">Добро пожаловать в agdroid</string>
+    <string name="welcome_sub">Две вещи, которые стоит включить до добавления хоста. Обе можно поменять потом в настройках.</string>
+    <string name="welcome_continue">Продолжить</string>
     <string name="settings_screen">Экран</string>
     <string name="keep_awake">Не гасить экран</string>
     <string name="keep_awake_sub">Экран не гаснет, пока agdroid на переднем плане. Кнопка питания по-прежнему блокирует телефон.</string>

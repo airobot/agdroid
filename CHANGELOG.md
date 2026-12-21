@@ -9,6 +9,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 ### Added
 - Settings ▸ About ▸ Changelog shows what each version brought, in the app's language, without going online.
 - Settings ▸ Security ▸ Lock with fingerprint: the app asks for your fingerprint or PIN when it opens and after a minute away, and recent apps do not show its screen. The iPhone app has no such lock.
+- On first launch the app offers to turn on alerts and the fingerprint lock; it asks for the camera only when you scan a pairing code.
 
 ### Changed
 - Settings are grouped by what they change: Language sits next to Theme, and update checks have their own Updates section before About. Coming back from a page in Settings keeps your place in the list.
