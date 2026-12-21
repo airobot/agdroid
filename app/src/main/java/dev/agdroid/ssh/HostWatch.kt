@@ -27,6 +27,11 @@ class HostWatch(
     rules: AlertRules = AlertRules(),
     private val acquire: () -> CatalogStream = { CatalogStream(connect).also { it.start() } },
     private val release: (CatalogStream) -> Unit = { it.stop() },
+    /**
+     * Свежий каталог: id сессий, что всё ещё ждут. Уведомления остальных устарели — ответили, сессию или окно закрыли
+     * (iOS `DeliveredAlerts`). Только по свежему: в неполном каталоге ждущей сессии может просто не быть.
+     */
+    private val onSettled: (Set<String>) -> Unit = {},
 ) {
     private val rules = rules
     var stream: CatalogStream? = null
@@ -43,6 +48,8 @@ class HostWatch(
             stream.state.collect { st ->
                 items = st.rows.filterIsInstance<SessionRow.Item>()
                 evaluate()
+                if (st.status == CatalogStream.Status.Live && st.fresh)
+                    onSettled(items.filter { it.session.needsYou && it.snooze?.held != true }.map { it.session.id }.toSet())
             }
         }
         scope.launch {

@@ -49,6 +49,7 @@ class WatchService : Service() {
                     acquire = { CatalogHub.shared.acquire(h.streamKey, connect) },
                     release = { CatalogHub.shared.release(h.streamKey, it) },
                     onAlert = { notify(h, it) },
+                    onSettled = { waiting -> settle(h, waiting) },
                     watching = { Watching.session },
                     assumeAway = assumeAway,
                 )
@@ -95,8 +96,16 @@ class WatchService : Service() {
             .setPublicVersion(public)
             .setAutoCancel(true)
             .setContentIntent(open(this, h, a.sessionId, id))
+            .setExtras(android.os.Bundle().apply { putString(EXTRA_SESSION, a.sessionId) })
             .build()
-        getSystemService(NotificationManager::class.java).notify(id, n)
+        getSystemService(NotificationManager::class.java).notify(key(h), id, n)
+    }
+
+    /** Снимает уведомления этого хоста о сессиях, что уже не ждут (iOS PushAlert `settled`, `unlisted`). */
+    private fun settle(h: Host, waiting: Set<String>) {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.activeNotifications.filter { it.tag == key(h) && it.notification.extras.getString(EXTRA_SESSION) !in waiting }
+            .forEach { nm.cancel(it.tag, it.id) }
     }
 
     companion object {

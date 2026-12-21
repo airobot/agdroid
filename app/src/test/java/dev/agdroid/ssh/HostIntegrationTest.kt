@@ -193,7 +193,8 @@ class HostIntegrationTest {
 
     @Test fun watchAlertsOnlyWhenMacIsFree() {
         val alerts = java.util.concurrent.LinkedBlockingQueue<dev.agdroid.core.AlertRules.Alert>()
-        val w = HostWatch({ device() }, onAlert = { alerts += it }, awayEveryMs = 200)
+        val settled = java.util.concurrent.LinkedBlockingQueue<Set<String>>()
+        val w = HostWatch({ device() }, onAlert = { alerts += it }, awayEveryMs = 200, onSettled = { settled += it })
         w.start()
         try {
             val st = w.stream!!.await { items(it).size == 2 }
@@ -210,6 +211,11 @@ class HostIntegrationTest {
             val a = alerts.poll(5, java.util.concurrent.TimeUnit.SECONDS)
             assertEquals(target.id, a?.sessionId)
             assertEquals(null, alerts.poll(800, java.util.concurrent.TimeUnit.MILLISECONDS))
+            // пока ждёт — она в списке ждущих; на маке ответили — уведомление устарело и снимается
+            assertTrue(target.id in generateSequence { settled.poll() }.last())
+            mac.catalogOut!!("""{"frame":{"epoch":"$epoch","kind":"session.changed","rev":4,"session":{"id":"${target.id}","name":"${target.name}","primary":"${target.primary}","lifecycle":"live"}},"kind":"catalog.window","window":"7AD05211-9E89-434B-BA33-41F431BE096D"}""")
+            val next = settled.poll(5, java.util.concurrent.TimeUnit.SECONDS)
+            assertTrue("ждущие: $next", next != null && target.id !in next)
         } finally { w.stop() }
     }
 }
