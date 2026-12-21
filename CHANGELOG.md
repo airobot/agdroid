@@ -14,6 +14,9 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 - The welcome screen of a fresh install sits in the middle of the screen instead of at the top, and its Continue button no longer stretches across a wide screen.
 - A picture opened full screen from the terminal shows sharp at a whole multiple of its size instead of stretched and blurry; pinch or double-tap to zoom. Claude Code sends the terminal a small preview, not the original.
 
+### Fixed
+- A tap on a link in Claude Code opened it twice; it opens once now.
+
 ## [0.7.0] - 2026-12-21
 
 ### Added

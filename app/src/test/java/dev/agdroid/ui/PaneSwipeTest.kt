@@ -140,4 +140,28 @@ class PaneSwipeTest {
         assertEquals(1, opened)
         assertEquals("", sent.toString()) // и щелчок мыши в программу не ушёл
     }
+
+    // правка выше не должна задеть остальные нажатия: выбор варианта в Claude Code — щелчок мыши в программу, ссылка — один раз
+    @Test fun underMouseTrackingATapOnTextClicksTheProgramAndALinkOpensOnce() {
+        val links = mutableListOf<String>()
+        val client = Proxy.newProxyInstance(TerminalViewClient::class.java.classLoader, arrayOf(TerminalViewClient::class.java)) { _, m, args ->
+            if (m.name == "onOpenLink") links += args!![0] as String
+            when (m.returnType) { java.lang.Boolean.TYPE -> false; java.lang.Float.TYPE -> args!![0]; else -> null }
+        } as TerminalViewClient
+        val view = terminal(null, client)
+        "\u001b[?1000h❯ 1. Yes\r\n  2. No\r\nhttps://example.com/docs\r\n".toByteArray().let { view.mEmulator.append(it, it.size) }
+        view.draw(android.graphics.Canvas(android.graphics.Bitmap.createBitmap(400, 800, android.graphics.Bitmap.Config.ARGB_8888)))
+        fun tap(x: Float, y: Float) {
+            val t0 = SystemClock.uptimeMillis()
+            view.dispatchTouchEvent(MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, x, y, 0))
+            view.dispatchTouchEvent(MotionEvent.obtain(t0, t0 + 50, MotionEvent.ACTION_UP, x, y, 0))
+            shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1000))
+        }
+        val row = 800f / view.mEmulator.mRows
+        tap(40f, row * 1.5f) // «2. No»
+        assertEquals(2, Regex("\u001b\\[M").findAll(sent).count()) // нажатие и отпускание кнопки
+        tap(40f, row * 2.5f) // ссылка
+        assertEquals(listOf("https://example.com/docs"), links)
+        assertEquals(2, Regex("\u001b\\[M").findAll(sent).count()) // ссылка не щёлкнула ещё и в программу
+    }
 }
