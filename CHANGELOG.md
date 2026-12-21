@@ -6,6 +6,10 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-21
+
+**Pair your hosts again after updating.** The phone now has a new key that asks for your fingerprint or PIN, as on the iPhone. Hosts paired before say "Pair again" and keep working with the old key until you do: add the host again in the app, then remove the old entry for this phone in agterm on the Mac (Settings ▸ Phones). The phone needs a screen lock.
+
 ### Added
 - The phone's key now works only within 5 minutes of a fingerprint, PIN or screen unlock, as on the iPhone: past that, connecting asks for your fingerprint or PIN first. It needs a screen lock. Hosts paired before are marked "Pair again": they keep connecting with the old key until you pair them again, keeping the name you gave the host (then remove the old phone entry in agterm on the Mac).
 - Keep current size setting: a pane opens at the size it has on the Mac instead of fitting the phone; pinch zooms, two fingers move around it. If the size cannot be read, the pane offers Retry or Open at phone size. As in the iPhone app. To open one session at the other size without changing the setting, touch and hold it in the list: Open at current size, or Open at phone size while the setting is on; the choice lasts until you go back to the list. Over a pane at the host size, a one-finger drag that sets off sideways moves it sideways. As in the iPhone app.
