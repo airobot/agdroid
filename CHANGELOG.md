@@ -6,6 +6,9 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Changed
+- Settings are grouped by what they change: Language sits next to Theme, and update checks have their own Updates section before About.
+
 ## [0.5.0] - 2026-12-21
 
 **Pair your hosts again after updating.** The phone now has a new key that asks for your fingerprint or PIN, as on the iPhone. Hosts paired before say "Pair again" and keep working with the old key until you do: add the host again in the app, then remove the old entry for this phone in agterm on the Mac (Settings ▸ Phones). The phone needs a screen lock.

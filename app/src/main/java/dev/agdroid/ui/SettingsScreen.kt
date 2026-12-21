@@ -66,6 +66,22 @@ fun SettingsScreen(onBack: () -> Unit, notifications: @Composable () -> Unit = {
             }
             Text(stringResource(R.string.theme_host_look), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            // язык рядом с темой: оба про вид приложения
+            if (Build.VERSION.SDK_INT >= 33) {
+                SectionTitle(stringResource(R.string.settings_language))
+                val lm = ctx.getSystemService(LocaleManager::class.java)
+                var current by remember {
+                    mutableStateOf(lm.applicationLocales.get(0)?.language.let { l -> AppLanguage.entries.firstOrNull { it.tag == l } ?: AppLanguage.SYSTEM })
+                }
+                listOf(AppLanguage.SYSTEM to R.string.language_system, AppLanguage.ENGLISH to R.string.language_english,
+                    AppLanguage.RUSSIAN to R.string.language_russian).forEach { (lang, label) ->
+                    Choice(stringResource(label), current == lang, "language:${lang.name}") {
+                        current = lang
+                        // Android сам пересоздаст экран на новом языке
+                        lm.applicationLocales = lang.tag?.let { LocaleList.forLanguageTags(it) } ?: LocaleList.getEmptyLocaleList()
+                    }
+                }
+            }
             SectionTitle(stringResource(R.string.settings_screen))
             val awake = Appearance.keepAwake.value
             ListItem(modifier = Modifier.clickable { Appearance.setKeepAwake(ctx, !awake) }.testTag("keep-awake"),
@@ -105,22 +121,7 @@ fun SettingsScreen(onBack: () -> Unit, notifications: @Composable () -> Unit = {
                 headlineContent = { Text(stringResource(R.string.compose_sends)) },
                 supportingContent = { Text(stringResource(R.string.compose_sends_sub)) },
                 trailingContent = { androidx.compose.material3.Switch(sends, { sends = it; ComposePrefs.setSends(ctx, it) }) })
-            if (Build.VERSION.SDK_INT >= 33) {
-                SectionTitle(stringResource(R.string.settings_language))
-                val lm = ctx.getSystemService(LocaleManager::class.java)
-                var current by remember {
-                    mutableStateOf(lm.applicationLocales.get(0)?.language.let { l -> AppLanguage.entries.firstOrNull { it.tag == l } ?: AppLanguage.SYSTEM })
-                }
-                listOf(AppLanguage.SYSTEM to R.string.language_system, AppLanguage.ENGLISH to R.string.language_english,
-                    AppLanguage.RUSSIAN to R.string.language_russian).forEach { (lang, label) ->
-                    Choice(stringResource(label), current == lang, "language:${lang.name}") {
-                        current = lang
-                        // Android сам пересоздаст экран на новом языке
-                        lm.applicationLocales = lang.tag?.let { LocaleList.forLanguageTags(it) } ?: LocaleList.getEmptyLocaleList()
-                    }
-                }
-            }
-            SectionTitle(stringResource(R.string.about))
+            SectionTitle(stringResource(R.string.settings_updates))
             var updates by remember { mutableStateOf(UpdateCheck.enabled(ctx)) }
             ListItem(modifier = Modifier.clickable { updates = !updates; UpdateCheck.setEnabled(ctx, updates) }.testTag("updates"),
                 headlineContent = { Text(stringResource(R.string.update_check)) },
@@ -148,6 +149,7 @@ fun SettingsScreen(onBack: () -> Unit, notifications: @Composable () -> Unit = {
             found?.let { r ->
                 UpdateDialog(r, onLater = { found = null; UpdateCheck.later(ctx) }, onSkip = { found = null; UpdateCheck.skip(ctx) }, onClose = { found = null })
             }
+            SectionTitle(stringResource(R.string.about))
             val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty() }
             ListItem(headlineContent = { Text("${stringResource(R.string.app_name)} $version") },
                 supportingContent = { Text(stringResource(R.string.about_unofficial)) })
