@@ -54,6 +54,9 @@ gains features first. Before every push:
 - In a local clone of umputun/agterm, `git fetch` and read `git log <checked>..origin/master -- ios agtermCore` since
   the commit in `docs/protocol/README.md`: new iPhone features and changed frames become work here.
 - Update the checked release and commit in `docs/protocol/README.md` in the same push.
+- An audit of the iPhone app against agdroid (feature by feature, as `plans/ios-parity.md`) reads agterm's
+  `origin/master`: `git fetch`, then check out or fast-forward master in the clone, never a stale or PR branch.
+  What master no longer has is not work here.
 
 ## Tests
 
