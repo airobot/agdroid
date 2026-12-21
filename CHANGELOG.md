@@ -6,6 +6,8 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-21
+
 ### Changed
 - Face unlock opens the app and connects without an extra "Confirm" tap.
 
