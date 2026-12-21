@@ -28,7 +28,10 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.FixedScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -37,8 +40,10 @@ import androidx.compose.ui.window.DialogProperties
 import dev.agdroid.R
 
 /**
- * Картинка из терминала на весь экран: щипок увеличивает, палец двигает увеличенную, двойное нажатие — вдвое или обратно.
- * В iPhone-приложении картинок в терминале нет; форма — полноэкранный просмотр Material с крестиком, «Назад» закрывает.
+ * Картинка из терминала на весь экран: щипок увеличивает, палец двигает увеличенную, двойное нажатие — на весь экран
+ * или обратно. В iPhone-приложении картинок в терминале нет; форма — полноэкранный просмотр Material с крестиком.
+ * Claude Code шлёт в терминал превью в несколько сотен точек: растянутое на экран, оно расплывается. Поэтому мелкая
+ * картинка открывается в целое число раз крупнее ([ImageScale]) и без сглаживания, а крупная вписывается в экран.
  */
 @Composable
 fun ImageViewer(image: Bitmap, onClose: () -> Unit) {
@@ -46,19 +51,28 @@ fun ImageViewer(image: Bitmap, onClose: () -> Unit) {
         val bitmap = remember(image) { image.asImageBitmap() }
         var scale by remember { mutableFloatStateOf(1f) }
         var offset by remember { mutableStateOf(Offset.Zero) }
+        val density = LocalDensity.current.density
         Box(Modifier.fillMaxSize().background(Color.Black).testTag("image-viewer")) {
-            Image(bitmap, stringResource(R.string.image_title), contentScale = ContentScale.Fit,
-                // мелкие картинки из терминала растягиваются: без сглаживания они расплылись бы
-                filterQuality = FilterQuality.Medium,
-                modifier = Modifier.fillMaxSize()
-                    .pointerInput(Unit) {
+            var box by remember { mutableStateOf(IntSize.Zero) }
+            val fit = ImageScale.fit(image.width, image.height, box.width, box.height)
+            val base = ImageScale.base(fit, density)
+            // во сколько раз щипок может увеличить: хотя бы до экрана, а мелкую — ещё вчетверо
+            val most = maxOf(8f, fit / base)
+            Image(bitmap, stringResource(R.string.image_title),
+                contentScale = remember(base) { FixedScale(base) },
+                // целый масштаб без сглаживания: каждая точка превью — ровный квадрат, без мыла
+                filterQuality = if (base >= 1f) FilterQuality.None else FilterQuality.Medium,
+                modifier = Modifier.fillMaxSize().onSizeChanged { box = it }
+                    .pointerInput(most) {
                         detectTransformGestures { _, pan, zoom, _ ->
-                            scale = (scale * zoom).coerceIn(1f, 8f)
+                            scale = (scale * zoom).coerceIn(1f, most)
                             offset = if (scale == 1f) Offset.Zero else clampOffset(offset + pan, scale, size.width, size.height)
                         }
                     }
-                    .pointerInput(Unit) {
-                        detectTapGestures(onDoubleTap = { scale = if (scale > 1f) 1f else 2f; offset = Offset.Zero })
+                    .pointerInput(fit, base) {
+                        // мелкая — на весь экран и обратно, крупная — вдвое и обратно
+                        val step = if (fit / base > 1.25f) fit / base else 2f
+                        detectTapGestures(onDoubleTap = { scale = if (scale > 1f) 1f else step; offset = Offset.Zero })
                     }
                     .graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y))
             IconButton(onClick = onClose, colors = IconButtonDefaults.iconButtonColors(containerColor = Color.Black.copy(alpha = 0.5f), contentColor = Color.White),
@@ -66,6 +80,23 @@ fun ImageViewer(image: Bitmap, onClose: () -> Unit) {
                 Icon(Icons.Outlined.Close, stringResource(R.string.close))
             }
         }
+    }
+}
+
+/** Масштаб картинки на экране: точек экрана на точку картинки. */
+object ImageScale {
+    /** Целиком в экран. */
+    fun fit(width: Int, height: Int, boxWidth: Int, boxHeight: Int): Float =
+        if (width <= 0 || height <= 0 || boxWidth <= 0 || boxHeight <= 0) 1f else minOf(boxWidth.toFloat() / width, boxHeight.toFloat() / height)
+
+    /**
+     * Как открыть: крупная вписывается в экран, мелкая увеличивается в целое число раз — примерно до размера на маке
+     * (точка превью на Retina — пол-точки интерфейса, у телефона [density] пикселей на dp) и не больше экрана.
+     */
+    fun base(fit: Float, density: Float): Float {
+        if (fit <= 1f) return fit
+        val natural = maxOf(1, kotlin.math.round(density / 2f).toInt())
+        return minOf(natural, kotlin.math.floor(fit).toInt()).toFloat()
     }
 }
 

@@ -6,6 +6,9 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Changed
+- A picture opened full screen from the terminal shows sharp at a whole multiple of its size instead of stretched and blurry; pinch or double-tap to zoom. Claude Code sends the terminal a small preview, not the original.
+
 ## [0.7.0] - 2026-12-21
 
 ### Added
