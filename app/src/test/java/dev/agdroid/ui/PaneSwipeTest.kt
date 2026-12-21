@@ -23,7 +23,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.lang.reflect.Proxy
 
-/** Свайп вбок по терминалу разделённой сессии переключает половину, как на iPhone (agterm #1324). */
+/** Касания терминала: свайп вбок переключает половину разделённой сессии, как на iPhone (agterm #1324); нажатие на картинку открывает её один раз. */
 @RunWith(AndroidJUnit4::class)
 @Config(qualifiers = "w400dp-h800dp-mdpi")
 @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
@@ -45,7 +45,7 @@ class PaneSwipeTest {
     private val sent = StringBuilder()
 
     /** Терминал 400×800 dp с живым эмулятором: ответов от мака не ждёт, ввод копит в [sent]. */
-    private fun terminal(switches: MutableList<Int>?): TerminalView {
+    private fun terminal(switches: MutableList<Int>?, client: TerminalViewClient = stub(TerminalViewClient::class.java)): TerminalView {
         val pty = object : RemotePty {
             override fun start(columns: Int, rows: Int, sink: RemotePty.Sink) {}
             override fun write(data: ByteArray, offset: Int, count: Int) { sent.append(String(data, offset, count)) }
@@ -57,7 +57,7 @@ class PaneSwipeTest {
         val view = TerminalView(activity, null)
         activity.setContentView(view)
         view.setTextSize(20)
-        view.setTerminalViewClient(stub(TerminalViewClient::class.java))
+        view.setTerminalViewClient(client)
         view.attachSession(TerminalSession(pty, 500, stub(TerminalSessionClient::class.java)))
         view.measure(View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY))
         view.layout(0, 0, 400, 800)
@@ -115,5 +115,29 @@ class PaneSwipeTest {
         drag(single, 350f, 400f, 50f, 400f, 300)
         assertEquals(0f, single.translationX)
         assertEquals("", sent.toString())
+    }
+
+    // Claude Code включает мышь: тогда нажатие обрабатывают и отпускание, и подтверждённый тап; второй открывал превью
+    // поверх уже пришедшего оригинала (мак отказывал: страница уже открыта)
+    @Test fun aTapOnAPictureUnderMouseTrackingOpensItOnce() {
+        var opened = 0
+        val client = Proxy.newProxyInstance(TerminalViewClient::class.java.classLoader, arrayOf(TerminalViewClient::class.java)) { _, m, args ->
+            if (m.name == "onOpenImage" && args?.size == 2) opened++
+            when (m.returnType) { java.lang.Boolean.TYPE -> false; java.lang.Float.TYPE -> args!![0]; else -> null }
+        } as TerminalViewClient
+        val view = terminal(null, client)
+        val pixels = android.util.Base64.encodeToString(ByteArray(4 * 4) { -1 }, android.util.Base64.NO_WRAP)
+        val marks = listOf("\u0305", "\u030D", "\u030E", "\u0310")
+        val cells = marks.joinToString("") { "\uDBFB\uDEEE\u0305$it" }
+        "\u001b[?1000h\u001b_Ga=T,f=32,s=2,v=2,i=7,c=4,r=1,q=2,U=1;$pixels\u001b\\\u001b[38;5;7m$cells\u001b[39m\r\n".toByteArray()
+            .let { view.mEmulator.append(it, it.size) }
+        // квадратная картинка стоит по центру своих четырёх клеток: нажимаем в её середину
+        view.draw(android.graphics.Canvas(android.graphics.Bitmap.createBitmap(400, 800, android.graphics.Bitmap.Config.ARGB_8888)))
+        val t0 = SystemClock.uptimeMillis()
+        view.dispatchTouchEvent(MotionEvent.obtain(t0, t0, MotionEvent.ACTION_DOWN, 24f, 8f, 0))
+        view.dispatchTouchEvent(MotionEvent.obtain(t0, t0 + 50, MotionEvent.ACTION_UP, 24f, 8f, 0))
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1000))
+        assertEquals(1, opened)
+        assertEquals("", sent.toString()) // и щелчок мыши в программу не ушёл
     }
 }

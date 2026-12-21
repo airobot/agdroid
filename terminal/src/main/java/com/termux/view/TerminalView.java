@@ -181,7 +181,7 @@ public final class TerminalView extends View {
                 mScrollRemainder = 0.0f;
                 if (mScroller.isFinished()) settleHistory();
                 if (mEmulator != null && mEmulator.isMouseTrackingActive() && !event.isFromSource(InputDevice.SOURCE_MOUSE) && !isSelectingText() && !scrolledWithFinger) {
-                    if (openLink(event) || openImage(event)) return true;
+                    if (openLink(event) || openImage(event)) { mTapOpened = event.getDownTime(); return true; }
                     // Quick event processing when mouse tracking is active - do not wait for check of double tapping
                     // for zooming.
                     sendMouseEventCode(event, TerminalEmulator.MOUSE_LEFT_BUTTON, true);
@@ -200,6 +200,8 @@ public final class TerminalView extends View {
                     stopTextSelectionMode();
                     return true;
                 }
+                // with mouse tracking onUp already opened it; the confirmed tap of the same touch would open it twice
+                if (event.getDownTime() == mTapOpened) return true;
                 if (openLink(event) || openImage(event)) return true;
                 requestFocus();
                 mClient.onSingleTapUp(event);
@@ -619,6 +621,9 @@ public final class TerminalView extends View {
         mClient.onOpenLink(url);
         return true;
     }
+
+    /** Down time of the touch whose lift opened a link or an image (added by the agdroid authors, 2026). */
+    private long mTapOpened = -1;
 
     /** A tap on a kitty image shows it to the client instead of opening the keyboard (added by the agdroid authors, 2026). */
     boolean openImage(MotionEvent event) {
