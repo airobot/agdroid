@@ -18,6 +18,8 @@ trimmed Termux terminal view. It talks to the Mac only over what agterm already 
   decides the Android form. A basic dialog closes with a text "Cancel" action to the left of the confirming ones, never
   a close icon; an X at the top is only for full-screen dialogs and pages. Check a new control against the Material 3
   component guidelines before calling it done.
+- A new setting goes into the Settings section it belongs to (Notifications, Theme, Language, Screen, Terminal, Text for
+  the terminal, Updates, About); only a group of two or more settings that fits none gets a new section.
 - Strings a user reads exist in English (`values`) and Russian (`values-ru`).
 - Security boundaries are code, not comments: the phone key stays in Android Keystore, the Mac host key is pinned,
   page WebViews load nothing outside what the page was opened with, and pages never receive files.
@@ -42,6 +44,9 @@ trimmed Termux terminal view. It talks to the Mac only over what agterm already 
   so a tag is a release to everyone. `scripts/release.sh` builds the same APK locally into `dist/`.
   R8 shrinks but does not rename; anything found by reflection needs a keep rule in `app/proguard-rules.pro`,
   and a release build is checked on a device (`assembleRelease -Pr8check` installs over a debug build).
+- A change to a screen the README shows (sessions, question card, settings, terminal, pages) retakes its shots in the
+  same commit: `AGDROID_SHOTS=1 ./gradlew :app:testDebugUnitTest --tests dev.agdroid.ui.ReadmeShots --rerun`, then
+  look at what changed. Before each release, retake them all and add fictional data to `ReadmeShots` for what is new.
 
 ## Following agterm
 
