@@ -51,6 +51,8 @@ fun ImageViewer(image: Bitmap, onClose: () -> Unit) {
         val bitmap = remember(image) { image.asImageBitmap() }
         var scale by remember { mutableFloatStateOf(1f) }
         var offset by remember { mutableStateOf(Offset.Zero) }
+        // нажатие прячет кнопку, чтобы ничто не закрывало картинку; «Назад» закрывает и без неё
+        var chrome by remember { mutableStateOf(true) }
         val density = LocalDensity.current.density
         Box(Modifier.fillMaxSize().background(Color.Black).testTag("image-viewer")) {
             var box by remember { mutableStateOf(IntSize.Zero) }
@@ -72,12 +74,15 @@ fun ImageViewer(image: Bitmap, onClose: () -> Unit) {
                     .pointerInput(fit, base) {
                         // мелкая — на весь экран и обратно, крупная — вдвое и обратно
                         val step = if (fit / base > 1.25f) fit / base else 2f
-                        detectTapGestures(onDoubleTap = { scale = if (scale > 1f) 1f else step; offset = Offset.Zero })
+                        detectTapGestures(onTap = { chrome = !chrome }, onDoubleTap = { scale = if (scale > 1f) 1f else step; offset = Offset.Zero })
                     }
                     .graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y))
-            IconButton(onClick = onClose, colors = IconButtonDefaults.iconButtonColors(containerColor = Color.Black.copy(alpha = 0.5f), contentColor = Color.White),
-                modifier = Modifier.align(Alignment.TopStart).safeDrawingPadding().padding(8.dp).testTag("image-close")) {
-                Icon(Icons.Outlined.Close, stringResource(R.string.close))
+            androidx.compose.animation.AnimatedVisibility(chrome, Modifier.align(Alignment.TopStart),
+                enter = androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut()) {
+                IconButton(onClick = onClose, colors = IconButtonDefaults.iconButtonColors(containerColor = Color.Black.copy(alpha = 0.5f), contentColor = Color.White),
+                    modifier = Modifier.safeDrawingPadding().padding(8.dp).testTag("image-close")) {
+                    Icon(Icons.Outlined.Close, stringResource(R.string.close))
+                }
             }
         }
     }

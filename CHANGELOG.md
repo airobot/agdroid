@@ -8,6 +8,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ### Added
 - With a Claude Code hook on the Mac that prints a picture's path under it (README, "Original pictures"), tapping the picture opens the original from the Mac in full quality instead of the preview.
+- Scrolling down a web page hides the bars around it, the terminal's included, so the page gets the whole screen; scrolling up or reaching the top brings them back. On a picture a tap hides and shows them, and in the full-screen view of a terminal picture a tap hides the close button.
 
 ### Changed
 - The welcome screen of a fresh install sits in the middle of the screen instead of at the top, and its Continue button no longer stretches across a wide screen.

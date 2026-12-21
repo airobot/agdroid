@@ -1,5 +1,19 @@
 package dev.agdroid.ui
 
+import androidx.compose.foundation.layout.windowInsetsPadding
+
+import androidx.compose.foundation.layout.safeDrawing
+
+import androidx.compose.foundation.layout.WindowInsets
+
+import androidx.compose.ui.layout.layout
+
+import androidx.compose.ui.layout.positionInRoot
+
+import androidx.compose.ui.layout.boundsInRoot
+
+import androidx.compose.ui.layout.onGloballyPositioned
+
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.gestures.Orientation
@@ -151,6 +165,8 @@ fun TerminalChrome(
     composeSends: Boolean = true,
     composeColors: ComposeColors = ComposeColors(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.onSurface),
     covered: Boolean = false,
+    /** Страница поверх терминала раскрыта на весь экран поверх панелей (прокрутили вниз): размер терминала не меняется. */
+    expandOverlay: Boolean = false,
     terminal: @Composable (Modifier) -> Unit,
 ) {
     val live = phase == PaneController.Phase.Live
@@ -158,6 +174,9 @@ fun TerminalChrome(
     LaunchedEffect(covered) { if (covered) compose.open = false }
     // системный «Назад» прячет панель, но не стирает набранное: «Отмена» — явная кнопка рядом
     androidx.activity.compose.BackHandler(compose.open) { compose.open = false }
+    // место терминала на экране: там лежат страницы панели, пока их не раскрыли поверх панелей
+    var slot by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -223,7 +242,7 @@ fun TerminalChrome(
                     }
                     Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer { translationY = shift }) {
                         terminal(Modifier.fillMaxSize().background(terminalBackground()).alpha(if (dim) 0.55f else 1f))
-                        overlay() // страницы панели поверх терминала
+                        Box(Modifier.matchParentSize().onGloballyPositioned { slot = it.boundsInRoot() })
                     }
                     // спрятана, а не убрана: без неё терминал вырос бы, и панель на маке поменяла бы размер
                     val off = compose.open
@@ -248,6 +267,21 @@ fun TerminalChrome(
                 }
             }
         }
+    }
+    // страницы и HUD — одним слоем: на месте терминала или, раскрытые, во весь экран поверх панелей. Слой не переезжает
+    // в дереве (WebView бы пересоздался), меняется только его место
+    val open by androidx.compose.animation.core.animateFloatAsState(if (expandOverlay) 1f else 0f, label = "overlay")
+    var origin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).onGloballyPositioned { origin = it.positionInRoot() }
+        .layout { m, c ->
+            val r = slot?.translate(-origin) ?: androidx.compose.ui.geometry.Rect.Zero
+            fun mix(a: Float, b: Float) = a + (b - a) * open
+            val left = mix(r.left, 0f); val top = mix(r.top, 0f)
+            val w = (mix(r.right, c.maxWidth.toFloat()) - left).toInt().coerceAtLeast(0)
+            val h = (mix(r.bottom, c.maxHeight.toFloat()) - top).toInt().coerceAtLeast(0)
+            val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(w, h))
+            layout(c.maxWidth, c.maxHeight) { p.place(left.toInt(), top.toInt()) }
+        }.testTag("pane-overlay-layer")) { overlay() }
     }
 }
 
@@ -531,6 +565,7 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
     }
 
     val compose = remember(controller) { ComposeState(atBottom = ComposePrefs.atBottom(context)) }
+    val bars = remember(controller) { PageBars() }
     val scope = rememberCoroutineScope()
     val sender = remember(session) {
         dev.agdroid.core.ComposeSend(
@@ -552,11 +587,11 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
 
     TerminalChrome(
         title = title, phase = phase, ctrl = ctrl, subtitle = subtitle, onBack = onBack, agentStatus = agentStatus,
-        compose = compose, composeSends = ComposePrefs.sends(context), covered = covered,
+        compose = compose, composeSends = ComposePrefs.sends(context), covered = covered, expandOverlay = covered && bars.hidden,
         composeColors = ComposeColors(Color(background), Color(foreground)),
         overlay = {
             if (stream != null) {
-                PaneOverlay(stream.pages)
+                PaneOverlay(stream.pages, bars)
                 HudOverlay(stream, Color(background), Color(foreground)) // над страницами, как на маке
             }
         },

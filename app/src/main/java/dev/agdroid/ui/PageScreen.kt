@@ -1,5 +1,7 @@
 package dev.agdroid.ui
 
+import androidx.compose.runtime.rememberUpdatedState
+
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Bitmap
@@ -135,8 +137,10 @@ fun PageScreen(title: String, subtitle: String?, link: PageLink, onBack: () -> U
         is PageLink.Phase.Reconnecting -> p.page
         else -> null
     }
+    // прокрутили страницу вниз — панели уходят, вверх — возвращаются
+    var barsHidden by remember(page?.page) { mutableStateOf(false) }
     Scaffold(
-        topBar = {
+        topBar = { androidx.compose.animation.AnimatedVisibility(!barsHidden || page == null) {
             TopAppBar(
                 title = {
                     Column {
@@ -149,7 +153,7 @@ fun PageScreen(title: String, subtitle: String?, link: PageLink, onBack: () -> U
                 // свои команды мака, как в iOS PageView; пока страница не на связи, запуск только заменил бы её ошибкой
                 actions = { actions(phase is PageLink.Phase.Live) },
             )
-        },
+        } },
     ) { inner ->
         Column(Modifier.padding(inner).fillMaxSize()) {
             val ctx = LocalContext.current
@@ -170,7 +174,7 @@ fun PageScreen(title: String, subtitle: String?, link: PageLink, onBack: () -> U
                 Message(stringResource(R.string.page_unsupported, page.source.kind), action = stringResource(R.string.back), onAction = onBack)
                 return@Column
             }
-            PageWeb(page, link::fetch)
+            PageWeb(page, link::fetch, onBars = { barsHidden = it }, barsHidden = barsHidden)
         }
     }
 }
@@ -229,6 +233,9 @@ fun PageWeb(
     onLoad: (WebLoad, String?) -> Unit = { _, _ -> },
     /** Страница ещё открыта (только скрыта): её куки и вход оставляем до закрытия. */
     stillOpen: () -> Boolean = { false },
+    /** Прятать ли панели вокруг страницы ([dev.agdroid.core.ScrollBars]): по прокрутке, у картинки — по нажатию. */
+    onBars: ((Boolean) -> Unit)? = null,
+    barsHidden: Boolean = false,
 ) {
     if (page.source is PageSource.Pdf) return PdfPages(page.source.path, fetch, modifier, onLoad)
     if (page.source is PageSource.Text) {
@@ -268,11 +275,23 @@ fun PageWeb(
         else -> url
     }
 
+    val bars = rememberUpdatedState(onBars)
     Column(modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth().background(Color(android.graphics.Color.parseColor(colors.background)))) {
             AndroidView(modifier = Modifier.fillMaxSize().testTag("page-web"), factory = { c ->
                 WebView(c).apply {
                     PageProfiles.attach(this, page.page, page.persistent)
+                    val scroll = dev.agdroid.core.ScrollBars((24 * c.resources.displayMetrics.density).toInt())
+                    var told = false
+                    fun tell(hidden: Boolean) { if (hidden != told) { told = hidden; bars.value?.invoke(hidden) } }
+                    setOnScrollChangeListener { _, _, y, _, oldY -> if (bars.value != null) tell(scroll.scrolled(y, y - oldY)) }
+                    if (page.source is PageSource.Image) {
+                        // картинку обычно не прокрутить: панели прячет и возвращает нажатие
+                        val taps = android.view.GestureDetector(c, object : android.view.GestureDetector.SimpleOnGestureListener() {
+                            override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean { if (bars.value != null) tell(scroll.toggle()); return false }
+                        })
+                        setOnTouchListener { _, e -> taps.onTouchEvent(e); false }
+                    }
                     // свой JS у markdown и текста (рендер и прокрутка), у HTML и ссылки — по флагу страницы, у документа — никогда
                     settings.javaScriptEnabled = !document && (page.javascript || page.source is PageSource.Markdown || page.source is PageSource.Text || page.source is PageSource.Image)
                     settings.domStorageEnabled = page.javascript && !document
@@ -362,7 +381,7 @@ fun PageWeb(
                 CircularProgressIndicator(Modifier.align(Alignment.Center).testTag("page-loading"))
             }
         }
-        if (showNavigation && (page.source !is PageSource.Markdown || links != null)) {
+        if (showNavigation && (page.source !is PageSource.Markdown || links != null)) androidx.compose.animation.AnimatedVisibility(!barsHidden) {
             BottomAppBar(Modifier.testTag("page-nav")) {
                 IconButton(onClick = { web?.goBack() }, enabled = canBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.page_back)) }
                 IconButton(onClick = { web?.goForward() }, enabled = canForward) { Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.page_forward)) }

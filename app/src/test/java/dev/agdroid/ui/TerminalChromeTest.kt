@@ -1,5 +1,11 @@
 package dev.agdroid.ui
 
+import androidx.compose.ui.Modifier
+
+import androidx.compose.foundation.layout.fillMaxSize
+
+import androidx.compose.ui.test.getBoundsInRoot
+
 import org.robolectric.annotation.Config
 import dev.agdroid.core.UiText
 import dev.agdroid.R
@@ -127,6 +133,30 @@ class TerminalChromeTest {
         assertEquals("миграцию не катим", clip)
         assertEquals(emptyList<Pair<String, Boolean>>(), composed)
         assertEquals(emptyList<TerminalKey>(), keys)
+    }
+
+    // прокрутили страницу вниз: она занимает экран поверх панелей, а терминал под ней не меняет размер — иначе мак
+    // перестроил бы свою панель под чужой размер
+    @Test fun anExpandedPageCoversTheBarsWithoutResizingTheTerminal() {
+        var expand by mutableStateOf(false)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                TerminalChrome("agdroid-test", PaneController.Phase.Live, false, onTakeBack = {}, onKey = {}, onCtrl = {}, onBack = {},
+                    covered = true, expandOverlay = expand, overlay = { Box(Modifier.fillMaxSize().testTag("page")) }) { Box(it.testTag("term")) }
+            }
+        }
+        val term = rule.onNodeWithTag("term").getBoundsInRoot()
+        val page = rule.onNodeWithTag("page").getBoundsInRoot()
+        assertEquals(term, page)
+        expand = true
+        rule.waitForIdle()
+        assertEquals(term, rule.onNodeWithTag("term").getBoundsInRoot())
+        val open = rule.onNodeWithTag("page").getBoundsInRoot()
+        val back = rule.onNodeWithContentDescription("Назад").getBoundsInRoot()
+        assertTrue("$open covers $back", open.top <= back.top && open.bottom > term.bottom)
+        expand = false
+        rule.waitForIdle()
+        assertEquals(term, rule.onNodeWithTag("page").getBoundsInRoot())
     }
 
     @Test fun arrowsAreTappable() {

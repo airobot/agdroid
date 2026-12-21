@@ -58,7 +58,7 @@ import kotlinx.coroutines.delay
  * Скрытая страница живёт дальше (WebView не пересоздаётся), а поверх терминала остаётся кнопка «показать».
  */
 @Composable
-fun BoxScope.PaneOverlay(pages: PanePages) {
+fun BoxScope.PaneOverlay(pages: PanePages, bars: PageBars = remember { PageBars() }) {
     val shown by pages.shown.collectAsState()
     val hidden = remember { mutableStateMapOf<String, Boolean>() }
     val controls = remember { mutableMapOf<String, PageControl>() }
@@ -90,15 +90,20 @@ fun BoxScope.PaneOverlay(pages: PanePages) {
         }
     }
 
+    // видимая страница сменилась или все скрыты: панели снова на месте
+    val visible = shown.filter { hidden[it.page.page] != true }.map { it.page.page }
+    LaunchedEffect(visible) { bars.hidden = false }
     shown.forEach { s ->
         key(s.page.page) {
             val isHidden = hidden[s.page.page] == true
             val ctl = controls.getOrPut(s.page.page) { PageControl() }
             // скрытая страница остаётся в композиции, но не видна и не ловит касания
             Column(Modifier.fillMaxSize().alpha(if (isHidden) 0f else 1f).then(if (isHidden) Modifier.size(1.dp) else Modifier).testTag("pane-page")) {
-                PageBar(s, ctl,
-                    onClose = { pages.closeByUser(s.page.page); controls.remove(s.page.page); texts.remove(s.page.page); hidden.remove(s.page.page) },
-                    onHide = { hidden[s.page.page] = true; pages.report(s.page.page) { it.copy(hidden = true) } })
+                androidx.compose.animation.AnimatedVisibility(!bars.hidden) {
+                    PageBar(s, ctl,
+                        onClose = { pages.closeByUser(s.page.page); controls.remove(s.page.page); texts.remove(s.page.page); hidden.remove(s.page.page) },
+                        onHide = { hidden[s.page.page] = true; pages.report(s.page.page) { it.copy(hidden = true) } })
+                }
                 val fw = s.forward
                 val onLoad = { l: WebLoad, raw: String? ->
                     // маку — адрес его dev-сервера, а не порт телефона
@@ -122,7 +127,7 @@ fun BoxScope.PaneOverlay(pages: PanePages) {
                     // проброс: WebView видит ту же ссылку с портом телефона
                     val shownPage = if (fw != null) s.page.copy(source = PageSource.Url(fw.url)) else s.page
                     PageWeb(shownPage, { path -> pages.fetch(s.page.page, path) }, Modifier.weight(1f), showNavigation = false, control = ctl, onLoad = onLoad,
-                        stillOpen = { pages.shown.value.any { it.page.page == s.page.page } })
+                        stillOpen = { pages.shown.value.any { it.page.page == s.page.page } }, onBars = { bars.hidden = it })
                 }
             }
         }
@@ -273,3 +278,8 @@ private fun AskFormFields(a: Presentation.Ask, draft: FormDraft, enabled: Boolea
 private fun Mark(checked: Boolean, multiple: Boolean, enabled: Boolean, onClick: () -> Unit) =
     if (multiple) androidx.compose.material3.Checkbox(checked, { onClick() }, enabled = enabled)
     else androidx.compose.material3.RadioButton(checked, onClick, enabled = enabled)
+
+/** Спрятаны ли панели вокруг страницы панели: её полоса, а заодно и панели терминала под ней. */
+class PageBars {
+    var hidden by mutableStateOf(false)
+}
