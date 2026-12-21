@@ -322,4 +322,6 @@
     <string name="claude_said">Claude said</string>
     <string name="excerpt_more">more</string>
     <string name="excerpt_less">less</string>
+    <string name="copy_draft">Copy draft</string>
+    <string name="draft_copied">Copied</string>
 </resources>

@@ -181,6 +181,15 @@ fun TerminalChrome(
                         if (phase == PaneController.Phase.TakenBack || phase is PaneController.Phase.Failed) {
                             Button(onClick = onTakeBack) { Text(stringResource(R.string.take_back)) }
                         }
+                        // закончившаяся панель не вернётся, и «Текст» к ней уже не отправить: черновик — только скопировать (iOS PaneView `draftCopy`)
+                        if (phase is PaneController.Phase.Gone && compose.text.isNotEmpty()) {
+                            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                            var copied by remember(compose.text) { mutableStateOf(false) }
+                            TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(compose.text)); copied = true },
+                                modifier = Modifier.testTag("copy-draft")) {
+                                Text(stringResource(if (copied) R.string.draft_copied else R.string.copy_draft))
+                            }
+                        }
                     }
                 }
             }

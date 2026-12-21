@@ -323,4 +323,6 @@
     <string name="claude_said">Claude пишет</string>
     <string name="excerpt_more">ещё</string>
     <string name="excerpt_less">свернуть</string>
+    <string name="copy_draft">Копировать черновик</string>
+    <string name="draft_copied">Скопировано</string>
 </resources>
