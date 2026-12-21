@@ -6,6 +6,9 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Changed
+- Face unlock opens the app and connects without an extra "Confirm" tap.
+
 ## [0.6.0] - 2026-12-21
 
 **Connecting now asks for your fingerprint or PIN** if you have not confirmed in agdroid for 5 minutes, even right after unlocking the phone, as on the iPhone. This is expected, not a bug.

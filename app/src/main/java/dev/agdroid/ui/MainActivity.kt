@@ -224,6 +224,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                         if (AppLock.locked.value) setTitle(getString(R.string.app_lock_title)).setSubtitle(getString(R.string.app_lock_sub))
                         else setTitle(getString(R.string.presence_title)).setSubtitle(getString(R.string.presence_sub))
                     }
+                    // лицо узнано — сразу дальше, без кнопки «Подтвердить» (подсказка: производитель может её не учесть)
+                    .setConfirmationRequired(false)
                     .apply {
                         // сильная биометрия вместе с PIN в одном окне есть только с Android 11
                         if (android.os.Build.VERSION.SDK_INT >= 30) setAllowedAuthenticators(
