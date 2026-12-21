@@ -49,7 +49,7 @@ SCREENS = [
                 "core/ComposeSend.kt", "core/ZmxLead.kt", "core/PaneSides.kt", "core/TextSymbols.kt", "core/Presentation.kt",
                 "ssh/PaneController.kt", "ssh/PresentStream.kt"],
          main=["PaneScreen", "PaneTerminal", "CustomCommandsMenu"],
-         tests=["TerminalChromeTest", "PaneSwipeTest", "PaneSwitcherTest", "ComposingDiffTest", "PaneIntegrationTest", "PresentStreamTest",
+         tests=["TerminalChromeTest", "HudPanelTest", "PaneSwipeTest", "PaneSwitcherTest", "ComposingDiffTest", "PaneIntegrationTest", "PresentStreamTest",
                 "PresentationTest", "ZmxLeadTest", "ComposeSendTest", "TerminalFontSizeTest", "ContrastFloorTest", "KittyPlaceholderTest", "TerminalLinksTest"],
          e2e=["TerminalE2ETest"]),
     dict(id="question", name="Вопрос агента", what="Карточка agtermctl ask поверх списка",

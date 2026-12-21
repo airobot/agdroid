@@ -42,6 +42,10 @@ trimmed Termux terminal view. It talks to the Mac only over what agterm already 
   versionName, runs the tests, builds the signed APK and publishes the GitHub release with that CHANGELOG section as
   its notes (the app shows them on its update screen). The app offers releases to users (`core/Updates.kt`),
   so a tag is a release to everyone. `scripts/release.sh` builds the same APK locally into `dist/`.
+  Before tagging, go through every line of the release's changelog section and name the test that fails if it breaks:
+  a UI test for what the user does on a screen, a FakeMac test for what goes to and from the Mac, a `core/` test for a
+  rule. A line with none gets its test in the same release, or a reason none fits (only looks, the system does it, needs
+  a real device); say the result when proposing the release.
   R8 shrinks but does not rename; anything found by reflection needs a keep rule in `app/proguard-rules.pro`,
   and a release build is checked on a device (`assembleRelease -Pr8check` installs over a debug build).
 - A change to a screen the README shows (sessions, question card, settings, terminal, pages) retakes its shots in the

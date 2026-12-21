@@ -319,6 +319,20 @@ class PresentStreamTest {
         hud { it == null }
     }
 
+    /** Свой таймер снимает только свою панель: новая, пришедшая до его срабатывания, остаётся до своего срока. */
+    @Test fun anOldHudsTimerDoesNotTakeDownANewerOne() {
+        val s = start(); live(s)
+        fun hud(expect: (dev.agdroid.core.Hud?) -> Boolean) = runBlocking { withTimeout(5000) { s.hud.first(expect) } }
+        send("hud", """"hud":{"generation":1,"remaining":2,"spec":{"message":"build"}}""")
+        val first = hud { it?.generation == 1 }!!
+        send("hud", """"hud":{"generation":2,"remaining":30,"spec":{"message":"deploy"}}""")
+        val second = hud { it?.generation == 2 }!!
+        s.expireHud(first)
+        assertEquals("deploy", s.hud.value?.spec?.message)
+        s.expireHud(second)
+        hud { it == null }
+    }
+
     /** Метка «ждёт»/«готово» на маке гаснет от ввода с телефона: без status.clear мак о нём не знает. */
     @Test fun leadingAndTypingTellTheMacOncePerReasonUntilTheStatusChanges() {
         val s = leading()
