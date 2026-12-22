@@ -90,6 +90,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.agdroid.core.CatalogSession
@@ -458,10 +464,16 @@ private fun SessionItem(row: SessionRow.Item, needs: Boolean, group: Pair<Int, I
     // подменю: сроки snooze или режим пробуждения — на месте основного меню, как вложенное меню Material
     var sub by remember { mutableStateOf<RowAction?>(null) }
     val parent = row.snooze != null && !row.snooze.owner.equals(row.session.id, ignoreCase = true)
-    Box {
+    // меню привязано к точке нажатия, а не ко всей строке: строка во всю ширину прижимала его к краю экрана,
+    // а от точки Compose открывает меню вправо или, если не помещается, влево от пальца
+    var press by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    Box(Modifier.pointerInput(Unit) {
+        awaitEachGesture { press = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).position }
+    }) {
     SessionItemRow(row, needs, group, onOpen, onQuestion, plainIcon, onLongClick = if (actions.isEmpty() && otherSize == null) null else ({ sub = null; menu = true }), snoozedAt = snoozedAt,
         changedSince = changedSince, nowMs = nowMs)
     // долгое нажатие: действия с сессией на маке (iOS contextMenu)
+    Box(Modifier.offset { IntOffset(press.x.toInt(), press.y.toInt()) }) {
     DropdownMenu(menu, { menu = false }) {
         when (sub) {
             RowAction.SNOOZE -> dev.agdroid.core.Snooze.PRESETS.forEach { preset ->
@@ -499,6 +511,7 @@ private fun SessionItem(row: SessionRow.Item, needs: Boolean, group: Pair<Int, I
               }
             }
         }
+    }
     }
     }
 }

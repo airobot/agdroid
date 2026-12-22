@@ -11,7 +11,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 - Scrolling down a web page hides the bars around it, the terminal's included, so the page gets the whole screen; scrolling up or reaching the top brings them back. On a picture a tap hides and shows them, and in the full-screen view of a terminal picture a tap hides the close button.
 - Text you type in the Text panel is kept for its pane until it is sent: leaving the session, switching halves of a split or a page over the terminal no longer loses it, and a dot on the Text key shows a draft is waiting. Cancel with text asks whether to delete or keep it. A draft for a half of a split that ended can be copied. Drafts stay in memory only.
 - Flag or unflag a session from its long-press menu, as on the Mac.
-- The items of a session's long-press menu have icons, as in the iPhone app.
+- A session's long-press menu has icons on its items, as in the iPhone app, and opens where you pressed instead of at the screen edge.
 
 ### Changed
 - The welcome screen of a fresh install sits in the middle of the screen instead of at the top, and its Continue button no longer stretches across a wide screen.
