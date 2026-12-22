@@ -478,6 +478,7 @@ private fun SessionItem(row: SessionRow.Item, needs: Boolean, group: Pair<Int, I
                         RowAction.RENAME -> R.string.session_rename
                         RowAction.DUPLICATE -> R.string.session_duplicate
                         RowAction.COMPANION -> R.string.session_companion
+                        RowAction.FLAG -> if (row.session.flagged == true) R.string.session_unflag else R.string.session_flag
                         RowAction.CLOSE -> R.string.session_close
                     }), color = if (a == RowAction.CLOSE) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified) },
                     trailingIcon = if (submenu) ({ Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null) }) else null,

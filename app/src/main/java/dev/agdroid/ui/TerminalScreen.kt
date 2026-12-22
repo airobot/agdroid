@@ -74,6 +74,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -254,7 +255,8 @@ fun TerminalChrome(
                     Box(Modifier.onSizeChanged { keyBarHeight = it.height }.alpha(if (off) 0f else 1f)
                         .then(if (off) Modifier.clearAndSetSemantics {} else Modifier)) {
                         if (off) KeyBar(ctrl, {}, {}, onPaste = {}, onCompose = {}, onKeyboard = {})
-                        else KeyBar(ctrl, onKey, onCtrl, onPaste = onPaste, onCompose = { compose.open = true }, onKeyboard = onKeyboard)
+                        else KeyBar(ctrl, onKey, onCtrl, onPaste = onPaste, onCompose = { compose.open = true }, onKeyboard = onKeyboard,
+                            draftWaiting = compose.text.isNotEmpty())
                     }
                 }
                 if (compose.open) {
@@ -295,10 +297,17 @@ fun TerminalChrome(
     }
 }
 
-/** Что набрано в «Тексте» и где панель; черновик живёт, пока открыт терминал этой сессии. */
-class ComposeState(atBottom: Boolean = false) {
+/**
+ * Что набрано в «Тексте» и где панель. С [drafts] набранное хранится по панели [pane] при каждой правке, так что ни
+ * уход из сессии, ни смена половины его не теряют (iOS #1332).
+ */
+class ComposeState(atBottom: Boolean = false, private val drafts: dev.agdroid.core.ComposeDrafts? = null,
+                   private val pane: String = "", private val session: String = "") {
     var open by mutableStateOf(false)
-    var text by mutableStateOf("")
+    private var typed by mutableStateOf(drafts?.text(pane).orEmpty())
+    var text: String
+        get() = typed
+        set(value) { typed = value; drafts?.keep(pane, session, value) }
     var atBottom by mutableStateOf(atBottom)
 }
 
@@ -373,7 +382,17 @@ private fun ComposePanel(
                 androidx.compose.material3.HorizontalDivider(Modifier.padding(top = 6.dp, end = 8.dp), color = fg.copy(alpha = 0.3f))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val buttons = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = fg, disabledContentColor = fg.copy(alpha = 0.38f))
-                    TextButton(onClick = { state.text = ""; state.open = false }, colors = buttons,
+                    var asking by remember { mutableStateOf(false) }
+                    // с текстом «Отмена» спрашивает: стереть набранное одним касанием легко по ошибке (iOS #1332)
+                    if (asking) androidx.compose.material3.AlertDialog(
+                        onDismissRequest = { asking = false },
+                        title = { Text(stringResource(R.string.draft_keep_title)) },
+                        dismissButton = { TextButton(onClick = { asking = false; state.text = ""; state.open = false },
+                            modifier = Modifier.testTag("draft-delete")) { Text(stringResource(R.string.draft_delete)) } },
+                        confirmButton = { TextButton(onClick = { asking = false; state.open = false },
+                            modifier = Modifier.testTag("draft-keep")) { Text(stringResource(R.string.draft_keep)) } },
+                    )
+                    TextButton(onClick = { if (state.text.isEmpty()) state.open = false else asking = true }, colors = buttons,
                         modifier = Modifier.testTag("compose-cancel")) { Text(stringResource(R.string.cancel), fontFamily = FontFamily.Monospace) }
                     // ручка заполняет промежуток между кнопками: перетаскивание не нажмёт ни одну из них
                     val label = stringResource(if (state.atBottom) R.string.compose_move_up else R.string.compose_move_down)
@@ -428,7 +447,8 @@ object ComposePrefs {
  * Esc, Tab, ⇧Tab, ^C, Ctrl, ↑, вставить / клавиатура, текст, широкий Enter, ← ↓ →: стрелки «Т», как на клавиатуре.
  */
 @Composable
-private fun KeyBar(ctrl: Boolean, onKey: (TerminalKey) -> Unit, onCtrl: () -> Unit, onPaste: () -> Unit, onCompose: () -> Unit, onKeyboard: () -> Unit) {
+private fun KeyBar(ctrl: Boolean, onKey: (TerminalKey) -> Unit, onCtrl: () -> Unit, onPaste: () -> Unit, onCompose: () -> Unit, onKeyboard: () -> Unit,
+                   draftWaiting: Boolean = false) {
     // сетка 7 колонок: стрелки перевёрнутой «Т», как на клавиатуре ноутбука — ↑ ровно над ↓, ← и → по бокам от ↓
     BoxWithConstraints(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(6.dp).testTag("keybar")) {
         val gap = 6.dp
@@ -446,7 +466,9 @@ private fun KeyBar(ctrl: Boolean, onKey: (TerminalKey) -> Unit, onCtrl: () -> Un
             }
             Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                 KeyCap(null, one, icon = Icons.Outlined.Keyboard, description = stringResource(R.string.key_keyboard), onClick = onKeyboard)
-                KeyCap(null, one, icon = Icons.Outlined.EditNote, description = stringResource(R.string.key_compose), onClick = onCompose)
+                // точка — ждёт неотправленный черновик (iOS DraftDot)
+                KeyCap(null, one, icon = Icons.Outlined.EditNote, description = stringResource(R.string.key_compose), onClick = onCompose,
+                    state = if (draftWaiting) stringResource(R.string.draft_waiting) else null, dot = draftWaiting)
                 // Enter на две колонки вместе с промежутком: следующие клавиши остаются в сетке
                 KeyCap(null, Modifier.width(cell * 2 + gap), icon = Icons.AutoMirrored.Outlined.KeyboardReturn, description = stringResource(R.string.key_enter)) { onKey(TerminalKey.ENTER) }
                 KeyCap(null, one, icon = Icons.AutoMirrored.Outlined.ArrowBack, description = stringResource(R.string.key_left), repeat = true) { onKey(TerminalKey.LEFT) }
@@ -466,6 +488,8 @@ private fun KeyCap(
     description: String? = null,
     selected: Boolean = false,
     repeat: Boolean = false,
+    state: String? = null,
+    dot: Boolean = false,
     onClick: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -479,12 +503,14 @@ private fun KeyCap(
     } else Modifier.clickable(onClick = onClick)
     Surface(
         modifier = modifier.height(44.dp).clip(RoundedCornerShape(10.dp)).then(press)
-            .semantics { role = Role.Button; if (description != null) contentDescription = description; this.selected = selected },
+            .semantics { role = Role.Button; if (description != null) contentDescription = description; this.selected = selected
+                if (state != null) stateDescription = state },
         color = if (selected) colors.primary else colors.secondaryContainer,
         contentColor = if (selected) colors.onPrimary else colors.onSecondaryContainer,
         shape = RoundedCornerShape(10.dp),
     ) {
         Box(contentAlignment = Alignment.Center) {
+            if (dot) androidx.compose.material3.Badge(Modifier.align(Alignment.TopEnd).padding(6.dp).testTag("draft-dot"))
             if (icon != null) Icon(icon, null, Modifier.size(22.dp))
             else Text(label.orEmpty(), fontFamily = FontFamily.Monospace, fontSize = 15.sp, maxLines = 1)
         }
@@ -509,6 +535,8 @@ enum class TerminalKey(val label: String, val keyCode: Int = 0, val bytes: Strin
 fun TerminalScreen(title: String, controller: PaneController, subtitle: String? = null, onBack: (() -> Unit)? = null, stream: dev.agdroid.ssh.PresentStream? = null,
                    header: @Composable () -> Unit = {}, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
                    switchPane: ((Int) -> Unit)? = null,
+                   /** Где хранить «Текст» этой панели: черновики хоста, имя панели и сессии. */
+                   drafts: dev.agdroid.core.ComposeDrafts? = null, draftPane: String? = null, draftSession: String? = null,
                    /** Открыть оригинал картинки с мака по пути; ответ — открылся ли (иначе показываем превью). */
                    openOriginal: ((String, (Boolean) -> Unit) -> Unit)? = null) {
     val original = androidx.compose.runtime.rememberUpdatedState(openOriginal)
@@ -574,7 +602,7 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
         }
     }
 
-    val compose = remember(controller) { ComposeState(atBottom = ComposePrefs.atBottom(context)) }
+    val compose = remember(controller) { ComposeState(atBottom = ComposePrefs.atBottom(context), drafts, draftPane.orEmpty(), draftSession.orEmpty()) }
     val bars = remember(controller) { PageBars() }
     val scope = rememberCoroutineScope()
     val sender = remember(session) {

@@ -535,12 +535,25 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         val pane = session.panes.firstOrNull { it.identity == shown && it.held != true && it.endpoint != null } ?: first
         // свайп вбок по терминалу тоже переключает половину (iOS #1324)
         val swipe: ((Int) -> Unit)? = if (session.panes.size > 1) { step -> dev.agdroid.core.PaneSides.beside(session, pane.identity, step)?.let { shown = it } } else null
-        key(pane.identity) { PaneTerminal(host, session, window, pane, keeping, onBack, swipe) { if (session.panes.size > 1) PaneSwitcher(session, pane.identity) { shown = it } } }
+        val drafts = dev.agdroid.core.ComposeDrafts.of(host.hostKey)
+        val kept by drafts.drafts.collectAsState()
+        // половина с черновиком закончилась и ушла из разделения: дотянуться до неё больше нельзя — скопировать или
+        // выбросить (iOS PaneView `stranded`)
+        val stranded = if (kept.isEmpty()) null else drafts.stranded(session.id, pane.identity, session.panes.map { it.identity })
+        if (stranded != null) {
+            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            AlertDialog(onDismissRequest = {}, title = { Text(stringResource(R.string.split_other_ended)) },
+                dismissButton = { TextButton(onClick = { drafts.drop(stranded) }, modifier = Modifier.testTag("stranded-discard")) { Text(stringResource(R.string.discard)) } },
+                confirmButton = { TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(drafts.text(stranded).orEmpty())); drafts.drop(stranded) },
+                    modifier = Modifier.testTag("stranded-copy")) { Text(stringResource(R.string.copy_draft)) } })
+        }
+        key(pane.identity) { PaneTerminal(host, session, window, pane, keeping, onBack, swipe, drafts) {
+            if (session.panes.size > 1) PaneSwitcher(session, pane.identity, drafted = kept.keys, drafts = drafts) { shown = it } } }
     }
 
     @Composable
     private fun PaneTerminal(host: Host, session: CatalogSession, window: String?, pane: dev.agdroid.core.CatalogPane, keeping: Boolean?, onBack: () -> Unit,
-                             switchPane: ((Int) -> Unit)?, header: @Composable () -> Unit) {
+                             switchPane: ((Int) -> Unit)?, drafts: dev.agdroid.core.ComposeDrafts, header: @Composable () -> Unit) {
         val controller = remember(host, session.id) {
             PaneController({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host)) }, pane, session.hasAgent,
                 // выбор из меню строки держится и при смене половины, пока не вернулись к списку (iOS #1301)
@@ -562,7 +575,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             }
         }
         TerminalScreen(session.name, controller, subtitle = host.name, onBack = onBack, stream = stream, header = header, switchPane = switchPane,
-            openOriginal = openOriginal, actions = {
+            drafts = drafts, draftPane = pane.identity, draftSession = session.id, openOriginal = openOriginal, actions = {
             // в разделённой сессии — в показанной половине (`--pane-id`, новый мак)
             CustomCommandsMenu(host, session.id, window, pane.identity.takeIf { session.panes.size > 1 })
         })
@@ -705,7 +718,9 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                     // как iOS `offered`: snooze-действия усыплённой, потом действия живой; «Усыпить» — у неусыплённой
                     val snoozed = if (row.snooze != null) listOf(RowAction.UNSNOOZE, RowAction.SNOOZE, RowAction.WAKE_MODE) else emptyList()
                     if (!row.session.isLive) snoozed
+                    // флаг — только у мака, который их присылает (iOS: `flagged` не nil)
                     else snoozed + listOf(RowAction.RENAME, RowAction.DUPLICATE, RowAction.COMPANION) +
+                        (if (row.session.flagged != null) listOf(RowAction.FLAG) else emptyList()) +
                         (if (row.snooze == null) listOf(RowAction.SNOOZE) else emptyList()) +
                         (if (state.checkedClose) listOf(RowAction.CLOSE) else emptyList())
                 }
@@ -719,6 +734,11 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                     RowAction.CLOSE -> closingGroup = closing(state.windows, row.session.id, row.window)
                         ?: run { outcome = getString(R.string.action_catching_up, host.name); null }
                     RowAction.UNSNOOZE -> unsnooze(row)
+                    RowAction.FLAG -> {
+                        val on = row.session.flagged != true
+                        perform(getString(if (on) R.string.working_flagging else R.string.working_unflagging, row.session.name),
+                            getString(R.string.action_unanswered_flag, host.name), SessionAction.flagArguments(row.session.id, on, row.window))
+                    }
                     RowAction.SNOOZE, RowAction.WAKE_MODE -> {} // подменю в строке
                 }
             },

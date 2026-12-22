@@ -265,6 +265,11 @@
     <string name="session_close_companions">Вместе с ней закроются компаньоны: %1$s.</string>
     <string name="session_terminate">Завершить</string>
     <string name="working_creating">Создаю сессию…</string>
+    <string name="session_flag">Отметить флагом</string>
+    <string name="session_unflag">Снять флаг</string>
+    <string name="working_flagging">Отмечаю «%1$s» флагом…</string>
+    <string name="working_unflagging">Снимаю флаг с «%1$s»…</string>
+    <string name="action_unanswered_flag">%1$s не ответил. Флаг мог измениться: проверьте список.</string>
     <string name="working_renaming">Переименовываю «%1$s»…</string>
     <string name="working_closing">Закрываю «%1$s»…</string>
     <string name="action_not_yet">Сессия создана, но на телефоне пока недоступна.</string>
@@ -340,6 +345,14 @@
     <string name="excerpt_less">свернуть</string>
     <string name="copy_draft">Копировать черновик</string>
     <string name="draft_copied">Скопировано</string>
+    <string name="draft_waiting">Ждёт черновик</string>
+    <string name="draft_keep_title">Сохранить черновик?</string>
+    <string name="draft_delete">Удалить</string>
+    <string name="draft_keep">Сохранить</string>
+    <string name="discard">Выбросить</string>
+    <string name="split_other_ended">Другая половина разделения закончилась</string>
+    <string name="split_side_stopped">Эта половина разделения остановлена</string>
+    <string name="split_side_stopped_draft">Черновик, набранный для неё, сохранится до её запуска.</string>
     <string name="smooth_scroll">Плавная прокрутка</string>
     <string name="smooth_scroll_sub">Выключена — история прокручивается построчно.</string>
     <string name="about_phone_guide">Руководство agterm по телефону</string>

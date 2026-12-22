@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.platform.testTag
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.agdroid.ssh.PaneController
@@ -131,6 +132,40 @@ class TerminalChromeTest {
         val clip = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
             .getSystemService(android.content.ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.toString()
         assertEquals("миграцию не катим", clip)
+        assertEquals(emptyList<Pair<String, Boolean>>(), composed)
+        assertEquals(emptyList<TerminalKey>(), keys)
+    }
+
+    // ушли из сессии и вернулись — набранное на месте, а «Отмена» с текстом не стирает его без вопроса (iOS #1332)
+    @Test fun aDraftOutlivesLeavingTheSessionAndCancelAsksBeforeErasingIt() {
+        val drafts = dev.agdroid.core.ComposeDrafts()
+        var screen by mutableStateOf(1)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                // новый экран той же панели: состояние «Текста» создаётся заново, как после возврата из списка
+                androidx.compose.runtime.key(screen) {
+                    val compose = androidx.compose.runtime.remember { ComposeState(drafts = drafts, pane = "P", session = "S") }
+                    TerminalChrome("agdroid-test", PaneController.Phase.Live, false, onTakeBack = {}, onKey = { keys += it }, onCtrl = {},
+                        onCompose = { t, send -> composed += t to send }, compose = compose) { Box(it.testTag("term")) }
+                }
+            }
+        }
+        rule.onNodeWithContentDescription("Текст").performClick()
+        rule.onNodeWithTag("compose-field").performTextInput("миграцию не катим")
+        rule.onNodeWithText("Отмена").performClick()
+        rule.onNodeWithTag("draft-keep").performClick()
+        rule.onNodeWithTag("compose-field").assertDoesNotExist()
+        screen = 2
+        rule.onNodeWithTag("draft-dot", useUnmergedTree = true).assertExists()
+        rule.onNodeWithContentDescription("Текст").performClick()
+        rule.onNodeWithTag("compose-field").assertTextEquals("миграцию не катим")
+        rule.onNodeWithText("Отмена").performClick()
+        rule.onNodeWithTag("draft-delete").performClick()
+        screen = 3
+        rule.onNodeWithTag("draft-dot", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithContentDescription("Текст").performClick()
+        rule.onNodeWithTag("compose-field").assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(
+            androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString("")))
         assertEquals(emptyList<Pair<String, Boolean>>(), composed)
         assertEquals(emptyList<TerminalKey>(), keys)
     }

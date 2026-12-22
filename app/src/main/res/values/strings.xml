@@ -266,6 +266,11 @@
     <string name="session_close_companions">Its companions close with it: %1$s.</string>
     <string name="session_terminate">Terminate</string>
     <string name="working_creating">Creating session…</string>
+    <string name="session_flag">Flag</string>
+    <string name="session_unflag">Unflag</string>
+    <string name="working_flagging">Flagging %1$s…</string>
+    <string name="working_unflagging">Unflagging %1$s…</string>
+    <string name="action_unanswered_flag">%1$s did not answer. The flag may have changed: check the list.</string>
     <string name="working_renaming">Renaming %1$s…</string>
     <string name="working_closing">Closing %1$s…</string>
     <string name="action_not_yet">Session created, but not yet available on this phone.</string>
@@ -339,6 +344,14 @@
     <string name="excerpt_less">less</string>
     <string name="copy_draft">Copy draft</string>
     <string name="draft_copied">Copied</string>
+    <string name="draft_waiting">Draft waiting</string>
+    <string name="draft_keep_title">Keep this draft?</string>
+    <string name="draft_delete">Delete</string>
+    <string name="draft_keep">Keep</string>
+    <string name="discard">Discard</string>
+    <string name="split_other_ended">The other side of this split ended</string>
+    <string name="split_side_stopped">This side of the split is stopped</string>
+    <string name="split_side_stopped_draft">The draft you wrote there is kept for when it runs again.</string>
     <string name="smooth_scroll">Smooth scrolling</string>
     <string name="smooth_scroll_sub">Off, history scrolls a whole line at a time.</string>
     <string name="about_phone_guide">agterm phone guide</string>
