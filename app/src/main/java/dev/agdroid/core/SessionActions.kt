@@ -75,7 +75,7 @@ sealed interface ActionReply {
 
     companion object {
         /** Команды, которых нет в старом маке: их отказ значит «обновите agterm» (iOS `refusesUnknown`). */
-        private val newer = listOf("keymap.run.pane", "session.close.checked")
+        private val newer = listOf("keymap.run.pane", "session.close.checked", "session.snooze", "session.unsnooze")
 
         fun parse(status: Int?, stdout: String): ActionReply {
             // старый agtermctl не знает флага и выходит с 64, ничего не напечатав

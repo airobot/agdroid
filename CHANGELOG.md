@@ -6,6 +6,9 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Fixed
+- Snoozing or waking a session on a Mac whose agterm is too old to snooze now says to update agterm instead of showing a raw error.
+
 ## [0.8.0] - 2026-12-22
 
 ### Added

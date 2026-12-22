@@ -139,6 +139,23 @@ class CatalogTest {
         assertEquals(s, CatalogDiff.apply(s, j("""{"kind":"session.removed","id":"nope"}""")))
     }
 
+    @Test fun aNewSessionLandsWhereTheMacPutItAndAChangeKeepsItsHalves() {
+        // session.changed несёт поля сессии без панелей (agtermCore CatalogSessionFields): потерять их —
+        // разделённая сессия теряла бы половины при каждой смене статуса
+        val split = CatalogSession("S1", "one", axis = "vertical", panes = listOf(CatalogPane("P1", "agterm-1"), CatalogPane("P2", "agterm-2")))
+        val s = CatalogSnapshot("e", 0, workspaces = listOf(CatalogWorkspace("W1", "a", sessions = listOf(split)), CatalogWorkspace("W2", "b")))
+        fun j(t: String) = catalogJson.parseToJsonElement(t) as kotlinx.serialization.json.JsonObject
+        val changed = CatalogDiff.apply(s, j("""{"kind":"session.changed","session":{"id":"S1","name":"one","axis":"vertical","status":{"state":"blocked"}}}"""))!!
+        val one = changed.workspaces[0].sessions.single()
+        assertEquals(listOf("P1", "P2"), one.panes.map { it.identity })
+        assertTrue(one.needsYou)
+        val added = CatalogDiff.apply(changed, j("""{"kind":"session.added","workspace":"W2","index":0,"session":{"id":"S2","name":"two"}}"""))!!
+        assertEquals(listOf("S2"), added.workspaces[1].sessions.map { it.id })
+        // повтор того же session.added не даёт двух строк
+        val again = CatalogDiff.apply(added, j("""{"kind":"session.added","workspace":"W2","index":0,"session":{"id":"S2","name":"two"}}"""))!!
+        assertEquals(1, again.workspaces.flatMap { it.sessions }.count { it.id == "S2" })
+    }
+
     @Test fun companionGoesUnderParent() {
         val snap = CatalogSnapshot("e", 0, workspaces = listOf(CatalogWorkspace("W", "w", sessions = listOf(
             CatalogSession("C", "child", parent = "P"), CatalogSession("X", "other"), CatalogSession("P", "parent"),
