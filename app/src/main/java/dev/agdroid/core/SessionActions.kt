@@ -28,9 +28,10 @@ sealed interface SessionAction {
         fun closeArguments(id: String, catalog: String, companions: List<String>) =
             listOf("session", "close", "--target", id, "--window", catalog) + optionArgument("--expect-companions", companions.joinToString(","))
 
-        /** Флаг сессии из меню строки (iOS SessionAction.flagArguments). */
-        fun flagArguments(id: String, on: Boolean, window: String?) =
-            listOf("session", "flag", if (on) "on" else "off", "--target", id) + (window?.let { listOf("--window", it) } ?: emptyList())
+        /** Флаг сессии из меню строки (iOS SessionAction.flagArguments): пункт меню переключает то, что показано. */
+        fun flagArguments(session: CatalogSession, window: String?) =
+            listOf("session", "flag", if (session.flagged == true) "off" else "on", "--target", session.id) +
+                (window?.let { listOf("--window", it) } ?: emptyList())
 
         fun renameArguments(id: String, window: String?) =
             listOf("session", "rename", "--target", id) + (window?.let { listOf("--window", it) } ?: emptyList())

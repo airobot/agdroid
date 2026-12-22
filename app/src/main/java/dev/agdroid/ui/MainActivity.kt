@@ -737,7 +737,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                     RowAction.FLAG -> {
                         val on = row.session.flagged != true
                         perform(getString(if (on) R.string.working_flagging else R.string.working_unflagging, row.session.name),
-                            getString(R.string.action_unanswered_flag, host.name), SessionAction.flagArguments(row.session.id, on, row.window))
+                            getString(R.string.action_unanswered_flag, host.name), SessionAction.flagArguments(row.session, row.window))
                     }
                     RowAction.SNOOZE, RowAction.WAKE_MODE -> {} // подменю в строке
                 }

@@ -38,4 +38,11 @@ class SessionActionsTest {
         // без компаньонов — пустое значение отдельным словом: мак проверит, что их нет
         assertEquals(listOf("--expect-companions", ""), SessionAction.closeArguments("X", "CAT", emptyList()).takeLast(2))
     }
+
+    @Test fun theFlagItemTurnsOffAFlagAndOnOtherwise() {
+        // мак ставит и снимает флаг словами on/off (agtermctl session flag): перепутать — значит не снять флаг никогда
+        assertEquals(listOf("session", "flag", "off", "--target", "S", "--window", "W"),
+            SessionAction.flagArguments(CatalogSession("S", "s", flagged = true), "W"))
+        assertEquals("on", SessionAction.flagArguments(CatalogSession("S", "s", flagged = false), null)[2])
+    }
 }
