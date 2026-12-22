@@ -14,6 +14,15 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TextField
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.AddToQueue
+import androidx.compose.material.icons.outlined.CloseFullscreen
+import androidx.compose.material.icons.outlined.DisabledByDefault
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.LibraryAdd
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.OpenInFull
+import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material.icons.outlined.FilterList
 import dev.agdroid.core.UiText
 import dev.agdroid.R
@@ -465,7 +474,8 @@ private fun SessionItem(row: SessionRow.Item, needs: Boolean, group: Pair<Int, I
             }
             else -> {
               otherSize?.let { label ->
-                DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = { menu = false; onOtherSize() }, modifier = Modifier.testTag("row-other-size"))
+                DropdownMenuItem(text = { Text(stringResource(label)) }, onClick = { menu = false; onOtherSize() }, modifier = Modifier.testTag("row-other-size"),
+                    leadingIcon = { Icon(if (label == R.string.open_phone_size_once) Icons.Outlined.CloseFullscreen else Icons.Outlined.OpenInFull, null) })
                 if (actions.isNotEmpty()) androidx.compose.material3.HorizontalDivider()
               }
               actions.forEach { a ->
@@ -481,6 +491,7 @@ private fun SessionItem(row: SessionRow.Item, needs: Boolean, group: Pair<Int, I
                         RowAction.FLAG -> if (row.session.flagged == true) R.string.session_unflag else R.string.session_flag
                         RowAction.CLOSE -> R.string.session_close
                     }), color = if (a == RowAction.CLOSE) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified) },
+                    leadingIcon = { Icon(rowActionIcon(a), null, tint = if (a == RowAction.CLOSE) MaterialTheme.colorScheme.error else androidx.compose.material3.LocalContentColor.current) },
                     trailingIcon = if (submenu) ({ Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null) }) else null,
                     onClick = { if (submenu) sub = a else { menu = false; onAction(a) } },
                     modifier = Modifier.testTag("row-action:$a"),
@@ -490,6 +501,18 @@ private fun SessionItem(row: SessionRow.Item, needs: Boolean, group: Pair<Int, I
         }
     }
     }
+}
+
+// значки — по SF Symbols меню строки в iOS (SessionsView.swift); у Material нет перечёркнутого флага, Unflag с тем же флагом
+private fun rowActionIcon(a: RowAction) = when (a) {
+    RowAction.UNSNOOZE -> Icons.Outlined.WbSunny
+    RowAction.SNOOZE -> Icons.Outlined.Bedtime
+    RowAction.WAKE_MODE -> Icons.Outlined.Notifications
+    RowAction.RENAME -> Icons.Outlined.Edit
+    RowAction.DUPLICATE -> Icons.Outlined.LibraryAdd
+    RowAction.COMPANION -> Icons.Outlined.AddToQueue
+    RowAction.FLAG -> Icons.Outlined.Flag
+    RowAction.CLOSE -> Icons.Outlined.DisabledByDefault
 }
 
 private fun presetLabel(preset: String) = when (preset) {
