@@ -34,6 +34,17 @@ fun ecOpenSsh(kp: KeyPair): String =
  * Пускает только ключи из [allowed] (форма `"<type> <base64>"`), пароли выключены.
  */
 class FakeMac : AutoCloseable {
+    init {
+        // провайдер EdDSA один на всю JVM, а MINA есть и в песочнице Robolectric со своим загрузчиком классов: чужой
+        // провайдер отдавал ключ ed25519 чужого класса, и ключ приглашения не узнавался — тесты сопряжения падали,
+        // когда до них шёл UI-тест с FakeMac
+        val mine = Class.forName("net.i2p.crypto.eddsa.EdDSASecurityProvider", true, FakeMac::class.java.classLoader)
+        if (java.security.Security.getProvider("EdDSA")?.javaClass != mine) {
+            java.security.Security.removeProvider("EdDSA")
+            java.security.Security.addProvider(mine.getConstructor().newInstance() as java.security.Provider)
+        }
+    }
+
     val hostKey: KeyPair = ecKeyPair()
     val allowed = CopyOnWriteArrayList<String>()
     val authAttempts = AtomicInteger()
