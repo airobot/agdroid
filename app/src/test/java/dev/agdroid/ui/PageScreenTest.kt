@@ -119,7 +119,7 @@ class PageScreenTest {
 
     // страница двигается и сама — загрузкой, якорем, сменой своего размера, когда панели уходят; панели слушают только палец,
     // иначе картинка открывалась без панелей, а длинная страница дёргала их туда-сюда
-    @Test fun onlyAScrollByTheFingerHidesTheBars() {
+    @Test fun onlyAScrollByTheFingerHidesTheBarsAndOnlyOnceItIsLifted() {
         val bars = mutableListOf<Boolean>()
         var root: android.view.View? = null
         val page = dev.agdroid.core.PresentationPage("P", "T", "report.html", dev.agdroid.core.PageSource.Url("https://example.com/"))
@@ -137,6 +137,12 @@ class PageScreenTest {
             val t = android.os.SystemClock.uptimeMillis()
             w.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, 10f, 300f, 0))
             w.scrollTo(0, 800)
+        }
+        // под пальцем страница размер не меняет: WebView сбросил бы прокрутку, и панели прыгали бы туда-сюда
+        assertEquals(emptyList<Boolean>(), bars)
+        rule.runOnIdle {
+            val t = android.os.SystemClock.uptimeMillis()
+            w.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_UP, 10f, 100f, 0))
         }
         assertEquals(listOf(true), bars)
     }

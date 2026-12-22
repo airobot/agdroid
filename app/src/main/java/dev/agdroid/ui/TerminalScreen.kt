@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.WindowInsets
 
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
 
 import androidx.compose.ui.layout.positionInRoot
 
@@ -175,7 +176,11 @@ fun TerminalChrome(
     // системный «Назад» прячет панель, но не стирает набранное: «Отмена» — явная кнопка рядом
     androidx.activity.compose.BackHandler(compose.open) { compose.open = false }
     // место терминала на экране: там лежат страницы панели, пока их не раскрыли поверх панелей
-    var slot by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    // место терминала читается при раскладке слоя: запомненный прямоугольник опаздывал (onGloballyPositioned не
+    // приходил после отступов окна), и страница первые кадры закрывала весь экран
+    var slot by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    var placed by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val slotAt0 = remember { arrayOf<androidx.compose.ui.geometry.Rect?>(null) }
     Box(Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
@@ -242,7 +247,7 @@ fun TerminalChrome(
                     }
                     Box(Modifier.weight(1f).fillMaxWidth().graphicsLayer { translationY = shift }) {
                         terminal(Modifier.fillMaxSize().background(terminalBackground()).alpha(if (dim) 0.55f else 1f))
-                        Box(Modifier.matchParentSize().onGloballyPositioned { slot = it.boundsInRoot() })
+                        Box(Modifier.matchParentSize().onPlaced { slot = it; val at = it.boundsInRoot(); if (at != slotAt0[0]) { slotAt0[0] = at; placed++ } })
                     }
                     // спрятана, а не убрана: без неё терминал вырос бы, и панель на маке поменяла бы размер
                     val off = compose.open
@@ -271,18 +276,22 @@ fun TerminalChrome(
     // страницы и HUD — одним слоем: на месте терминала или, раскрытые, во весь экран поверх панелей. Слой не переезжает
     // в дереве (WebView бы пересоздался), меняется только его место
     // без анимации: WebView, меняя размер каждый кадр, не успевает перерисоваться, и сквозь страницу видно панели
-    val open = if (expandOverlay) 1f else 0f
-    var origin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).onGloballyPositioned { origin = it.positionInRoot() }
+    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
         .layout { m, c ->
-            val r = slot?.translate(-origin) ?: androidx.compose.ui.geometry.Rect.Zero
-            fun mix(a: Float, b: Float) = a + (b - a) * open
-            val left = mix(r.left, 0f); val top = mix(r.top, 0f)
-            val w = (mix(r.right, c.maxWidth.toFloat()) - left).toInt().coerceAtLeast(0)
-            val h = (mix(r.bottom, c.maxHeight.toFloat()) - top).toInt().coerceAtLeast(0)
-            val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(w, h))
-            layout(c.maxWidth, c.maxHeight) { p.place(left.toInt(), top.toInt()) }
-        }.testTag("pane-overlay-layer")) { overlay() }
+            placed // перекладывать слой, когда терминал сдвинулся
+            val target = slot?.takeIf { it.isAttached }
+            val full = androidx.compose.ui.unit.IntSize(c.maxWidth, c.maxHeight)
+            val size = if (expandOverlay || target == null) full else target.size
+            val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(if (target == null && !expandOverlay) 0 else size.width, if (target == null && !expandOverlay) 0 else size.height))
+            layout(c.maxWidth, c.maxHeight) {
+                val at = if (expandOverlay || target == null) androidx.compose.ui.geometry.Offset.Zero
+                    else coordinates?.localPositionOf(target, androidx.compose.ui.geometry.Offset.Zero) ?: androidx.compose.ui.geometry.Offset.Zero
+                p.place(at.x.toInt(), at.y.toInt())
+            }
+        }.testTag("pane-overlay-layer")) {
+        // WebView в первом кадре закрашивает всё окно: без обрезки экран на миг чернел целиком
+        Box(Modifier.fillMaxSize().clipToBounds()) { overlay() }
+    }
     }
 }
 

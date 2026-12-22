@@ -284,12 +284,18 @@ fun PageWeb(
                     val scroll = dev.agdroid.core.ScrollBars((24 * c.resources.displayMetrics.density).toInt())
                     var told = false
                     fun tell(hidden: Boolean) { if (hidden != told) { told = hidden; bars.value?.invoke(hidden) } }
-                    // считается только прокрутка пальцем и её инерция: загрузка, якорь и смена размера страницы при уходе
-                    // панелей тоже двигают её, и без этого панели прятались бы сами или дёргались туда-сюда
+                    // считается только прокрутка пальцем и её инерция: загрузка, якорь и смена размера страницы тоже двигают её.
+                    // Панели меняются, когда палец отпущен: WebView, которому меняют размер под пальцем, сбрасывает прокрутку,
+                    // и панели прыгали бы туда-сюда
                     var touching = false
                     var lifted = Long.MIN_VALUE / 2
+                    var lastHeight = -1
                     fun byUser() = touching || android.os.SystemClock.uptimeMillis() - lifted < 1500
-                    setOnScrollChangeListener { _, _, y, _, oldY -> if (bars.value != null && byUser()) tell(scroll.scrolled(y, y - oldY)) }
+                    setOnScrollChangeListener { v, _, y, _, oldY ->
+                        val resized = v.height != lastHeight
+                        lastHeight = v.height
+                        if (bars.value != null && byUser() && !resized) scroll.scrolled(y, y - oldY).let { if (!touching) tell(it) }
+                    }
                     // картинку обычно не прокрутить: панели прячет и возвращает нажатие
                     val taps = if (page.source !is PageSource.Image) null else android.view.GestureDetector(c, object : android.view.GestureDetector.SimpleOnGestureListener() {
                         override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean { if (bars.value != null) tell(scroll.toggle()); return false }
@@ -297,7 +303,10 @@ fun PageWeb(
                     setOnTouchListener { _, e ->
                         when (e.actionMasked) {
                             android.view.MotionEvent.ACTION_DOWN -> touching = true
-                            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> { touching = false; lifted = android.os.SystemClock.uptimeMillis() }
+                            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                                touching = false; lifted = android.os.SystemClock.uptimeMillis()
+                                if (bars.value != null) tell(scroll.hidden)
+                            }
                         }
                         taps?.onTouchEvent(e); false
                     }
