@@ -270,7 +270,8 @@ fun TerminalChrome(
     }
     // страницы и HUD — одним слоем: на месте терминала или, раскрытые, во весь экран поверх панелей. Слой не переезжает
     // в дереве (WebView бы пересоздался), меняется только его место
-    val open by androidx.compose.animation.core.animateFloatAsState(if (expandOverlay) 1f else 0f, label = "overlay")
+    // без анимации: WebView, меняя размер каждый кадр, не успевает перерисоваться, и сквозь страницу видно панели
+    val open = if (expandOverlay) 1f else 0f
     var origin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).onGloballyPositioned { origin = it.positionInRoot() }
         .layout { m, c ->

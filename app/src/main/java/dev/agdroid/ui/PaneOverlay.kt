@@ -99,7 +99,7 @@ fun BoxScope.PaneOverlay(pages: PanePages, bars: PageBars = remember { PageBars(
             val ctl = controls.getOrPut(s.page.page) { PageControl() }
             // скрытая страница остаётся в композиции, но не видна и не ловит касания
             Column(Modifier.fillMaxSize().alpha(if (isHidden) 0f else 1f).then(if (isHidden) Modifier.size(1.dp) else Modifier).testTag("pane-page")) {
-                androidx.compose.animation.AnimatedVisibility(!bars.hidden) {
+                if (!bars.hidden) {
                     PageBar(s, ctl,
                         onClose = { pages.closeByUser(s.page.page); controls.remove(s.page.page); texts.remove(s.page.page); hidden.remove(s.page.page) },
                         onHide = { hidden[s.page.page] = true; pages.report(s.page.page) { it.copy(hidden = true) } })

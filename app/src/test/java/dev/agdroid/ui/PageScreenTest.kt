@@ -116,4 +116,28 @@ class PageScreenTest {
         // page.accept: страница не получает файлы ни кликом по input, ни броском, ни вставкой
         listOf("type==='file'", "'drop'", "'paste'").forEach { assertTrue(it, it in FILE_GUARD) }
     }
+
+    // страница двигается и сама — загрузкой, якорем, сменой своего размера, когда панели уходят; панели слушают только палец,
+    // иначе картинка открывалась без панелей, а длинная страница дёргала их туда-сюда
+    @Test fun onlyAScrollByTheFingerHidesTheBars() {
+        val bars = mutableListOf<Boolean>()
+        var root: android.view.View? = null
+        val page = dev.agdroid.core.PresentationPage("P", "T", "report.html", dev.agdroid.core.PageSource.Url("https://example.com/"))
+        rule.setContent {
+            root = androidx.compose.ui.platform.LocalView.current
+            MaterialTheme(colorScheme = darkColorScheme()) { PageWeb(page, { error("no fetch") }, onBars = { bars += it }) }
+        }
+        fun find(v: android.view.View): android.webkit.WebView? = v as? android.webkit.WebView
+            ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+        rule.waitForIdle()
+        val w: android.webkit.WebView = find(root!!.rootView)!!
+        rule.runOnIdle { w.scrollTo(0, 400) }
+        assertEquals(emptyList<Boolean>(), bars)
+        rule.runOnIdle {
+            val t = android.os.SystemClock.uptimeMillis()
+            w.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, 10f, 300f, 0))
+            w.scrollTo(0, 800)
+        }
+        assertEquals(listOf(true), bars)
+    }
 }

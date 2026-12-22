@@ -140,7 +140,7 @@ fun PageScreen(title: String, subtitle: String?, link: PageLink, onBack: () -> U
     // прокрутили страницу вниз — панели уходят, вверх — возвращаются
     var barsHidden by remember(page?.page) { mutableStateOf(false) }
     Scaffold(
-        topBar = { androidx.compose.animation.AnimatedVisibility(!barsHidden || page == null) {
+        topBar = { if (!barsHidden || page == null) {
             TopAppBar(
                 title = {
                     Column {
@@ -284,13 +284,22 @@ fun PageWeb(
                     val scroll = dev.agdroid.core.ScrollBars((24 * c.resources.displayMetrics.density).toInt())
                     var told = false
                     fun tell(hidden: Boolean) { if (hidden != told) { told = hidden; bars.value?.invoke(hidden) } }
-                    setOnScrollChangeListener { _, _, y, _, oldY -> if (bars.value != null) tell(scroll.scrolled(y, y - oldY)) }
-                    if (page.source is PageSource.Image) {
-                        // картинку обычно не прокрутить: панели прячет и возвращает нажатие
-                        val taps = android.view.GestureDetector(c, object : android.view.GestureDetector.SimpleOnGestureListener() {
-                            override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean { if (bars.value != null) tell(scroll.toggle()); return false }
-                        })
-                        setOnTouchListener { _, e -> taps.onTouchEvent(e); false }
+                    // считается только прокрутка пальцем и её инерция: загрузка, якорь и смена размера страницы при уходе
+                    // панелей тоже двигают её, и без этого панели прятались бы сами или дёргались туда-сюда
+                    var touching = false
+                    var lifted = Long.MIN_VALUE / 2
+                    fun byUser() = touching || android.os.SystemClock.uptimeMillis() - lifted < 1500
+                    setOnScrollChangeListener { _, _, y, _, oldY -> if (bars.value != null && byUser()) tell(scroll.scrolled(y, y - oldY)) }
+                    // картинку обычно не прокрутить: панели прячет и возвращает нажатие
+                    val taps = if (page.source !is PageSource.Image) null else android.view.GestureDetector(c, object : android.view.GestureDetector.SimpleOnGestureListener() {
+                        override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean { if (bars.value != null) tell(scroll.toggle()); return false }
+                    })
+                    setOnTouchListener { _, e ->
+                        when (e.actionMasked) {
+                            android.view.MotionEvent.ACTION_DOWN -> touching = true
+                            android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> { touching = false; lifted = android.os.SystemClock.uptimeMillis() }
+                        }
+                        taps?.onTouchEvent(e); false
                     }
                     // свой JS у markdown и текста (рендер и прокрутка), у HTML и ссылки — по флагу страницы, у документа — никогда
                     settings.javaScriptEnabled = !document && (page.javascript || page.source is PageSource.Markdown || page.source is PageSource.Text || page.source is PageSource.Image)
@@ -381,7 +390,7 @@ fun PageWeb(
                 CircularProgressIndicator(Modifier.align(Alignment.Center).testTag("page-loading"))
             }
         }
-        if (showNavigation && (page.source !is PageSource.Markdown || links != null)) androidx.compose.animation.AnimatedVisibility(!barsHidden) {
+        if (showNavigation && (page.source !is PageSource.Markdown || links != null) && !barsHidden) {
             BottomAppBar(Modifier.testTag("page-nav")) {
                 IconButton(onClick = { web?.goBack() }, enabled = canBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.page_back)) }
                 IconButton(onClick = { web?.goForward() }, enabled = canForward) { Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.page_forward)) }
