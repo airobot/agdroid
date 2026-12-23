@@ -374,7 +374,8 @@ private fun ComposePanel(
                 // вернувшийся черновик дописывают: каретка в конце, а не в начале
                 var value by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(state.text, androidx.compose.ui.text.TextRange(state.text.length))) }
                 androidx.compose.foundation.text.BasicTextField(
-                    value, { value = it; state.text = it.text },
+                    // клавиатура может дописать подчёркнутое слово уже после «Отправить»: оно не должно вернуться черновиком
+                    value, { if (state.open) { value = it; state.text = it.text } },
                     textStyle = style,
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(fg),
                     // как клавиатура терминала: ни автозамены, ни заглавной буквы — shell прочитает ровно набранное
