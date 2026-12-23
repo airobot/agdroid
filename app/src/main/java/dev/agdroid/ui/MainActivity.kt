@@ -257,7 +257,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                 var screen by remember { mutableStateOf<Screen>(when {
                     savedInstanceState?.getBoolean("settings") == true -> Screen.Settings
                     Welcome.due(this@MainActivity, store.all().isNotEmpty()) -> Screen.Welcome
-                    else -> Screen.Hosts
+                    // единственный хост открывается сразу, назад — к списку (iOS HostsView, a7a2b5bd)
+                    else -> store.all().singleOrNull()?.let { Screen.HostDetail(it) } ?: Screen.Hosts
                 }) }
                 SideEffect { onSettings = screen == Screen.Settings }
                 // флаг окна действует, только пока окно видно: ушли из приложения — экран снова гаснет сам

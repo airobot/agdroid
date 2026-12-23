@@ -53,7 +53,7 @@ class HostsJourneyTest {
         val mac = Host("Mac Studio", "127.0.0.1", 1, "me", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKeyOnly", "mac", presence = true)
         store.save(mac)
         ActivityScenario.launch(MainActivity::class.java).use {
-            rule.onNodeWithTag("host:${mac.name}").performClick()
+            // единственный мак открывается сам, без касания строки в списке
             fun forget() {
                 rule.onNodeWithContentDescription(ctx.getString(R.string.more)).performClick()
                 text(R.string.forget).performClick()
