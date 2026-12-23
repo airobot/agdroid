@@ -317,6 +317,26 @@ class PanePages(private val connect: () -> HostConnection, private val send: (St
         }
     }
 
+    /**
+     * Ссылка на loopback мака из терминала (iOS `PanePages.open`, #1327): страница поверх панели через проброс, как мак
+     * открывает такую ссылку у себя. Браузер телефона искал бы адрес на самом телефоне. Мак о ней не знает: ни
+     * `page.state`, ни `page.closed`. Новая ссылка сменяет прошлую. false — адрес не на loopback или порт не открылся.
+     */
+    fun openLink(url: String): Boolean {
+        val forward = PhoneForward.start(url) { host, port ->
+            synchronized(lock) { conn?.takeIf { it.isAlive() } ?: connect().also { conn = it } }.tunnel(host, port)
+        } ?: return false
+        val id = java.util.UUID.randomUUID().toString()
+        val page = PresentationPage(id, "", url, PageSource.Forwarded(url), javascript = true, navigation = true, browse = true, persistent = true)
+        val old = synchronized(lock) {
+            val last = _shown.value.filter { it.slot == LINK }
+            _shown.value = _shown.value - last.toSet() + Shown(page, null, LINK, null, Presentation.PageState(id, null), forward)
+            last
+        }
+        old.forEach { it.forward?.stop() }
+        return true
+    }
+
     private fun update(page: String, f: (Shown) -> Shown) = synchronized(lock) {
         _shown.value = _shown.value.map { if (it.page.page == page) f(it) else it }
     }
@@ -357,8 +377,9 @@ class PanePages(private val connect: () -> HostConnection, private val send: (St
     /** Экран сообщает изменения (загрузка, заголовок, навигация, скрытие): маку уходит последнее состояние. */
     fun report(page: String, change: (Presentation.PageState) -> Presentation.PageState) {
         var out: Presentation.PageState? = null
-        update(page) { s -> val n = change(s.state); if (n != s.state) out = n; s.copy(state = n) }
-        out?.let { send(Presentation.pageState(gen, it)) }
+        var link = false
+        update(page) { s -> val n = change(s.state); if (n != s.state) out = n; link = s.slot == LINK; s.copy(state = n) }
+        if (!link) out?.let { send(Presentation.pageState(gen, it)) }
     }
 
     fun command(c: Presentation.PageCommand) {
@@ -374,7 +395,7 @@ class PanePages(private val connect: () -> HostConnection, private val send: (St
     fun applied(page: String, seq: Int) = report(page) { it.copy(appliedSeq = maxOf(it.appliedSeq, seq)) }
 
     /** Пользователь закрыл страницу «×». */
-    fun closeByUser(page: String) { remove(page)?.let { send(Presentation.pageClosed(gen, page, it.offer)) } }
+    fun closeByUser(page: String) { remove(page)?.takeIf { it.slot != LINK }?.let { send(Presentation.pageClosed(gen, page, it.offer)) } }
 
     fun closeFromOrigin(page: String, reason: String?) {
         remove(page)?.let { send(Presentation.pageClosed(gen, page, it.offer, reason)) }
@@ -390,4 +411,9 @@ class PanePages(private val connect: () -> HostConnection, private val send: (St
     }
 
     fun close() { takeDown(); synchronized(lock) { runCatching { conn?.close() }; conn = null } }
+
+    companion object {
+        /** Слот страницы, открытой ссылкой на телефоне. */
+        const val LINK = "link"
+    }
 }

@@ -1,3 +1,7 @@
+/*
+ * Modified by the agdroid authors (2026) from Termux terminal-view v0.118.3 (Apache License 2.0):
+ * a selection that lies in one web link offers Open link and Copy link (TerminalLinks.selected), as agterm's iPhone app does.
+ */
 package com.termux.view.textselection;
 
 import android.content.ClipData;
@@ -17,6 +21,7 @@ import androidx.annotation.Nullable;
 import com.termux.terminal.TerminalBuffer;
 import com.termux.terminal.WcWidth;
 import com.termux.view.R;
+import com.termux.view.TerminalLinks;
 import com.termux.view.TerminalView;
 
 public class TextSelectionCursorController implements CursorController {
@@ -34,6 +39,8 @@ public class TextSelectionCursorController implements CursorController {
     public final int ACTION_COPY = 1;
     public final int ACTION_PASTE = 2;
     public final int ACTION_MORE = 3;
+    public final int ACTION_OPEN_LINK = 4;
+    public final int ACTION_COPY_LINK = 5;
 
     public TextSelectionCursorController(TerminalView terminalView) {
         this.terminalView = terminalView;
@@ -91,6 +98,37 @@ public class TextSelectionCursorController implements CursorController {
         }
     }
 
+    /** Adds or removes Open link and Copy link to match the selection; true when the menu changed. */
+    private boolean linkItems(Menu menu) {
+        boolean link = selectedLink() != null;
+        if (link == (menu.findItem(ACTION_OPEN_LINK) != null)) return false;
+        if (link) {
+            int show = MenuItem.SHOW_AS_ACTION_IF_ROOM | MenuItem.SHOW_AS_ACTION_WITH_TEXT;
+            menu.add(Menu.NONE, ACTION_OPEN_LINK, 1, R.string.open_link).setShowAsAction(show);
+            menu.add(Menu.NONE, ACTION_COPY_LINK, 2, R.string.copy_link).setShowAsAction(show);
+        } else {
+            menu.removeItem(ACTION_OPEN_LINK);
+            menu.removeItem(ACTION_COPY_LINK);
+        }
+        return true;
+    }
+
+    /** The link the selection lies in, blanks at its ends left out, or null. */
+    @Nullable
+    private String selectedLink() {
+        if (!isActive() || terminalView.mEmulator == null) return null;
+        TerminalBuffer screen = terminalView.mEmulator.getScreen();
+        int columns = terminalView.mEmulator.mColumns;
+        int x1 = mSelX1, y1 = mSelY1, x2 = mSelX2, y2 = mSelY2;
+        while ((y1 < y2 || x1 < x2) && blank(screen, x1, y1)) if (++x1 >= columns) { x1 = 0; y1++; }
+        while ((y1 < y2 || x1 < x2) && blank(screen, x2, y2)) if (--x2 < 0) { x2 = columns - 1; y2--; }
+        return TerminalLinks.selected(screen, columns, terminalView.mEmulator.mRows, x1, y1, x2, y2);
+    }
+
+    private static boolean blank(TerminalBuffer screen, int x, int y) {
+        return screen.getSelectedText(x, y, x, y).trim().isEmpty();
+    }
+
     public void setInitialTextSelectionPosition(MotionEvent event) {
         int[] columnAndRow = terminalView.getColumnAndRow(event, true);
         mSelX1 = mSelX2 = columnAndRow[0];
@@ -117,7 +155,8 @@ public class TextSelectionCursorController implements CursorController {
                 ClipboardManager clipboard = (ClipboardManager) terminalView.getContext().getSystemService(Context.CLIPBOARD_SERVICE);
                 menu.add(Menu.NONE, ACTION_COPY, Menu.NONE, R.string.copy_text).setShowAsAction(show);
                 menu.add(Menu.NONE, ACTION_PASTE, Menu.NONE, R.string.paste_text).setEnabled(clipboard != null && clipboard.hasPrimaryClip()).setShowAsAction(show);
-                menu.add(Menu.NONE, ACTION_MORE, Menu.NONE, R.string.text_selection_more);
+                menu.add(Menu.NONE, ACTION_MORE, 3, R.string.text_selection_more);
+                linkItems(menu);
                 return true;
             }
 
@@ -143,6 +182,18 @@ public class TextSelectionCursorController implements CursorController {
                         terminalView.stopTextSelectionMode();
                         terminalView.mTermSession.onPasteTextFromClipboard();
                         break;
+                    case ACTION_OPEN_LINK: {
+                        String link = selectedLink();
+                        terminalView.stopTextSelectionMode();
+                        if (link != null) terminalView.mClient.onOpenLink(link);
+                        break;
+                    }
+                    case ACTION_COPY_LINK: {
+                        String link = selectedLink();
+                        terminalView.stopTextSelectionMode();
+                        if (link != null) terminalView.mTermSession.onCopyTextToClipboard(link);
+                        break;
+                    }
                     case ACTION_MORE:
                         // We first store the selected text in case TerminalViewClient needs the
                         // selected text before MORE button was pressed since we are going to
@@ -172,7 +223,8 @@ public class TextSelectionCursorController implements CursorController {
 
             @Override
             public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
-                return false;
+                // a moved handle can take the selection into or out of a link
+                return linkItems(menu);
             }
 
             @Override

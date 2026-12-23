@@ -48,6 +48,16 @@ public final class TerminalLinks {
         return null;
     }
 
+    /**
+     * The one link a selection lies in, from its first cell to its last, or null: a selection that takes text around a
+     * link, or two links, names no single address.
+     */
+    public static String selected(TerminalBuffer screen, int columns, int rows, int x1, int y1, int x2, int y2) {
+        for (Link link : scan(screen, columns, rows, y1, y2))
+            if (link.covers(x1, y1) && link.covers(x2, y2)) return link.url;
+        return null;
+    }
+
     /** The links with a cell in rows {@code from} to {@code to}, both included; reads around them as far as a link goes. */
     public static List<Link> scan(TerminalBuffer screen, int columns, int rows, int from, int to) {
         int top = -screen.getActiveTranscriptRows();
@@ -65,12 +75,16 @@ public final class TerminalLinks {
             text.row(screen, columns, row);
         }
         List<Link> links = new ArrayList<>();
-        for (Link link : find(text, columns))
+        for (Link link : find(text, columns)) {
+            // a link up to the edge of the last row may go on past what the terminal holds
+            int last = link.pieces.length - 3;
+            if (link.pieces[last] == bottom && link.pieces[last + 2] >= columns - 1) continue;
             for (int i = 0; i < link.pieces.length; i += 3)
                 if (link.pieces[i] >= from && link.pieces[i] <= to) {
                     links.add(link);
                     break;
                 }
+        }
         return links;
     }
 
@@ -153,6 +167,8 @@ public final class TerminalLinks {
             for (int k = start; k < i; k++) kept.add(k);
             while (true) {
                 while (i < s.length() && isUrlChar(s.charAt(i))) {
+                    // a list of links with no space after its commas: the next scheme starts a new one
+                    if (s.charAt(i) == ',' && schemeAt(s, i + 1) == i + 1) break;
                     url.append(s.charAt(i));
                     kept.add(i);
                     i++;
@@ -169,12 +185,26 @@ public final class TerminalLinks {
                 break;
             }
             int keep = trimmed(url);
-            if (keep > (s.startsWith("https://", start) ? 8 : 7)) {
+            // a link a program shortened with an ellipsis names another page, maybe another site
+            boolean shortened = i < s.length() && s.charAt(i) == '\u2026' && keep == url.length();
+            if (keep > (s.startsWith("https://", start) ? 8 : 7) && !shortened && portFits(url.substring(0, keep))) {
                 links.add(new Link(url.substring(0, keep), pieces(text, kept.subList(0, keep))));
             }
             from = Math.max(i, start + 1);
         }
         return links;
+    }
+
+    /** False for a port no server can have: such a link is a cut or garbled one. */
+    static boolean portFits(String url) {
+        int host = url.indexOf("://") + 3;
+        int end = host;
+        while (end < url.length() && "/?#".indexOf(url.charAt(end)) < 0) end++;
+        int colon = url.lastIndexOf(':', end - 1);
+        if (colon < host || url.lastIndexOf(']', end - 1) > colon) return true;
+        String port = url.substring(colon + 1, end);
+        if (port.isEmpty() || !port.chars().allMatch(Character::isDigit)) return true;
+        return port.length() <= 5 && Integer.parseInt(port) <= 65535;
     }
 
     private static int schemeAt(String s, int from) {

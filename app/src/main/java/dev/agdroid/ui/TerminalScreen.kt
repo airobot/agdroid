@@ -189,8 +189,17 @@ fun TerminalChrome(
                 title = {
                     Column {
                         Text(dev.agdroid.core.TextSymbols.plain(title), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(listOfNotNull(subtitle, stringResource(agentStatus?.takeIf { phase == PaneController.Phase.Live } ?: phaseShort(phase))).joinToString(" · "),
-                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // одна строка: длинное имя хоста сокращается посередине, статус остаётся виден (iOS #1340)
+                        val state = stringResource(agentStatus?.takeIf { phase == PaneController.Phase.Live } ?: phaseShort(phase))
+                        val small = MaterialTheme.typography.labelMedium
+                        val dim = MaterialTheme.colorScheme.onSurfaceVariant
+                        Row(Modifier.semantics(mergeDescendants = true) {}) {
+                            if (subtitle != null) {
+                                Text(subtitle, Modifier.weight(1f, fill = false), style = small, color = dim, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                                Text(" · ", style = small, color = dim, maxLines = 1)
+                            }
+                            Text(state, style = small, color = dim, maxLines = 1)
+                        }
                     }
                 },
                 // пока открыт «Текст», назад, страницы и команды ждут (iOS PaneView): всё набранное — для этой панели
@@ -578,6 +587,8 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
     // картинка из терминала на весь экран; закрылась — клавиатура не возвращается сама, как и после ссылки
     var viewed by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     viewed?.let { ImageViewer(it) { viewed = null } }
+    var asked by remember(controller) { mutableStateOf<String?>(null) }
+    asked?.let { url -> LinkDialog(url, onDismiss = { asked = null }) { asked = null; openLink(context, url, stream) } }
     // палитра терминала: тема мака, если он её делит (iOS TerminalScreen `restyle`), иначе телефонная по теме;
     // общая схема Termux, затем сброс цветов эмулятора и перерисовка
     val mode = resolveTheme(Appearance.theme.value, isSystemInDarkTheme())
@@ -664,7 +675,7 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
                     setSmoothScroll(ComposePrefs.smoothScroll(ctx))
                     // Nerd Font: значки приглашений (git, папки) вместо квадратов
                     setTypeface(Typeface.createFromAsset(ctx.assets, "fonts/JetBrainsMonoNerdFontMono-Regular.ttf"))
-                    setTerminalViewClient(ViewClient(this, readCtrl = { ctrl.also { if (it) ctrl = false } }, zoomable = { zoomable.value }, onImage = { viewed = it }, openOriginal = { original.value }))
+                    setTerminalViewClient(ViewClient(this, readCtrl = { ctrl.also { if (it) ctrl = false } }, zoomable = { zoomable.value }, onImage = { viewed = it }, onLink = { asked = it }, openOriginal = { original.value }))
                     isFocusable = true
                     isFocusableInTouchMode = true
                     attachSession(session)
@@ -674,6 +685,34 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
             // разделённая сессия: свайп вбок тянет к соседней половине (iOS #1324)
             update = { v -> v.setPaneSwitch(switchPane?.let { s -> TerminalView.PaneSwitch { s(it) } }) },
         )
+    }
+}
+
+/**
+ * Полный адрес перед переходом (iOS `LinkAlert`, #1327): программа может поставить за текстом любой адрес. Обычный
+ * диалог Material 3: «Отмена» слева от «Открыть».
+ */
+@Composable
+private fun LinkDialog(url: String, onDismiss: () -> Unit, onOpen: () -> Unit) = AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(stringResource(R.string.link_open_title)) },
+    text = { Text(url, modifier = Modifier.testTag("link-address")) },
+    dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    confirmButton = { TextButton(onClick = onOpen, modifier = Modifier.testTag("link-open")) { Text(stringResource(R.string.link_open)) } },
+)
+
+/** Адрес на loopback мака — страницей поверх панели через проброс; остальное — в приложение телефона. */
+private fun openLink(context: Context, url: String, stream: dev.agdroid.ssh.PresentStream?) {
+    if (stream != null && dev.agdroid.core.ForwardedPage.of(url) != null) {
+        if (!stream.pages.openLink(url)) android.widget.Toast.makeText(context, R.string.link_no_forward, android.widget.Toast.LENGTH_SHORT).show()
+        return
+    }
+    val open = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+        .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
+    try {
+        context.startActivity(open)
+    } catch (_: android.content.ActivityNotFoundException) {
+        android.widget.Toast.makeText(context, R.string.link_no_app, android.widget.Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -714,6 +753,7 @@ fun saveFontSize(c: Context, sp: Float) =
 
 private class ViewClient(private val view: TerminalView, private val readCtrl: () -> Boolean, private val zoomable: () -> Boolean,
                          private val onImage: (android.graphics.Bitmap) -> Unit,
+                         private val onLink: (String) -> Unit,
                          private val openOriginal: () -> ((String, (Boolean) -> Unit) -> Unit)? = { null }) : TerminalViewClient {
     private var sp = storedFontSize(view.context)
     /** Накопленный масштаб жеста: шаг — целый пункт, как в iOS. */
@@ -731,13 +771,8 @@ private class ViewClient(private val view: TerminalView, private val readCtrl: (
         view.context.getSystemService(InputMethodManager::class.java).showSoftInput(view, 0)
     }
     override fun onOpenLink(url: String) {
-        val open = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
-            .addCategory(android.content.Intent.CATEGORY_BROWSABLE)
-        try {
-            view.context.startActivity(open)
-        } catch (_: android.content.ActivityNotFoundException) {
-            android.widget.Toast.makeText(view.context, R.string.link_no_app, android.widget.Toast.LENGTH_SHORT).show()
-        }
+        view.context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(view.windowToken, 0)
+        onLink(url)
     }
     override fun onOpenImage(image: android.graphics.Bitmap) {
         // клавиатура закрывается, чтобы после просмотра терминал был виден целиком

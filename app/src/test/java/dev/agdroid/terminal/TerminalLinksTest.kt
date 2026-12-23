@@ -57,4 +57,28 @@ class TerminalLinksTest {
         assertEquals("https://example.com/", e.linkAt(0, 0))
         assertEquals("https://example.org", e.linkAt(0, 1))
     }
+
+    @Test fun linksInAListWithoutSpacesOpenEachOnItsOwn() {
+        // read as one, the second link's Open went to an address on the first site
+        assertEquals(listOf("https://a.io/x", "https://b.io/y"), TerminalLinks.inText("https://a.io/x,https://b.io/y"))
+    }
+
+    @Test fun aLinkShortenedWithAnEllipsisOrAnImpossiblePortIsNoLink() {
+        assertEquals(listOf<String>(), TerminalLinks.inText("see https://example.com/docs/ver… for more"))
+        assertEquals(listOf<String>(), TerminalLinks.inText("at http://localhost:517300/app"))
+        assertEquals(listOf("http://localhost:5173/app"), TerminalLinks.inText("at http://localhost:5173/app"))
+    }
+
+    @Test fun aLinkRunningOffTheLastRowIsNoLink() {
+        // it may go on past what the terminal holds, so the part shown can name another page
+        val e = screen(10, "\r\n\r\n\r\n\r\n\r\nhttps://ex")
+        assertNull(e.linkAt(2, 5))
+    }
+
+    @Test fun aSelectionOffersTheLinkOnlyWhenItLiesInOne() {
+        val e = screen(30, "go https://example.com/a now\r\n")
+        assertEquals("https://example.com/a", TerminalLinks.selected(e.screen, 30, 6, 3, 0, 23, 0))
+        assertEquals("https://example.com/a", TerminalLinks.selected(e.screen, 30, 6, 10, 0, 12, 0))
+        assertNull(TerminalLinks.selected(e.screen, 30, 6, 0, 0, 23, 0))
+    }
 }

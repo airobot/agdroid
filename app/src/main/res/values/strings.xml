@@ -303,6 +303,9 @@
     <string name="update_other_key">This copy of agdroid is signed with another key (a debug build?), so Android will not update it. Install the release from the release page.</string>
     <string name="update_install_failed">Android did not install the update: %1$s</string>
     <string name="clear">Clear</string>
+    <string name="link_open_title">Open link?</string>
+    <string name="link_open">Open</string>
+    <string name="link_no_forward">Could not open a port on the phone for this page.</string>
     <string name="link_no_app">No app on this phone opens links.</string>
     <string name="snoozed_title">Snoozed (%1$d)</string>
     <string name="snooze_for">Snooze for</string>
@@ -358,6 +361,7 @@
     <string name="about_discussions">agterm discussions</string>
     <string name="page_slot_session">Session: %1$s</string>
     <string name="page_slot_pane">Pane: %1$s</string>
+    <string name="page_slot_link">Link: %1$s</string>
     <string name="key_changed_title">The host\'s identity changed</string>
     <string name="key_changed_body">The connection is refused. If %1$s was reinstalled or its host keys were replaced, remove it and pair it again with a new code from the host.</string>
     <string name="key_paired">Paired</string>

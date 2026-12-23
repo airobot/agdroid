@@ -30,6 +30,7 @@ data class ForwardedPage(val url: URI, val host: String, val port: Int) {
                 else -> return null // пробрасываем только loopback мака
             }
             val port = if (u.port != -1) u.port else if (scheme == "https") 443 else 80
+            if (port !in 1..65535) return null // URI берёт любое число, такой порт не открыть
             return ForwardedPage(u, host, port)
         }
     }

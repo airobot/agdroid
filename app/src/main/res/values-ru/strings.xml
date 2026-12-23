@@ -302,6 +302,9 @@
     <string name="update_other_key">Эта копия agdroid подписана другим ключом (отладочная сборка?), Android её не обновит. Поставьте релиз со страницы релиза.</string>
     <string name="update_install_failed">Android не установил обновление: %1$s</string>
     <string name="clear">Очистить</string>
+    <string name="link_open_title">Открыть ссылку?</string>
+    <string name="link_open">Открыть</string>
+    <string name="link_no_forward">Не удалось открыть порт на телефоне для этой страницы.</string>
     <string name="link_no_app">На телефоне нет приложения, которое открывает ссылки.</string>
     <string name="snoozed_title">Усыплённые (%1$d)</string>
     <string name="snooze_for">Усыпить на</string>
@@ -359,6 +362,7 @@
     <string name="about_discussions">Обсуждения agterm</string>
     <string name="page_slot_session">Сессия: %1$s</string>
     <string name="page_slot_pane">Панель: %1$s</string>
+    <string name="page_slot_link">Ссылка: %1$s</string>
     <string name="key_changed_title">Ключ хоста изменился</string>
     <string name="key_changed_body">Подключение отклонено. Если %1$s переустановили или заменили его ключи, удалите хост и сопрягите заново по новому коду с хоста.</string>
     <string name="key_paired">При сопряжении</string>

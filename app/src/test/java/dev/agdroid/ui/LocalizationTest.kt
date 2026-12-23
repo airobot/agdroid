@@ -54,7 +54,7 @@ class LocalizationTest {
                 TerminalChrome("agdroid-test", PaneController.Phase.TakenBack, false, onTakeBack = {}, onKey = {}, onCtrl = {}, subtitle = "mac") { androidx.compose.foundation.layout.Box(it) }
             }
         }
-        rule.onNodeWithText("mac · Mac is driving").assertExists()
+        rule.onNodeWithText("Mac is driving").assertExists()
         rule.onNodeWithText("Take back").assertExists()
         rule.onNodeWithContentDescription("Keyboard").assertExists()
     }

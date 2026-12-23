@@ -150,7 +150,7 @@ fun BoxScope.PaneOverlay(pages: PanePages, bars: PageBars = remember { PageBars(
             shown.reversed().forEach { s ->
                 // у двух страниц может быть одно имя: каждая говорит, какое место занимает
                 androidx.compose.material3.DropdownMenuItem(
-                    text = { Text(stringResource(if (s.slot == "session") R.string.page_slot_session else R.string.page_slot_pane, s.page.identity),
+                    text = { Text(stringResource(when (s.slot) { "session" -> R.string.page_slot_session; dev.agdroid.ssh.PanePages.LINK -> R.string.page_slot_link; else -> R.string.page_slot_pane }, s.page.identity),
                         maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     onClick = { pick = false; show(s) }, modifier = Modifier.testTag("page-show:${s.slot}"))
             }

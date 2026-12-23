@@ -215,7 +215,7 @@ class TerminalChromeTest {
                 TerminalChrome("agdroid-test", PaneController.Phase.TakenBack, false, onTakeBack = {}, onKey = {}, onCtrl = {}, subtitle = "mac") { Box(it) }
             }
         }
-        rule.onNodeWithText("mac · ведёт мак").assertExists()
+        rule.onNodeWithText("ведёт мак").assertExists()
     }
 
     @Test fun arrowsFormInvertedT() {

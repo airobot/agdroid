@@ -193,6 +193,25 @@ class PresentStreamTest {
         dev.close()
     }
 
+    @Test fun aLinkToTheMacsLoopbackOpensThroughSshAndTheMacNeverHearsOfIt() {
+        // a phone browser would look for localhost on the phone; a page the Mac never offered must not be reported to it
+        val s = leading()
+        val dev = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        kotlin.concurrent.thread(isDaemon = true) { runCatching { dev.accept().use { it.getOutputStream().write("HTTP/1.0 200 OK\r\n\r\nhi".toByteArray()) } } }
+        assertTrue(s.pages.openLink("http://localhost:${dev.localPort}/"))
+        val link = s.pages.shown.value.single()
+        val body = java.net.Socket("127.0.0.1", link.forward!!.port).use { it.soTimeout = 5000; it.getInputStream().readBytes().toString(Charsets.UTF_8) }
+        assertTrue(body, body.endsWith("hi"))
+        s.pages.report(link.page.page) { it.copy(hidden = true) }
+        s.pages.closeByUser(link.page.page)
+        // frames go out in order: whatever the link sent would come before the reply to this request
+        pageRequest("AF", """{"url":{"_0":"https://example.com/"}}""")
+        val before = mutableListOf<String>()
+        mac.awaitPresent { before += it; it.contains("page.state") && it.contains("\"offer\":9") }
+        assertTrue(before.toString(), before.none { it.contains(link.page.page) })
+        dev.close()
+    }
+
     @Test fun forwardedPageToAnotherHostIsRejected() {
         leading()
         pageRequest("FX", """{"forwarded":{"_0":"http://example.com:80/"}}""")

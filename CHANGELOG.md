@@ -6,7 +6,16 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Added
+- Selecting a link in the terminal offers Open link and Copy link, as in the iPhone app.
+
+### Changed
+- A link from the terminal asks before it opens and shows its whole address, since a program can put any address behind its text.
+- A link to a server on the Mac itself (localhost, 127.0.0.1) opens as a page over the session, through the phone's ssh connection, instead of in the phone's browser, which looked for it on the phone.
+
 ### Fixed
+- Links in a list without spaces after its commas open each on its own; a link shortened with "…", one running off the bottom row or one with a port no server can have is no longer offered, since it would open another page.
+- A long host name under the session's name no longer pushes the agent's status off the line: the name is shortened in its middle.
 - Snoozing or waking a session on a Mac whose agterm is too old to snooze now says to update agterm instead of showing a raw error.
 
 ## [0.8.0] - 2026-12-22

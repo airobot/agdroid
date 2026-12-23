@@ -1,5 +1,8 @@
+<!-- Modified by the agdroid authors (2026) from Termux terminal-view v0.118.3 (Apache License 2.0): open_link, copy_link. -->
 <resources>
   <string name="paste_text">Paste</string>
   <string name="copy_text">Copy</string>
   <string name="text_selection_more">More…</string>
+  <string name="open_link">Open link</string>
+  <string name="copy_link">Copy link</string>
 </resources>
