@@ -6,6 +6,8 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-23
+
 ### Added
 - Selecting a link in the terminal offers Open link and Copy link, as in the iPhone app.
 - Settings ▸ Terminal ▸ Hide split switch gives a split's Left / Right row to the terminal: swipe sideways to switch halves, and the shown half is named under the session's name.
