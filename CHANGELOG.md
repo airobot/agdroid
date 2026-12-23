@@ -11,6 +11,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 - Settings ▸ Terminal ▸ Hide split switch gives a split's Left / Right row to the terminal: swipe sideways to switch halves, and the shown half is named under the session's name.
 
 ### Changed
+- A CSV or TSV page from the Mac can line its columns up, with the first row bold and kept in view while scrolling (the Columns button); with an agterm that opens such pages in columns, the phone does too.
 - With one host paired, the app opens on its sessions; the back arrow leads to the host list.
 - A link from the terminal asks before it opens and shows its whole address, since a program can put any address behind its text.
 - A link to a server on the Mac itself (localhost, 127.0.0.1) opens as a page over the session, through the phone's ssh connection, instead of in the phone's browser, which looked for it on the phone.

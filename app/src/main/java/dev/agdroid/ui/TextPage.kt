@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.UnfoldLess
 import androidx.compose.material.icons.filled.UnfoldMore
+import androidx.compose.material.icons.filled.ViewColumn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.DropdownMenu
@@ -89,8 +90,12 @@ class TextController(log: Boolean, follow: Boolean, seed: dev.agdroid.core.TextS
     /** diff — шаги по изменениям и файлам; JSON Lines — раскладка записей. Только у статичной страницы, лог всегда как есть. */
     val isDiff = !log && TextPage.isDiff(path)
     val isJsonLines = !log && TextPage.isJsonLines(path)
+    /** CSV или TSV открывается колонками, как у мака; состояние, присланное маком, главнее. */
+    val isTable = !log && TextPage.isTable(path)
+    private val tsv = TextPage.isTsv(path)
+    val expandable = isJsonLines || isTable
     private val _state = MutableStateFlow(TextState(following = if (log) follow else null, log = if (log) LogReport() else null,
-        expand = if (!log && TextPage.isJsonLines(path)) false else null)
+        expand = when { isTable -> true; isJsonLines -> false; else -> null })
         .let { seed?.state(it) ?: it })
     val state: StateFlow<TextState> = _state
     val isLog = log
@@ -153,7 +158,10 @@ class TextController(log: Boolean, follow: Boolean, seed: dev.agdroid.core.TextS
     internal suspend fun show(text: String) {
         raw = text
         var shown = text
-        if (isJsonLines && _state.value.expand == true) shown = JsonLines.format(text, TextPage.MAX_BYTES).text
+        val laid = _state.value.expand == true
+        if (isJsonLines && laid) shown = JsonLines.format(text, TextPage.MAX_BYTES).text
+        if (isTable && laid) shown = dev.agdroid.core.DelimitedText.format(text, tsv, TextPage.MAX_TABLE_BYTES).text
+        if (isTable) js("agTable($laid)")
         if (isDiff) {
             shown = shown.replace("\r\n", "\n").replace('\r', '\n')
             val lines = shown.split('\n')
@@ -172,7 +180,7 @@ class TextController(log: Boolean, follow: Boolean, seed: dev.agdroid.core.TextS
 
     /** Разложить или собрать записи JSON Lines: страница перерисовывается, поиск пересчитывается. */
     suspend fun setExpand(value: Boolean) {
-        if (!isJsonLines) return
+        if (!expandable) return
         set { it.copy(expand = value) }
         raw?.let { show(it) }
         _state.value.query?.let { search(it) }
@@ -218,6 +226,7 @@ mark.cur{background:var(--agterm-color-3);color:var(--agterm-background)}
 .empty{opacity:.6;font:13px sans-serif}
 .da{color:var(--agterm-color-2)}.dd{color:var(--agterm-color-1)}.dh{color:var(--agterm-color-4)}
 .chg{background:color-mix(in srgb, var(--agterm-color-3) 22%, transparent)}
+body.table #L1{font-weight:bold;position:sticky;top:0;display:inline-block;min-width:100%;background:var(--agterm-background);border-bottom:1px solid color-mix(in srgb, currentColor 25%, transparent)}
 </style></head><body><pre id="t"></pre><script>
 var T='',Q='',cur=0,n=0,follow=false,touch=0,K='',B=[],S=[],bc=-1;
 var CLS={'+':'da','-':'dd','h':'dh'};
@@ -237,6 +246,7 @@ function agSearch(q){Q=q;cur=q?1:0;render();if(n){follow=false;mark(true)}return
 function agStep(f){if(!n)return [0,0];cur=f?cur%n+1:(cur-2+n)%n+1;follow=false;mark(true);return [cur,n]}
 function agWrap(w){document.body.classList.toggle('wrap',w);if(follow)bottom()}
 function agFollow(f){follow=f;if(f)bottom()}
+function agTable(t){document.body.classList.toggle('table',t)}
 function agDiff(k,b,s){K=k;B=b;S=s;bc=-1}
 function top0(i){var e=document.getElementById('L'+(i+1));return e?e.getBoundingClientRect().top+scrollY:0}
 function shown(b){var t=top0(b[0]),e=top0(b[1])+20;return e>scrollY&&t<scrollY+innerHeight}
@@ -370,9 +380,10 @@ internal fun TextTools(c: TextController, s: TextState, searchOpen: Boolean, onS
                 Icon(Icons.AutoMirrored.Filled.WrapText, stringResource(R.string.text_wrap),
                     tint = if (s.wrap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (c.isJsonLines) {
+            if (c.expandable) {
                 IconToggleButton(s.expand == true, { v -> scope.launch { c.setExpand(v) } }, Modifier.testTag("text-expand")) {
-                    Icon(if (s.expand == true) Icons.Filled.UnfoldLess else Icons.Filled.UnfoldMore, stringResource(R.string.text_expand),
+                    Icon(when { c.isTable -> Icons.Filled.ViewColumn; s.expand == true -> Icons.Filled.UnfoldLess; else -> Icons.Filled.UnfoldMore },
+                        stringResource(if (c.isTable) R.string.text_columns else R.string.text_expand),
                         tint = if (s.expand == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -460,7 +471,7 @@ suspend fun TextController?.run(c: dev.agdroid.core.Presentation.PageCommand, is
         }
         "expand" -> when {
             t.isLog -> fail("log page: expand works on a static page")
-            !t.isJsonLines -> fail("no JSON Lines page")
+            !t.expandable -> fail("no JSON Lines page")
             else -> { val v = TextPage.desired(c.toggle, t.state.value.expand == true); t.setExpand(v); Triple(true, if (v) "expanded" else "collapsed", null) }
         }
         "changes" -> when {

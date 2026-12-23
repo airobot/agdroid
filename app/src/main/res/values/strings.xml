@@ -357,6 +357,7 @@
     <string name="split_side_stopped_draft">The draft you wrote there is kept for when it runs again.</string>
     <string name="smooth_scroll">Smooth scrolling</string>
     <string name="smooth_scroll_sub">Off, history scrolls a whole line at a time.</string>
+    <string name="text_columns">Columns</string>
     <string name="hide_split_switch">Hide split switch</string>
     <string name="hide_split_switch_sub">A split\'s Left / Right row leaves its space to the terminal: swipe sideways to switch.</string>
     <string name="about_phone_guide">agterm phone guide</string>

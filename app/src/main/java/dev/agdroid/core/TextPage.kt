@@ -69,6 +69,11 @@ object TextPage {
     /** `toggle` команды мака: on / off / toggle (нет — toggle). */
     fun isDiff(path: String) = ext(path) in setOf("diff", "patch")
     fun isJsonLines(path: String) = ext(path) in setOf("jsonl", "ndjson")
+    /** CSV или TSV: «Колонки» выравнивают ячейки (`TextPage.isTable`, вид `page.table`). */
+    fun isTable(path: String) = ext(path) in setOf("csv", "tsv")
+    fun isTsv(path: String) = ext(path) == "tsv"
+    /** Раскладка CSV разрастается от выравнивания: бюджет больше, чем у файла (`TextPage.maxTableBytes`). */
+    const val MAX_TABLE_BYTES = 4 * MAX_BYTES
     private fun ext(path: String) = path.substringAfterLast('/').substringAfterLast('.', "").lowercase()
 
     fun desired(toggle: String?, current: Boolean) = when (toggle) { "on" -> true; "off" -> false; else -> !current }

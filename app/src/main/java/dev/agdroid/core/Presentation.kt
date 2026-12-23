@@ -32,7 +32,7 @@ object Presentation {
      * markdown, текстом, документом и PDF, логи и текстовые действия (поиск, перенос, diff, JSON Lines), ссылки markdown,
      * проброс dev-сервера. `page.accept` — как у iPhone: страницу с `acceptFiles` берём, файлы в неё не пускаем (FILE_GUARD).
      */
-    val PHONE_KINDS = listOf("status", "status.clear", "lead.report", "offer.id", "ended", "asks.only", "ask.form", "ask.other", "pending.snapshot", "page.content", "page.document", "page.pdf", "page.text", "page.links", "page.forward", "page.files", "page.expand", "page.accept", "appearance") + PAGE_KINDS
+    val PHONE_KINDS = listOf("status", "status.clear", "lead.report", "offer.id", "ended", "asks.only", "ask.form", "ask.other", "pending.snapshot", "page.content", "page.document", "page.pdf", "page.text", "page.links", "page.forward", "page.files", "page.expand", "page.table", "page.accept", "appearance") + PAGE_KINDS
 
     fun cmd(session: String) = "zmx present ${Remote.shQuote(session)}"
 
