@@ -1,6 +1,7 @@
 /*
  * Modified by the agdroid authors (2026) from Termux terminal-view v0.118.3 (Apache License 2.0):
- * a selection that lies in one web link offers Open link and Copy link (TerminalLinks.selected), as agterm's iPhone app does.
+ * a selection that lies in one web link offers Open link and Copy link (TerminalLinks.selected), as agterm's iPhone app does;
+ * no More item: it opened the Termux app's context menu, which agdroid does not have.
  */
 package com.termux.view.textselection;
 
@@ -155,7 +156,6 @@ public class TextSelectionCursorController implements CursorController {
                 ClipboardManager clipboard = (ClipboardManager) terminalView.getContext().getSystemService(Context.CLIPBOARD_SERVICE);
                 menu.add(Menu.NONE, ACTION_COPY, Menu.NONE, R.string.copy_text).setShowAsAction(show);
                 menu.add(Menu.NONE, ACTION_PASTE, Menu.NONE, R.string.paste_text).setEnabled(clipboard != null && clipboard.hasPrimaryClip()).setShowAsAction(show);
-                menu.add(Menu.NONE, ACTION_MORE, 3, R.string.text_selection_more);
                 linkItems(menu);
                 return true;
             }
@@ -194,16 +194,6 @@ public class TextSelectionCursorController implements CursorController {
                         if (link != null) terminalView.mTermSession.onCopyTextToClipboard(link);
                         break;
                     }
-                    case ACTION_MORE:
-                        // We first store the selected text in case TerminalViewClient needs the
-                        // selected text before MORE button was pressed since we are going to
-                        // stop selection mode
-                        mStoredSelectedText = getSelectedText();
-                        // The text selection needs to be stopped before showing context menu,
-                        // otherwise handles will show above popup
-                        terminalView.stopTextSelectionMode();
-                        terminalView.showContextMenu();
-                        break;
                 }
 
                 return true;

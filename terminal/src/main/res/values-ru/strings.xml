@@ -2,7 +2,6 @@
 <resources>
   <string name="paste_text">Вставить</string>
   <string name="copy_text">Копировать</string>
-  <string name="text_selection_more">Ещё…</string>
   <string name="open_link">Открыть ссылку</string>
   <string name="copy_link">Копировать ссылку</string>
 </resources>

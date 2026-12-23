@@ -19,6 +19,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 - A link to a server on the Mac itself (localhost, 127.0.0.1) opens as a page over the session, through the phone's ssh connection, instead of in the phone's browser, which looked for it on the phone.
 
 ### Fixed
+- The terminal's selection menu no longer has a More item that did nothing.
 - When Claude Code shows several pictures in a row, tapping one opens its own original instead of the first one's.
 - A message sent from Text no longer comes back as a draft when the keyboard was still finishing its last word (seen with Yandex Keyboard).
 - Links in a list without spaces after its commas open each on its own; a link shortened with "…", one running off the bottom row or one with a port no server can have is no longer offered, since it would open another page.
