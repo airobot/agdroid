@@ -124,6 +124,12 @@ fun SettingsScreen(onBack: () -> Unit, notifications: @Composable () -> Unit = {
                 headlineContent = { Text(stringResource(R.string.smooth_scroll)) },
                 supportingContent = { Text(stringResource(R.string.smooth_scroll_sub)) },
                 trailingContent = { androidx.compose.material3.Switch(smooth, { smooth = it; ComposePrefs.setSmoothScroll(ctx, it) }) })
+            // iOS SettingsView «Hide split switch»
+            var hideSplit by remember { mutableStateOf(ComposePrefs.hideSplitSwitch(ctx)) }
+            ListItem(modifier = Modifier.clickable { hideSplit = !hideSplit; ComposePrefs.setHideSplitSwitch(ctx, hideSplit) }.testTag("hide-split-switch"),
+                headlineContent = { Text(stringResource(R.string.hide_split_switch)) },
+                supportingContent = { Text(stringResource(R.string.hide_split_switch_sub)) },
+                trailingContent = { androidx.compose.material3.Switch(hideSplit, { hideSplit = it; ComposePrefs.setHideSplitSwitch(ctx, it) }) })
             // iOS SettingsView, раздел Compose (#1291)
             SectionTitle(stringResource(R.string.compose_title))
             var sends by remember { mutableStateOf(ComposePrefs.sends(ctx)) }

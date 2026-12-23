@@ -547,13 +547,16 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                 confirmButton = { TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(drafts.text(stranded).orEmpty())); drafts.drop(stranded) },
                     modifier = Modifier.testTag("stranded-copy")) { Text(stringResource(R.string.copy_draft)) } })
         }
-        key(pane.identity) { PaneTerminal(host, session, window, pane, keeping, onBack, swipe, drafts) {
-            if (session.panes.size > 1) PaneSwitcher(session, pane.identity, drafted = kept.keys, drafts = drafts) { shown = it } } }
+        // спрятанная строка половин (iOS «Hide split switch»): сторона уходит в подзаголовок, переключает свайп
+        val hide = remember { ComposePrefs.hideSplitSwitch(this@MainActivity) }
+        val shownSide = if (hide && session.panes.size > 1) shownSideLabel(session, pane.identity) else null
+        key(pane.identity) { PaneTerminal(host, session, window, pane, keeping, onBack, swipe, drafts, shownSide) {
+            if (session.panes.size > 1 && !hide) PaneSwitcher(session, pane.identity, drafted = kept.keys, drafts = drafts) { shown = it } } }
     }
 
     @Composable
     private fun PaneTerminal(host: Host, session: CatalogSession, window: String?, pane: dev.agdroid.core.CatalogPane, keeping: Boolean?, onBack: () -> Unit,
-                             switchPane: ((Int) -> Unit)?, drafts: dev.agdroid.core.ComposeDrafts, header: @Composable () -> Unit) {
+                             switchPane: ((Int) -> Unit)?, drafts: dev.agdroid.core.ComposeDrafts, shownSide: String?, header: @Composable () -> Unit) {
         val controller = remember(host, session.id) {
             PaneController({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host)) }, pane, session.hasAgent,
                 // выбор из меню строки держится и при смене половины, пока не вернулись к списку (iOS #1301)
@@ -574,7 +577,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                 done(reply is ActionReply.Ok)
             }
         }
-        TerminalScreen(session.name, controller, subtitle = host.name, onBack = onBack, stream = stream, header = header, switchPane = switchPane,
+        TerminalScreen(session.name, controller, subtitle = host.name, side = shownSide, onBack = onBack, stream = stream, header = header, switchPane = switchPane,
             drafts = drafts, draftPane = pane.identity, draftSession = session.id, openOriginal = openOriginal, actions = {
             // в разделённой сессии — в показанной половине (`--pane-id`, новый мак)
             CustomCommandsMenu(host, session.id, window, pane.identity.takeIf { session.panes.size > 1 })

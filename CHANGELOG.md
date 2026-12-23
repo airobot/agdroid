@@ -8,6 +8,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ### Added
 - Selecting a link in the terminal offers Open link and Copy link, as in the iPhone app.
+- Settings ▸ Terminal ▸ Hide split switch gives a split's Left / Right row to the terminal: swipe sideways to switch halves, and the shown half is named under the session's name.
 
 ### Changed
 - A link from the terminal asks before it opens and shows its whole address, since a program can put any address behind its text.

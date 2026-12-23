@@ -46,10 +46,7 @@ fun PaneSwitcher(session: CatalogSession, shown: String, drafted: Set<String> = 
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).testTag("pane-switch")) {
         session.panes.forEachIndexed { i, p ->
             val l = labels[i]
-            val side = stringResource(when (l.side) {
-                PaneSides.Side.LEFT -> R.string.pane_left; PaneSides.Side.RIGHT -> R.string.pane_right
-                PaneSides.Side.TOP -> R.string.pane_top; PaneSides.Side.BOTTOM -> R.string.pane_bottom
-            })
+            val side = sideName(l.side)
             val draft = p.identity in drafted && p.identity != shown
             val base = when { l.stopped -> stringResource(R.string.pane_stopped, side); l.asking -> "$side ◆"; else -> side }
             val text = if (draft) "$base ✎" else base
@@ -63,4 +60,18 @@ fun PaneSwitcher(session: CatalogSession, shown: String, drafted: Set<String> = 
             ) { Text(text, maxLines = 1) }
         }
     }
+}
+
+@Composable
+private fun sideName(side: PaneSides.Side) = stringResource(when (side) {
+    PaneSides.Side.LEFT -> R.string.pane_left; PaneSides.Side.RIGHT -> R.string.pane_right
+    PaneSides.Side.TOP -> R.string.pane_top; PaneSides.Side.BOTTOM -> R.string.pane_bottom
+})
+
+/** Имя показанной половины для подзаголовка, с ◆, если вопрос агента — в ней. */
+@Composable
+fun shownSideLabel(session: CatalogSession, shown: String): String? {
+    val i = session.panes.indexOfFirst { it.identity == shown }.takeIf { it >= 0 } ?: return null
+    val l = PaneSides.labels(session)[i]
+    return sideName(l.side) + if (l.asking) " ◆" else ""
 }

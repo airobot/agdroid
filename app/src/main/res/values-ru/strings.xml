@@ -358,6 +358,8 @@
     <string name="split_side_stopped_draft">Черновик, набранный для неё, сохранится до её запуска.</string>
     <string name="smooth_scroll">Плавная прокрутка</string>
     <string name="smooth_scroll_sub">Выключена — история прокручивается построчно.</string>
+    <string name="hide_split_switch">Скрыть переключатель половин</string>
+    <string name="hide_split_switch_sub">Строка «Левая / Правая» разделённой сессии отдаёт место терминалу: половины переключаются свайпом вбок.</string>
     <string name="about_phone_guide">Руководство agterm по телефону</string>
     <string name="about_discussions">Обсуждения agterm</string>
     <string name="page_slot_session">Сессия: %1$s</string>

@@ -155,6 +155,8 @@ fun TerminalChrome(
     onCtrl: () -> Unit,
     onCompose: (text: String, send: Boolean) -> Unit = { _, _ -> },
     subtitle: String? = null,
+    /** Показанная половина, пока строка половин спрятана: «Левая ◆» перед хостом (iOS `PaneView.subtitle`). */
+    side: String? = null,
     /** Статус агента для подзаголовка, пока панель на связи (iOS `PaneView.subtitle`); null — показать состояние связи. */
     agentStatus: Int? = null,
     onBack: (() -> Unit)? = null,
@@ -194,6 +196,7 @@ fun TerminalChrome(
                         val small = MaterialTheme.typography.labelMedium
                         val dim = MaterialTheme.colorScheme.onSurfaceVariant
                         Row(Modifier.semantics(mergeDescendants = true) {}) {
+                            if (side != null) Text("$side · ", style = small, color = dim, maxLines = 1)
                             if (subtitle != null) {
                                 Text(subtitle, Modifier.weight(1f, fill = false), style = small, color = dim, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                                 Text(" · ", style = small, color = dim, maxLines = 1)
@@ -448,6 +451,9 @@ object ComposePrefs {
     fun setSmoothScroll(c: Context, on: Boolean) = prefs(c).edit().putBoolean("smoothScroll", on).apply()
     fun keepHostSize(c: Context) = prefs(c).getBoolean("keepHostSize", false)
     fun setKeepHostSize(c: Context, on: Boolean) = prefs(c).edit().putBoolean("keepHostSize", on).apply()
+    /** Строка половин разделённой сессии спрятана, место — терминалу (iOS `HideSplitSwitch`). */
+    fun hideSplitSwitch(c: Context) = prefs(c).getBoolean("hideSplitSwitch", false)
+    fun setHideSplitSwitch(c: Context, on: Boolean) = prefs(c).edit().putBoolean("hideSplitSwitch", on).apply()
     fun setAtBottom(c: Context, on: Boolean) = prefs(c).edit().putBoolean(AT_BOTTOM, on).apply()
 }
 
@@ -541,7 +547,7 @@ enum class TerminalKey(val label: String, val keyCode: Int = 0, val bytes: Strin
 
 /** Экран терминала одной сессии: эмулятор Termux поверх [PaneController]. */
 @Composable
-fun TerminalScreen(title: String, controller: PaneController, subtitle: String? = null, onBack: (() -> Unit)? = null, stream: dev.agdroid.ssh.PresentStream? = null,
+fun TerminalScreen(title: String, controller: PaneController, subtitle: String? = null, side: String? = null, onBack: (() -> Unit)? = null, stream: dev.agdroid.ssh.PresentStream? = null,
                    header: @Composable () -> Unit = {}, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {},
                    switchPane: ((Int) -> Unit)? = null,
                    /** Где хранить «Текст» этой панели: черновики хоста, имя панели и сессии. */
@@ -635,7 +641,7 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
         ?: com.termux.view.ContrastFloor.raise(palette[com.termux.terminal.TextStyle.COLOR_INDEX_FOREGROUND], background)
 
     TerminalChrome(
-        title = title, phase = phase, ctrl = ctrl, subtitle = subtitle, onBack = onBack, agentStatus = agentStatus,
+        title = title, phase = phase, ctrl = ctrl, subtitle = subtitle, side = side, onBack = onBack, agentStatus = agentStatus,
         compose = compose, composeSends = ComposePrefs.sends(context), covered = covered, expandOverlay = covered && bars.hidden,
         composeColors = ComposeColors(Color(background), Color(foreground)),
         overlay = {
