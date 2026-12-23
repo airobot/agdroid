@@ -786,8 +786,9 @@ private class ViewClient(private val view: TerminalView, private val readCtrl: (
         view.context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(view.windowToken, 0)
         onImage(image)
     }
-    override fun onOpenImage(image: android.graphics.Bitmap, below: String) {
-        val path = dev.agdroid.core.ImagePath.find(below)
+    override fun onOpenImage(image: android.graphics.Bitmap, below: String) = onOpenImage(image, below, 0, 1)
+    override fun onOpenImage(image: android.graphics.Bitmap, below: String, index: Int, count: Int) {
+        val path = dev.agdroid.core.ImagePath.find(below, index, count)
         val original = openOriginal()
         if (path == null || original == null) return onOpenImage(image)
         view.context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(view.windowToken, 0)

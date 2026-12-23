@@ -122,7 +122,7 @@ class PaneSwipeTest {
     @Test fun aTapOnAPictureUnderMouseTrackingOpensItOnce() {
         var opened = 0
         val client = Proxy.newProxyInstance(TerminalViewClient::class.java.classLoader, arrayOf(TerminalViewClient::class.java)) { _, m, args ->
-            if (m.name == "onOpenImage" && args?.size == 2) opened++
+            if (m.name == "onOpenImage" && args?.size == 4) opened++
             when (m.returnType) { java.lang.Boolean.TYPE -> false; java.lang.Float.TYPE -> args!![0]; else -> null }
         } as TerminalViewClient
         val view = terminal(null, client)

@@ -640,7 +640,8 @@ public final class TerminalView extends View {
         // the text from the tapped row down, where a hook may name the picture's file (dev.agdroid.core.ImagePath)
         int row = Math.max(getColumnAndRow(event, true)[1], -mEmulator.getScreen().getActiveTranscriptRows());
         String below = mEmulator.getScreen().getSelectedText(0, row, mEmulator.mColumns, Math.min(row + 60, mEmulator.mRows - 1), false);
-        mClient.onOpenImage(copy, below);
+        int[] order = mRenderer.imageOrder(id);
+        mClient.onOpenImage(copy, below, order[0], order[1]);
         return true;
     }
 

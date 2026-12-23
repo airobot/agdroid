@@ -21,7 +21,7 @@ import com.termux.terminal.WcWidth;
  * readable contrast ({@link ContrastFloor}); {@code render} can draw one extra row for history shown between rows;
  * symbols Android would draw as emoji or not at all are drawn as text shapes ({@link TextGlyphs}); web links are
  * underlined ({@link TerminalLinks}); {@link #mCursorHidden} hides the cursor; kitty image placeholder cells show their
- * image ({@link KittyImages}) instead of a glyph, and {@link #imageAt} finds the image drawn under a point; box-drawing
+ * image ({@link KittyImages}) instead of a glyph, and {@link #imageAt} finds the image drawn under a point and {@link #imageOrder} its place in a row of them; box-drawing
  * characters are drawn as lines that meet at the cell edges ({@link BoxDrawing}).
  */
 public final class TerminalRenderer {
@@ -211,6 +211,31 @@ public final class TerminalRenderer {
     public int imageAt(float x, float y) {
         for (int i = 0; i < mDrawnImages.size(); i++) if (mDrawnImages.get(i).contains(x, y)) return mDrawnIds.get(i);
         return 0;
+    }
+
+    /**
+     * Where image [id] stands among the images drawn beside it, left to right: {index, count}. Beside means the drawn
+     * parts overlap it in height, as Claude Code puts the pictures of one group of reads in a row.
+     */
+    public int[] imageOrder(int id) {
+        float top = Float.MAX_VALUE, bottom = -Float.MAX_VALUE;
+        for (int i = 0; i < mDrawnImages.size(); i++) if (mDrawnIds.get(i) == id) {
+            top = Math.min(top, mDrawnImages.get(i).top);
+            bottom = Math.max(bottom, mDrawnImages.get(i).bottom);
+        }
+        java.util.LinkedHashMap<Integer, Float> left = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < mDrawnImages.size(); i++) {
+            android.graphics.RectF r = mDrawnImages.get(i);
+            if (r.bottom <= top || r.top >= bottom) continue;
+            Float was = left.get(mDrawnIds.get(i));
+            left.put(mDrawnIds.get(i), was == null ? r.left : Math.min(was, r.left));
+        }
+        Float mine = left.get(id);
+        if (mine == null) return new int[]{0, 1};
+        int index = 0;
+        for (java.util.Map.Entry<Integer, Float> e : left.entrySet())
+            if (e.getValue() < mine || (e.getValue().equals(mine) && e.getKey() < id)) index++;
+        return new int[]{index, left.size()};
     }
 
     private void kittyCell(int index, int column, long style, char[] line, int after, int end) {

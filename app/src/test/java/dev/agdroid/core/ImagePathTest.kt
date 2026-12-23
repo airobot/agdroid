@@ -30,4 +30,13 @@ class ImagePathTest {
         assertNull(ImagePath.find("$box\n  \uD83D\uDDBC docs/shot.png"))
         assertEquals("~/Downloads/x.JPG", ImagePath.find("$box\n  \uD83D\uDDBC ~/Downloads/x.JPG"))
     }
+
+    @Test fun eachPictureOfARowOpensItsOwnFile() {
+        // группа из четырёх чтений: в ряду три последние картинки, первая спрятана за «… +1 image»
+        val hook = listOf("first", "second", "third", "fourth").joinToString("\n") { "  ⎿  PostToolUse:Read says: \uD83D\uDDBC /Users/me/$it.png" }
+        val below = "$box\n  … +1 image\n$hook\n⏺ ok"
+        assertEquals(listOf("/Users/me/second.png", "/Users/me/third.png", "/Users/me/fourth.png"), (0..2).map { ImagePath.find(below, it, 3) })
+        // путей меньше, чем картинок: чей какой, не понять
+        assertNull(ImagePath.find("$box\n  ⎿  PostToolUse:Read says: \uD83D\uDDBC /Users/me/one.png\n⏺ ok", 1, 2))
+    }
 }

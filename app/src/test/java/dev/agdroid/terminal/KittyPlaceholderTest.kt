@@ -72,4 +72,22 @@ class KittyPlaceholderTest {
         assertEquals(0, renderer.imageAt(width * 6.5f, y)) // «c» справа
         assertEquals(0, renderer.imageAt(width * 3.5f, y + renderer.fontLineSpacing)) // строка ниже
     }
+
+    /** Claude Code ставит картинки группы в ряд: место нажатой в ряду выбирает её файл, иначе откроется соседняя. */
+    @Test fun aTappedImageKnowsItsPlaceInARow() {
+        val e = TerminalEmulator(out, 20, 3, 10, 20, 100, client)
+        val pixels = Base64.encodeToString(ByteArray(4 * 4) { -1 }, Base64.NO_WRAP)
+        val cells = (0 until 2).joinToString("") { "\uDBFB\uDEEE\u0305" + listOf("\u0305", "\u030D")[it] }
+        val row = StringBuilder()
+        for (id in 7..9) {
+            "\u001b_Ga=T,f=32,s=2,v=2,i=$id,c=2,r=1,q=2,U=1;$pixels\u001b\\".toByteArray().let { e.append(it, it.size) }
+            row.append("\u001b[38;5;${id}m$cells\u001b[39m ")
+        }
+        "$row\r\n".toByteArray().let { e.append(it, it.size) }
+        val renderer = com.termux.view.TerminalRenderer(20, android.graphics.Typeface.MONOSPACE)
+        renderer.render(e, android.graphics.Canvas(android.graphics.Bitmap.createBitmap(400, 200, android.graphics.Bitmap.Config.ARGB_8888)), 0, -1, -1, -1, -1)
+        val y = renderer.fontLineSpacing / 2f
+        val places = listOf(1f, 4f, 7f).map { x -> renderer.imageOrder(renderer.imageAt(renderer.fontWidth * x, y)).toList() }
+        assertEquals(listOf(listOf(0, 3), listOf(1, 3), listOf(2, 3)), places)
+    }
 }
