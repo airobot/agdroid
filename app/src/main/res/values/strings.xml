@@ -274,6 +274,12 @@
     <string name="working_flagging">Flagging %1$s…</string>
     <string name="working_unflagging">Unflagging %1$s…</string>
     <string name="action_unanswered_flag">%1$s did not answer. The flag may have changed: check the list.</string>
+    <string name="panel_actions">Panel actions</string>
+    <string name="panel_close">Close</string>
+    <string name="panel_gone">The panel closed on the Mac.</string>
+    <string name="working_panel_reload">Reloading panel…</string>
+    <string name="working_panel_close">Closing panel…</string>
+    <string name="action_unanswered_panel">%1$s did not answer. Check the panel on the Mac.</string>
     <string name="working_renaming">Renaming %1$s…</string>
     <string name="working_closing">Closing %1$s…</string>
     <string name="action_not_yet">Session created, but not yet available on this phone.</string>

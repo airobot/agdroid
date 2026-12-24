@@ -58,6 +58,17 @@ object LastSeen {
 }
 
 /** Свёрнутые окна и папки списка сессий хоста (iOS `HostSessions.saveFolds`). */
+/** Док панелей хоста: свёрнут ли (по умолчанию да, как в iOS) и какое окно выбрано. */
+object PanelPrefs {
+    private fun prefs(context: Context) = context.getSharedPreferences("panels", Context.MODE_PRIVATE)
+    fun folded(context: Context, host: Host) = prefs(context).getBoolean("folded.${host.streamKey}", true)
+    fun setFolded(context: Context, host: Host, on: Boolean) = prefs(context).edit().putBoolean("folded.${host.streamKey}", on).apply()
+    fun tab(context: Context, host: Host): String? = prefs(context).getString("tab.${host.streamKey}", null)
+    fun setTab(context: Context, host: Host, window: String?) = prefs(context).edit().apply {
+        if (window == null) remove("tab.${host.streamKey}") else putString("tab.${host.streamKey}", window)
+    }.apply()
+}
+
 object Folds {
     private fun prefs(context: Context) = context.getSharedPreferences("folds", Context.MODE_PRIVATE)
     fun get(context: Context, host: Host): Set<String> = prefs(context).getStringSet(host.streamKey, null)?.toSet() ?: emptySet()

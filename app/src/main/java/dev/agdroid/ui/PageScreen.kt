@@ -265,6 +265,12 @@ fun PageWeb(
     bridge: ((String) -> String)? = null,
     /** Page-строка: свою перезагрузку и навигацию без адреса страница делает здесь (iOS `ownCommandsLocal`), ответ — с этим id. */
     ownSession: String? = null,
+    /** Отказ мака на запрос страницы: панель показывает причину поверх страницы ([dev.agdroid.core.Panels.phoneRefusals]). */
+    onRefused: ((String) -> Unit)? = null,
+    /** Поля не берут клавиатуру, как у панели мака ([dev.agdroid.core.Panels.TEXT_GUARD]). */
+    refusesText: Boolean = false,
+    /** Страница сама закрылась (`window.close()`): панель закрывают на маке. */
+    onClose: (() -> Unit)? = null,
     /** Прятать ли панели вокруг страницы ([dev.agdroid.core.ScrollBars]): по прокрутке, у картинки — по нажатию. */
     onBars: ((Boolean) -> Unit)? = null,
     barsHidden: Boolean = false,
@@ -290,7 +296,7 @@ fun PageWeb(
     val styled = colors.css(styled = true)
     val bridged = bridge != null && PageBridge.bridged(page.source) && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
     val nonce = remember(page.page) { java.util.UUID.randomUUID().toString().replace("-", "") }
-    val bridgeScript = remember(page.page) { PageBridge.script(page.javascript) }
+    val bridgeScript = remember(page.page) { PageBridge.script(page.javascript) + if (refusesText) dev.agdroid.core.Panels.TEXT_GUARD else "" }
     val noScript = bridged && !page.javascript
     /** Документ по ссылке markdown-страницы: только `.md` внутри `root`, собранный как первый; всё прочее — 404. */
     fun linkedMarkdown(path: String, mainFrame: Boolean): WebResourceResponse {
@@ -440,10 +446,18 @@ fun PageWeb(
                             // запрос уходит как есть: умолчания (окно, сессия) подставляет мак по месту страницы
                             else -> thread(name = "page-bridge", isDaemon = true) {
                                 val (result, error) = try { PageBridge.reply(bridge!!(body.toString())) }
+                                    catch (e: PageServeClient.Failed) {
+                                        val why = e.message ?: "request failed"
+                                        onRefused?.let { tell -> android.os.Handler(android.os.Looper.getMainLooper()).post { tell(why) } }
+                                        null to why
+                                    }
                                     catch (e: Exception) { null to (e.message ?: "request failed") }
                                 answer(result, error)
                             }
                         }
+                    }
+                    if (onClose != null) webChromeClient = object : android.webkit.WebChromeClient() {
+                        override fun onCloseWindow(window: WebView?) { onClose() }
                     }
                     web = this
                     control.web = this

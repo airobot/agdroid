@@ -749,6 +749,18 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             onNewSession = if (acting) ({ creating = true }) else null,
             initialFolded = remember(host) { dev.agdroid.hosts.Folds.get(this@MainActivity, host) },
             onFolded = { dev.agdroid.hosts.Folds.set(this@MainActivity, host, it) },
+            panelLink = { tab ->
+                PageLink({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host)) },
+                    tab.window, claim = dev.agdroid.core.PageAttach.panelArgs(tab.window), expectPage = tab.panel.page)
+            },
+            onPanelCommand = if (acting) ({ verb, tab ->
+                perform(getString(if (verb == "close") R.string.working_panel_close else R.string.working_panel_reload),
+                    getString(R.string.action_unanswered_panel, host.name), SessionAction.panelArguments(verb, tab.window, tab.panel.page))
+            }) else null,
+            initialPanelFolded = remember(host) { dev.agdroid.hosts.PanelPrefs.folded(this@MainActivity, host) },
+            onPanelFolded = { dev.agdroid.hosts.PanelPrefs.setFolded(this@MainActivity, host, it) },
+            initialPanelTab = remember(host) { dev.agdroid.hosts.PanelPrefs.tab(this@MainActivity, host) },
+            onPanelTab = { dev.agdroid.hosts.PanelPrefs.setTab(this@MainActivity, host, it) },
         )
         if (creating) NewSessionSheet(state.windows, onPick = { action, window -> creating = false; create(action, window) }, onDismiss = { creating = false })
         renaming?.let { row ->

@@ -18,6 +18,10 @@ class PageLink(
     private val connect: () -> HostConnection,
     val session: String,
     private val retryBaseMs: Long = 1000,
+    /** Команда захвата: `page-attach` строки или `sidebar panel attach` окна ([PageAttach.panelArgs]). */
+    private val claim: String = PageAttach.args(session),
+    /** Страница панели из каталога: мак отдал другую — отказ, новая придёт своим кадром. */
+    private val expectPage: String? = null,
 ) : AutoCloseable {
     sealed interface Phase {
         data object Opening : Phase
@@ -43,7 +47,7 @@ class PageLink(
         if (closing) return
         val result = try {
             val c = synchronized(lock) { conn ?: connect().also { conn = it } }
-            c.pageAttach(session)
+            PageAttach.expect(c.pageClaim(claim), expectPage)
         } catch (e: Exception) {
             dropConnection()
             PageAttach.Result.NoAnswer

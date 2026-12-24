@@ -71,6 +71,21 @@ class PageIntegrationTest {
         asks.forEach { it.join(5000) }
     }
 
+    // панель окна захватывается под id окна; мак отдал другую страницу (панель сменилась) — не показываем чужую
+    @Test fun aPanelIsClaimedForItsWindowAndAReplacedOneIsRefused() {
+        mac.pageTokens += "T1"
+        mac.pageAttachReply = reply("T1", """{"file":{"path":"/p/panel.html"}}""")
+        val l = PageLink(::connect, "WIN-1", retryBaseMs = 50, claim = dev.agdroid.core.PageAttach.panelArgs("WIN-1"), expectPage = "P-1")
+            .also { link = it; it.start() }
+        live(l)
+        assertTrue(mac.pageAttaches.single().contains("sidebar panel attach --window '\\''WIN-1'\\'' --json"))
+        l.close()
+        val other = PageLink(::connect, "WIN-1", retryBaseMs = 50, claim = dev.agdroid.core.PageAttach.panelArgs("WIN-1"), expectPage = "P-2")
+            .also { link = it; it.start() }
+        val f = runBlocking { withTimeout(5000) { other.state.first { it is PageLink.Phase.Failed } as PageLink.Phase.Failed } }
+        assertEquals(dev.agdroid.core.PageAttach.PANEL_CHANGED, f.reason.args.single())
+    }
+
     @Test fun manyParallelFetchesAllArrive() {
         mac.pageTokens += "T1"
         mac.pageAttachReply = reply("T1", """{"file":{"path":"/p/i.html"}}""")

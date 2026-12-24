@@ -273,6 +273,12 @@
     <string name="working_flagging">Отмечаю «%1$s» флагом…</string>
     <string name="working_unflagging">Снимаю флаг с «%1$s»…</string>
     <string name="action_unanswered_flag">%1$s не ответил. Флаг мог измениться: проверьте список.</string>
+    <string name="panel_actions">Действия с панелью</string>
+    <string name="panel_close">Закрыть</string>
+    <string name="panel_gone">Панель закрыта на маке.</string>
+    <string name="working_panel_reload">Перезагружаю панель…</string>
+    <string name="working_panel_close">Закрываю панель…</string>
+    <string name="action_unanswered_panel">%1$s не ответил. Проверьте панель на маке.</string>
     <string name="working_renaming">Переименовываю «%1$s»…</string>
     <string name="working_closing">Закрываю «%1$s»…</string>
     <string name="action_not_yet">Сессия создана, но на телефоне пока недоступна.</string>

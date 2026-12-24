@@ -107,6 +107,14 @@ object PageAttach {
     /** `--accept-files` всегда: без него мак отказал бы странице, которая принимает файлы (сами файлы телефон не пускает). */
     fun args(session: String) = "session overlay page-attach --accept-files --target ${Remote.shQuote(session)} --json"
 
+    /** Страница панели окна: мак отдаёт её под id окна (`sidebar.panel.attach`). */
+    fun panelArgs(window: String) = "sidebar panel attach --window ${Remote.shQuote(window)} --json"
+
+    /** Отказ, если мак отдал не ту страницу панели, что в каталоге: новая придёт своим кадром и своим захватом. */
+    fun expect(result: Result, page: String?): Result =
+        if (page != null && result is Result.Ok && !result.page.page.equals(page, ignoreCase = true)) Result.Refused(PANEL_CHANGED, false) else result
+    const val PANEL_CHANGED = "The panel changed on the Mac"
+
     fun parse(status: Int?, stdout: String): Result {
         val last = stdout.lines().lastOrNull { it.isNotBlank() } ?: return Result.NoAnswer
         val o = runCatching { Json.parseToJsonElement(last).jsonObject }.getOrNull() ?: return Result.NoAnswer

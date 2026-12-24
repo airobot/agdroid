@@ -112,7 +112,16 @@ data class CatalogSnapshot(
     val rev: Long,
     val catalogID: String = "",
     val workspaces: List<CatalogWorkspace> = emptyList(),
+    /** Панель боковой колонки окна (agterm #1372): приходит, только если hello её просил. */
+    val panel: CatalogPanel? = null,
 )
+
+/**
+ * Панель боковой колонки окна мака (`CatalogPanel`): страница для `sidebar.panel.attach`, заголовок, высота в точках и
+ * [reload], который растёт с каждой перезагрузкой на маке. [error] — почему мак не может отдать страницу вовсе.
+ */
+@Serializable
+data class CatalogPanel(val page: String, val title: String, val height: Int, val reload: Int = 0, val error: String? = null)
 
 @Serializable
 data class CatalogWindowEntry(val id: String, val name: String)

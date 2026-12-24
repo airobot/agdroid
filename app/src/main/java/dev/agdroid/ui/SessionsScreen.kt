@@ -235,6 +235,15 @@ fun SessionsScreen(
     /** Свёрнутые окна и папки хоста: живут между запусками, как в iOS (`HostSessions.foldedWindows`). */
     initialFolded: Set<String> = emptySet(),
     onFolded: (Set<String>) -> Unit = {},
+    /** Страница панели окна мака (iOS #1372); null — дока панелей нет. */
+    panelLink: ((dev.agdroid.core.Panels.Tab) -> dev.agdroid.ssh.PageLink)? = null,
+    /** `reload`/`close` панели на маке; null — мак сейчас команд не принимает. */
+    onPanelCommand: ((String, dev.agdroid.core.Panels.Tab) -> Unit)? = null,
+    /** Док свёрнут и выбранная вкладка: живут между запусками, свои у каждого хоста, как в iOS. */
+    initialPanelFolded: Boolean = true,
+    onPanelFolded: (Boolean) -> Unit = {},
+    initialPanelTab: String? = null,
+    onPanelTab: (String?) -> Unit = {},
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -308,6 +317,25 @@ fun SessionsScreen(
                     }
                 },
             )
+        },
+        // док панелей в нижней панели: кнопка «Новая сессия» встаёт над ним, а не на нём
+        bottomBar = {
+            val tabs = if (panelLink != null && state.status is CatalogStream.Status.Live) dev.agdroid.core.Panels.tabs(state.windows) else emptyList()
+            var panelTab by remember { mutableStateOf(initialPanelTab) }
+            var panelFolded by remember { mutableStateOf(initialPanelFolded) }
+            // окна, которого мак больше не показывает, нет и среди вкладок
+            LaunchedEffect(state.windows.map { it.first.id }) {
+                if (panelTab != null && state.windows.isNotEmpty() && state.windows.none { it.first.id.equals(panelTab, ignoreCase = true) }) {
+                    panelTab = null; onPanelTab(null)
+                }
+            }
+            dev.agdroid.core.Panels.shown(tabs, panelTab, emptySet())?.let { shown ->
+                PanelDock(tabs, shown, named = state.windows.size > 1, folded = panelFolded, live = true, hidden = searching,
+                    onToggle = { panelFolded = !panelFolded; onPanelFolded(panelFolded) },
+                    onChoose = { panelTab = it; onPanelTab(it) },
+                    onCommand = onPanelCommand?.let { cmd -> { verb: String -> cmd(verb, shown) } },
+                    link = panelLink!!)
+            }
         },
         floatingActionButton = {
             if (onNewSession != null) androidx.compose.material3.ExtendedFloatingActionButton(onClick = onNewSession,

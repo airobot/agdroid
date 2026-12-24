@@ -94,6 +94,35 @@ class SessionsScreenTest {
         rule.onNodeWithTag("info:B", useUnmergedTree = true).assertDoesNotExist()
     }
 
+    // свёрнутый док панелей не захватывает страницу; развёрнутый — страницу показанной вкладки, а меню заголовка
+    // закрывает на маке именно ту панель, что показана (`--page`), а не ту, что мак мог поставить взамен
+    @Test fun aFoldedPanelDockClaimsNothingAndItsMenuActsOnTheShownPanel() {
+        fun snap(page: String) = dev.agdroid.core.CatalogSnapshot("e", 1, panel = dev.agdroid.core.CatalogPanel(page, "Деплои", 200))
+        val windows = listOf(dev.agdroid.core.MacFeed.Window("WIN-1", "Работа") to snap("P-1"), dev.agdroid.core.MacFeed.Window("WIN-2", "Дом") to snap("P-2"))
+        val claimed = mutableListOf<String>()
+        val commands = mutableListOf<Pair<String, String>>()
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                SessionsScreen("mac", CatalogStream.State(CatalogStream.Status.Live, listOf(SessionRow.Header("Релизы"), SessionRow.Item(done, "Релизы", "WIN-1", 0)),
+                    fresh = true, windows = windows), onOpen = {}, onRetry = {}, onForget = {},
+                    panelLink = { tab -> claimed += tab.panel.page; dev.agdroid.ssh.PageLink({ error("offline") }, tab.window) },
+                    onPanelCommand = { verb, tab -> commands += verb to "${tab.window}/${tab.panel.page}" })
+            }
+        }
+        rule.onNodeWithTag("panel-dock").assertExists()
+        rule.waitForIdle()
+        assertEquals(emptyList<String>(), claimed)
+        rule.onNodeWithTag("panel-fold").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("P-1"), claimed)
+        rule.onNodeWithText("Дом").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("P-1", "P-2"), claimed)
+        rule.onNodeWithTag("panel-menu").performClick()
+        rule.onNodeWithTag("panel-close").performClick()
+        assertEquals(listOf("close" to "WIN-2/P-2"), commands)
+    }
+
     @Test fun retryingShowsReasonAndButton() {
         val retries = IntArray(1)
         show(CatalogStream.State(CatalogStream.Status.Retrying(UiText.raw("timeout"))), retries = retries)

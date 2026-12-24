@@ -33,6 +33,10 @@ sealed interface SessionAction {
             listOf("session", "flag", if (session.flagged == true) "off" else "on", "--target", session.id) +
                 (window?.let { listOf("--window", it) } ?: emptyList())
 
+        /** `reload` или `close` панели окна, пока она та же страница: замену на маке телефон не тронет (iOS `panelArguments`). */
+        fun panelArguments(verb: String, window: String, page: String) =
+            listOf("sidebar", "panel", verb, "--window", window, "--page", page)
+
         fun renameArguments(id: String, window: String?) =
             listOf("session", "rename", "--target", id) + (window?.let { listOf("--window", it) } ?: emptyList())
 

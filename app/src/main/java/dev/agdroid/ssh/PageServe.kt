@@ -15,8 +15,11 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 /** Открыть page-строку на телефоне: страница с одноразовым токеном (04 §2.2). */
-fun HostConnection.pageAttach(session: String): PageAttach.Result = try {
-    val r = run(Remote.agtermctl(PageAttach.args(session)))
+fun HostConnection.pageAttach(session: String): PageAttach.Result = pageClaim(PageAttach.args(session))
+
+/** Захват страницы по разовой команде [args] (`page-attach` строки или `sidebar panel attach` окна). */
+fun HostConnection.pageClaim(args: String): PageAttach.Result = try {
+    val r = run(Remote.agtermctl(args))
     PageAttach.parse(r.status, r.stdout)
 } catch (e: Exception) {
     PageAttach.Result.NoAnswer

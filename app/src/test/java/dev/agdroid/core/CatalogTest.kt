@@ -164,6 +164,17 @@ class CatalogTest {
         assertEquals(listOf("X" to 0, "P" to 0, "C" to 1), items.map { it.session.id to it.indent })
     }
 
+    // панель окна приходит снапшотом и меняется `panel.changed` в виде, который шлёт мак (`CatalogPanel`, #1372)
+    @Test fun theWindowPanelArrivesAndChangesAsTheMacSendsIt() {
+        val snap = catalogJson.decodeFromString(CatalogSnapshot.serializer(),
+            """{"epoch":"e","rev":1,"workspaces":[],"panel":{"page":"6AC1F12D-6865-4A48-9E7D-51A055FFBBC1","title":"Deploys","height":220,"reload":0}}""")
+        assertEquals(CatalogPanel("6AC1F12D-6865-4A48-9E7D-51A055FFBBC1", "Deploys", 220, 0), snap.panel)
+        fun d(t: String) = catalogJson.decodeFromString(kotlinx.serialization.json.JsonObject.serializer(), t)
+        val reloaded = CatalogDiff.apply(snap, d("""{"epoch":"e","rev":2,"kind":"panel.changed","panel":{"page":"6AC1F12D-6865-4A48-9E7D-51A055FFBBC1","title":"Deploys","height":220,"reload":1}}"""))!!
+        assertEquals(1, reloaded.panel!!.reload)
+        assertNull(CatalogDiff.apply(reloaded, d("""{"epoch":"e","rev":4,"kind":"panel.changed"}"""))!!.panel)
+    }
+
     // строка info приходит в виде, который шлёт мак (`CatalogSessionFields.info` = `PresentationInfo`)
     @Test fun theInfoLineArrivesAsTheMacSendsIt() {
         val s = catalogJson.decodeFromString(CatalogSession.serializer(),

@@ -152,7 +152,7 @@ class FakeMac : AutoCloseable {
                             answers += input.bufferedReader().readLine()
                             write(answerReply); exit.onExit(if (answerReply.contains("\"ok\":true")) 0 else 1)
                         }
-                        command.contains("page-attach") -> { pageAttaches += command; write(pageAttachReply); exit.onExit(if (pageAttachReply.contains("\"ok\":true")) 0 else 1) }
+                        command.contains("page-attach") || command.contains("sidebar panel attach") -> { pageAttaches += command; write(pageAttachReply); exit.onExit(if (pageAttachReply.contains("\"ok\":true")) 0 else 1) }
                         command.contains("page-serve") -> pageServe()
                         command.contains("zmx present") -> present()
                         command.contains("phone redeem") -> redeem()

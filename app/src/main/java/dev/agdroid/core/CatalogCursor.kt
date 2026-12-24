@@ -91,6 +91,9 @@ class CatalogCursor {
 /** Применение одной дельты; null — вид неизвестен (например `catalog.skip`), ревизия просто сдвигается. */
 object CatalogDiff {
     fun apply(s: CatalogSnapshot, f: JsonObject): CatalogSnapshot? {
+        // панель окна заменяется целиком, null — закрыта
+        if (f.str("kind") == "panel.changed")
+            return s.copy(panel = f["panel"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.let { catalogJson.decodeFromJsonElement<CatalogPanel>(it) })
         val ws = s.workspaces
         fun session(key: String) = catalogJson.decodeFromJsonElement<CatalogSession>(f[key]!!)
         fun ids() = f["ids"]!!.jsonArray.map { it.jsonPrimitive.content }

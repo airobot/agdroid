@@ -129,7 +129,7 @@ class MacFeed {
     private fun ask(window: String): String {
         cursors[window] = CatalogCursor()
         unanswered[window] = (unanswered[window] ?: 0) + 1
-        return wrap(window, """{"hello":{"activity":true,"pageRows":true,"version":${CatalogCursor.CODEC_VERSION}},"kind":"hello"}""")
+        return wrap(window, """{"hello":{"activity":true,"pageRows":true,"panel":true,"version":${CatalogCursor.CODEC_VERSION}},"kind":"hello"}""")
     }
 
     private fun wrap(window: String, inner: String) =
