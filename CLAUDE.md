@@ -45,7 +45,8 @@ trimmed Termux terminal view. It talks to the Mac only over what agterm already 
   Before tagging, go through every line of the release's changelog section and name the test that fails if it breaks:
   a UI test for what the user does on a screen, a FakeMac test for what goes to and from the Mac, a `core/` test for a
   rule. A line with none gets its test in the same release, or a reason none fits (only looks, the system does it, needs
-  a real device); say the result when proposing the release.
+  a real device); say the result when proposing the release. A Fixed line has no such reason: it follows the fix rule
+  under Tests.
   R8 shrinks but does not rename; anything found by reflection needs a keep rule in `app/proguard-rules.pro`,
   and a release build is checked on a device (`assembleRelease -Pr8check` installs over a debug build).
 - A change to a screen the README shows (sessions, question card, settings, terminal, pages) retakes its shots in the
@@ -74,6 +75,8 @@ Slow and worthless tests are a cost. Test what a user would suffer from and noth
 - Add a test only when you can name that failure: lost or replayed input, a crossed security boundary, a break with
   an agterm version, a race or hang, input reaching the wrong layer, or a shipped bug with a non-obvious cause.
   Adding no test is a normal answer.
+- A fix for a bug a user saw comes with a test that fails without the fix: revert the fix once and watch it fail.
+  "Cannot reproduce it in a test" counts only after trying; say in the commit message what was tried.
 - Never test wording, labels, defaults, layout numbers, that a call reached a mock, or encode then decode by the same code.
 - Prefer the cheapest layer: `core/` unit tests, then the fake ssh Mac (`FakeMac`, Apache MINA) for protocol flows,
   then Robolectric for a Compose behavior. No fixed sleeps; every wait is bounded.
