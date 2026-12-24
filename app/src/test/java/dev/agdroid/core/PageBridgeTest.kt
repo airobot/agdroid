@@ -25,4 +25,11 @@ class PageBridgeTest {
         assertEquals(j("""{"id":"S","new":[1]}""") to null, PageBridge.reply("""{"ok":true,"result":{"id":"S","new":[1]}}"""))
         assertEquals(null to "no such session", PageBridge.reply("""{"ok":false,"error":"no such session"}"""))
     }
+
+    // перезагрузка без `current` — исходный файл, как у мака (`--current`) и iPhone (PanePages); навигация — куда просили
+    @Test fun anOwnReloadWithoutCurrentReloadsTheOriginal() {
+        assertEquals(PageBridge.Own.Reload(current = false), PageBridge.own(j("""{"cmd":"session.overlay.reload"}""")))
+        assertEquals(PageBridge.Own.Reload(current = true), PageBridge.own(j("""{"cmd":"session.overlay.reload","args":{"current":true}}""")))
+        assertEquals(PageBridge.Own.Navigate("back"), PageBridge.own(j("""{"cmd":"session.overlay.navigate","args":{"to":"back"}}""")))
+    }
 }

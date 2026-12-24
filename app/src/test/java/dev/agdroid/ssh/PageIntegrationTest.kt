@@ -147,4 +147,22 @@ class PageIntegrationTest {
         val l = start()
         runBlocking { withTimeout(5000) { l.state.first { it is PageLink.Phase.Reconnecting && it.page != null } } }
     }
+
+    // мак не ответил: телефон отменяет запрос, чтобы мак не держал файл, и место запроса освобождается для следующих
+    @Test fun anUnansweredFileRequestIsCancelledAndFreesItsSlot() {
+        mac.pageTokens += "T1"
+        mac.pageAttachReply = reply("T1", """{"file":{"path":"/p/i.html"}}""")
+        mac.pageFiles["/p/i.html"] = "text/html" to "ok".toByteArray()
+        mac.pageSilent += "/p/slow.bin"
+        val l = start()
+        live(l)
+        repeat(PageServeClient.MAX_IN_FLIGHT + 1) {
+            try { l.fetch("/p/slow.bin", timeoutMs = 100); fail() } catch (e: PageServeClient.Failed) { assertEquals("timeout", e.message) }
+        }
+        assertEquals("ok", l.fetch("/p/i.html", timeoutMs = 3000).body.toString(Charsets.UTF_8))
+        val asked = mac.pageRequests.filter { it.contains("slow.bin") }.map { Regex("\"id\":(\\d+)").find(it)!!.groupValues[1] }
+        val until = System.currentTimeMillis() + 3000
+        while (mac.pageRequests.count { it.contains("\"cancel\"") } < asked.size && System.currentTimeMillis() < until) Thread.sleep(20)
+        assertEquals(asked.toSet(), mac.pageRequests.filter { it.contains("\"cancel\"") }.map { Regex("\"id\":(\\d+)").find(it)!!.groupValues[1] }.toSet())
+    }
 }

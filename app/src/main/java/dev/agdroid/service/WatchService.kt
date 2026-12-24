@@ -28,6 +28,9 @@ class WatchService : Service() {
 
     private val watches = mutableMapOf<String, HostWatch>()
     private var watchingAway: Boolean? = null
+    /** Маки, за которыми следим: весь [Host], а не адрес — новый ключ мака или имя в уведомлениях тоже пересобирают слежение. */
+    internal var watched: Set<Host> = emptySet()
+        private set
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -38,8 +41,9 @@ class WatchService : Service() {
         // для E2E в отладочной сборке: считать мак свободным, чтобы уведомление пришло без блокировки экрана
         val assumeAway = dev.agdroid.BuildConfig.DEBUG && intent?.getBooleanExtra(EXTRA_ASSUME_AWAY, false) == true
         // пересоздаём при смене маков и при смене режима: иначе отладочное «мак свободен» пережило бы обычный запуск
-        if (assumeAway != watchingAway || watches.keys != hosts.map { key(it) }.toSet()) {
+        if (assumeAway != watchingAway || hosts.toSet() != watched) {
             watchingAway = assumeAway
+            watched = hosts.toSet()
             watches.values.forEach { it.stop() }
             watches.clear()
             hosts.forEach { h ->
@@ -122,6 +126,12 @@ class WatchService : Service() {
         fun setEnabled(c: Context, on: Boolean) {
             c.getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("on", on).apply()
             if (on) start(c) else c.stopService(Intent(c, WatchService::class.java))
+        }
+
+        /** Список маков сменился (сопряжение, «Забыть», имя): служба читает его только при запуске. */
+        fun sync(c: Context) {
+            if (!enabled(c)) return
+            if (HostStore(c).all().isEmpty()) c.stopService(Intent(c, WatchService::class.java)) else start(c)
         }
 
         fun start(c: Context, assumeAway: Boolean = false) {

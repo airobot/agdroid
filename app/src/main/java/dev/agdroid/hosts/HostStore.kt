@@ -31,7 +31,7 @@ interface HostRegistry {
     fun remove(host: Host)
 }
 
-class HostStore(context: Context) : HostRegistry {
+class HostStore(private val context: Context) : HostRegistry {
     private val prefs = context.getSharedPreferences("hosts", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -43,10 +43,12 @@ class HostStore(context: Context) : HostRegistry {
         val at = all.indexOfFirst { it.address.equals(host.address, true) && it.port == host.port && it.user == host.user }
         val next = if (at < 0) all + host else all.toMutableList().also { it[at] = host }
         prefs.edit().putString("hosts", json.encodeToString(next)).apply()
+        dev.agdroid.service.WatchService.sync(context)
     }
 
     override fun remove(host: Host) {
         prefs.edit().putString("hosts", json.encodeToString(all() - host)).apply()
+        dev.agdroid.service.WatchService.sync(context)
     }
 }
 

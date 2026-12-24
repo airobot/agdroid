@@ -27,34 +27,35 @@ class BootReceiverTest {
 
     private fun receive(action: String) = BootReceiver().onReceive(c, Intent(action))
     private fun enable() = c.getSharedPreferences("watch", Context.MODE_PRIVATE).edit().putBoolean("on", true).commit()
+    private fun receive(action: String, drain: Boolean) { if (drain) while (app.nextStartedService != null) Unit; receive(action) }
 
     @Test fun startsAfterBootWhenEnabled() {
         enable(); HostStore(c).save(HOST)
-        receive(Intent.ACTION_BOOT_COMPLETED)
+        receive(Intent.ACTION_BOOT_COMPLETED, drain = true)
         assertEquals(WatchService::class.java.name, app.nextStartedService?.component?.className)
     }
 
     @Test fun startsAfterUpdate() {
         enable(); HostStore(c).save(HOST)
-        receive(Intent.ACTION_MY_PACKAGE_REPLACED)
+        receive(Intent.ACTION_MY_PACKAGE_REPLACED, drain = true)
         assertEquals(WatchService::class.java.name, app.nextStartedService?.component?.className)
     }
 
     @Test fun staysOffWhenDisabled() {
         HostStore(c).save(HOST)
-        receive(Intent.ACTION_BOOT_COMPLETED)
+        receive(Intent.ACTION_BOOT_COMPLETED, drain = true)
         assertNull(app.nextStartedService)
     }
 
     @Test fun staysOffWithoutHosts() {
         enable()
-        receive(Intent.ACTION_BOOT_COMPLETED)
+        receive(Intent.ACTION_BOOT_COMPLETED, drain = true)
         assertNull(app.nextStartedService)
     }
 
     @Test fun ignoresOtherBroadcasts() {
         enable(); HostStore(c).save(HOST)
-        receive(Intent.ACTION_SCREEN_ON)
+        receive(Intent.ACTION_SCREEN_ON, drain = true)
         assertNull(app.nextStartedService)
     }
 

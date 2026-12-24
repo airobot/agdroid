@@ -85,6 +85,8 @@ class FakeMac : AutoCloseable {
     @Volatile var pageAttachReply = ""
     val pageAttaches = CopyOnWriteArrayList<String>()
     val pageFiles = java.util.concurrent.ConcurrentHashMap<String, Pair<String, ByteArray>>()
+    /** Пути, на которые мак не отвечает вовсе: телефон должен отменить запрос сам. */
+    val pageSilent: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     /** Лог страницы для `log.tail`: байты и смещение хвоста; отпечаток — размер файла. null — файла нет. */
     @Volatile var pageLog: Pair<Long, ByteArray>? = null
     val pageTokens = CopyOnWriteArrayList<String>()
@@ -226,6 +228,7 @@ class FakeMac : AutoCloseable {
                     continue
                 }
                 val path = Regex("\"path\":\"([^\"]+)\"").find(line)?.groupValues?.get(1) ?: continue
+                if (path in pageSilent) continue
                 val file = pageFiles[path]
                 if (file == null) { write("""{"error":"file is outside the page's folder","id":$id,"kind":"failure"}"""); continue }
                 write("""{"id":$id,"kind":"head","mimeType":"${file.first}"}""")

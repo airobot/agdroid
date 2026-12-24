@@ -10,6 +10,11 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 - The system Back over a page goes back in the page's own history first and leaves the page only when there is none, with the matching predictive back preview; a sidebar panel's page never takes Back from the list (as on the iPhone).
 
+### Fixed
+
+- Background notifications follow the Macs you pair, forget or rename right away: a newly paired Mac was silent and a forgotten one kept notifying until the app restarted.
+- A page's own reload request without `current` reloads the file or address the page was opened with, as on the Mac and the iPhone, not the page shown now.
+
 ## [0.10.0] - 2026-12-24
 
 ### Added

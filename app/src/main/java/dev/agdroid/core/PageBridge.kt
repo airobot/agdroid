@@ -31,7 +31,7 @@ object PageBridge {
     }
 
     sealed interface Own {
-        /** [current] — текущий адрес страницы; иначе тот, с которым её открыли (`--original`). */
+        /** [current] — текущий адрес страницы; без него — тот, с которым её открыли, как у мака (`--current`) и iPhone. */
         data class Reload(val current: Boolean) : Own
         data class Navigate(val to: String?) : Own
     }
@@ -39,7 +39,7 @@ object PageBridge {
     fun own(body: JsonObject): Own {
         val args = body["args"] as? JsonObject
         return if ((body["cmd"] as? JsonPrimitive)?.content == "session.overlay.reload")
-            Own.Reload((args?.get("current") as? JsonPrimitive)?.booleanOrNull ?: true)
+            Own.Reload((args?.get("current") as? JsonPrimitive)?.booleanOrNull == true)
         else Own.Navigate((args?.get("to") as? JsonPrimitive)?.contentOrNull)
     }
 
