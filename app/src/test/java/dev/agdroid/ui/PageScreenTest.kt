@@ -146,4 +146,50 @@ class PageScreenTest {
         }
         assertEquals(listOf(true), bars)
     }
+
+    // системное «назад» над страницей с историей листает её, а не уходит к списку (iOS #1399); пустая история
+    // и страница панели «назад» не берут: у панели оно ушло бы невидимой странице под списком
+    @Test fun backGoesBackInAPageWithHistory() {
+        var left = 0
+        var root: android.view.View? = null
+        var dispatcher: androidx.activity.OnBackPressedDispatcher? = null
+        val page = dev.agdroid.core.PresentationPage("P", "T", "report.html", dev.agdroid.core.PageSource.Url("https://example.com/"))
+        rule.setContent {
+            root = androidx.compose.ui.platform.LocalView.current
+            dispatcher = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            androidx.activity.compose.BackHandler { left++ }
+            MaterialTheme(colorScheme = darkColorScheme()) { PageWeb(page, { error("no fetch") }, takesBack = true) }
+        }
+        fun find(v: android.view.View): android.webkit.WebView? = v as? android.webkit.WebView
+            ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+        rule.waitForIdle()
+        val w = find(root!!.rootView)!!
+        val shadow = org.robolectric.Shadows.shadowOf(w)
+        rule.runOnIdle { dispatcher!!.onBackPressed() }
+        assertEquals("без истории «назад» уходит со страницы", 1, left)
+        rule.runOnIdle { shadow.setCanGoBack(true); shadow.webViewClient.doUpdateVisitedHistory(w, "https://example.com/#card", false) }
+        rule.runOnIdle { dispatcher!!.onBackPressed() }
+        assertEquals("с историей — листает её", 1 to 1, left to shadow.goBackInvocations)
+    }
+
+    @Test fun aPanelPageLeavesBackToTheList() {
+        var left = 0
+        var root: android.view.View? = null
+        var dispatcher: androidx.activity.OnBackPressedDispatcher? = null
+        val page = dev.agdroid.core.PresentationPage("P", "T", "report.html", dev.agdroid.core.PageSource.Url("https://example.com/"))
+        rule.setContent {
+            root = androidx.compose.ui.platform.LocalView.current
+            dispatcher = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+            androidx.activity.compose.BackHandler { left++ }
+            MaterialTheme(colorScheme = darkColorScheme()) { PageWeb(page, { error("no fetch") }, takesBack = false) }
+        }
+        fun find(v: android.view.View): android.webkit.WebView? = v as? android.webkit.WebView
+            ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+        rule.waitForIdle()
+        val w = find(root!!.rootView)!!
+        val shadow = org.robolectric.Shadows.shadowOf(w)
+        rule.runOnIdle { shadow.setCanGoBack(true); shadow.webViewClient.doUpdateVisitedHistory(w, "https://example.com/#card", false) }
+        rule.runOnIdle { dispatcher!!.onBackPressed() }
+        assertEquals(1 to 0, left to shadow.goBackInvocations)
+    }
 }

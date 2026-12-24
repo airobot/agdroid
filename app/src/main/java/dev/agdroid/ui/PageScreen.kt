@@ -274,6 +274,8 @@ fun PageWeb(
     /** Прятать ли панели вокруг страницы ([dev.agdroid.core.ScrollBars]): по прокрутке, у картинки — по нажатию. */
     onBars: ((Boolean) -> Unit)? = null,
     barsHidden: Boolean = false,
+    /** Системное «назад» сначала листает историю страницы (iOS #1399); у страницы панели и скрытой — нет: список и терминал над ней. */
+    takesBack: Boolean = true,
 ) {
     if (page.source is PageSource.Pdf) return PdfPages(page.source.path, fetch, modifier, onLoad)
     if (page.source is PageSource.Text) {
@@ -288,6 +290,8 @@ fun PageWeb(
     var outside by remember { mutableStateOf<Uri?>(null) }
     var canBack by remember { mutableStateOf(false) }
     var canForward by remember { mutableStateOf(false) }
+    // включён только пока есть куда листать: иначе predictive back показал бы уход со страницы, а не случилось бы ничего
+    androidx.activity.compose.BackHandler(enabled = takesBack && canBack) { web?.goBack() }
     val origin = PageOrigin.host(page.page)
     val firstHost = (page.source as? PageSource.Url)?.let { Uri.parse(it.url).host }
     val assets = remember { { name: String -> ctx.assets.open(name).bufferedReader().use { it.readText() } } }
@@ -407,6 +411,10 @@ fun PageWeb(
                         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                             loading = true; error = null
                             onLoad(WebLoad("loading", canGoBack = view.canGoBack(), canGoForward = view.canGoForward()), address(url))
+                        }
+                        // и pushState одностраничного приложения: страница со списком и карточкой не перезагружается
+                        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                            canBack = view.canGoBack(); canForward = view.canGoForward()
                         }
                         override fun onPageFinished(view: WebView, url: String?) {
                             loading = false; canBack = view.canGoBack(); canForward = view.canGoForward()
