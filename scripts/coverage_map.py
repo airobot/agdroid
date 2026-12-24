@@ -20,6 +20,7 @@ OUT = APP / "build" / "coverage-map"
 JACOCO = APP / "build/reports/coverage/test/debug/report.xml"
 RESULTS = APP / "build/test-results/testDebugUnitTest"
 E2E = APP / "src/androidTest/java/dev/agdroid/e2e"
+DEVICE = APP / "src/androidTest/java/dev/agdroid/device"
 
 # Экран: снимки, файлы (путь от dev/agdroid), функции MainActivity, тесты («Класс» или «Класс.метод»).
 SCREENS = [
@@ -39,7 +40,7 @@ SCREENS = [
          files=["ui/SessionsScreen.kt", "ui/SessionActionsUi.kt", "ui/StatusMark.kt", "ui/Grouped.kt", "core/SessionList.kt",
                 "core/Snooze.kt", "core/SessionActions.kt", "core/CatalogModel.kt", "core/CatalogCursor.kt", "ssh/CatalogStream.kt", "ssh/CatalogHub.kt"],
          main=["HostDetailScreen"],
-         tests=["SessionsScreenTest", "CloseDialogTest", "SessionActionsTest", "CatalogTest", "CatalogHubTest"] + [f"HostIntegrationTest.{t}" for t in (
+         tests=["SessionsScreenTest", "NewSessionSheetTest", "CloseDialogTest", "SessionActionsTest", "CatalogTest", "CatalogHubTest"] + [f"HostIntegrationTest.{t}" for t in (
              "streamShowsSessionsAndAnswersPings", "blockedSessionMovesToTop", "changedHostKeyStopsTheStreamWithThePresentedKey",
              "reconnectsAfterChannelClosed", "silenceReopensStream", "oldAgtermIsRefused", "aNonLatinNameReachesTheMacIntact")],
          e2e=["SessionsE2ETest"]),
@@ -63,7 +64,7 @@ SCREENS = [
          files=["ui/PageScreen.kt", "ui/TextPage.kt", "ui/PageProfiles.kt", "core/Pages.kt", "core/MarkdownPage.kt", "core/DiffPage.kt",
                 "core/TextPage.kt", "core/ForwardedPage.kt", "ssh/PageServe.kt", "ssh/PageLink.kt", "ssh/PhoneForward.kt"],
          main=[], tests=["PageScreenTest", "TextToolsTest", "PagesTest", "MarkdownPageTest", "DiffPageTest", "TextPageTest", "ForwardedPageTest",
-                          "PageIntegrationTest", "PhoneForwardTest"], e2e=["PagesE2ETest"]),
+                          "PageIntegrationTest", "PhoneForwardTest"], e2e=["PagesE2ETest", "PageProfilesTest"]),
     dict(id="settings", name="Настройки", what="Уведомления, тема, язык, безопасность, экран, терминал",
          shots=["docs/readme/settings-light.png"], files=["ui/SettingsScreen.kt", "ui/Theme.kt"], main=[],
          tests=["SettingsScreenTest", "LocalizationTest"], e2e=[]),
@@ -74,7 +75,7 @@ SCREENS = [
          shots=["build/coverage-map/shots/welcome.png"], files=["ui/Welcome.kt"], main=[], tests=["WelcomeTest", "HostsJourneyTest.aFirstLaunchLeadsToAddingAHostAndBack"], e2e=[]),
     dict(id="lock", name="Замок и подтверждение", what="Вход по отпечатку, окно отпечатка или PIN перед подключением",
          shots=["build/coverage-map/shots/lock.png"], files=["ui/AppLock.kt", "core/LockRule.kt", "ssh/PresenceGate.kt", "ssh/DeviceKey.kt"],
-         main=["unlock", "askPresence"], tests=["LockRuleTest", "PresenceGateTest", "AppLockTest"], e2e=[]),
+         main=["unlock", "askPresence"], tests=["LockRuleTest", "PresenceGateTest", "AppLockTest"], e2e=["DeviceKeyTest"]),
     dict(id="notify", name="Уведомления в фоне", what="Служба наблюдения: агент ждёт, вопрос, мак свободен",
          shots=[], files=["service/WatchService.kt", "service/BootReceiver.kt", "core/AlertRules.kt", "core/MacFeed.kt", "ssh/HostWatch.kt"],
          main=[], tests=["AlertRulesTest", "BootReceiverTest", "WatchNotificationsTest", "HostIntegrationTest.watchAlertsOnlyWhenMacIsFree"], e2e=["NotificationE2ETest"]),
@@ -84,7 +85,7 @@ LEVELS = [
     ("unit", "Юнит", "Чистая логика: core/, разбор кадров, правила"),
     ("integ", "Интеграция", "Против подставного мака по ssh (FakeMac, Apache MINA)"),
     ("ui", "UI (Robolectric)", "Экраны Compose и виджет терминала в JVM"),
-    ("e2e", "E2E на телефоне", "Настоящий телефон и мак с agterm, scripts/e2e.sh, вручную"),
+    ("e2e", "На устройстве", "E2E против мака с agterm (scripts/e2e.sh) и Keystore с WebView без мака (am instrument), вручную"),
 ]
 
 
@@ -154,7 +155,7 @@ def load_results():
 
 def load_e2e():
     out = {}
-    for f in sorted(E2E.glob("*.kt")):
+    for f in sorted([*E2E.glob("*.kt"), *DEVICE.glob("*.kt")]):
         for name in re.findall(r"@Test\s+fun\s+(\w+)", f.read_text()):
             out[f"{f.stem}.{name}"] = dict(cls=f.stem, name=name)
     return out
@@ -294,7 +295,7 @@ code{{font:12px ui-monospace,Menlo,monospace}}a{{color:inherit}}.matrix a{{text-
         w(f'<div class="kpi"><span>{e(label)}</span><b>{level_counts[lv]}</b><span>{e(desc)} · {t}</span></div>')
     w(f'</div><div class="note">Прогон JVM-тестов: <span class="pass">{passed} прошли</span>'
       + (f', <span class="fail">{failed} упали</span>' if failed else "")
-      + '. Покрытие считает только JVM-тесты (юнит, интеграция, Robolectric). E2E идут на телефоне против мака, в покрытие не входят: '
+      + '. Покрытие считает только JVM-тесты (юнит, интеграция, Robolectric). Тесты на устройстве (E2E против мака, Keystore и WebView) в покрытие не входят: '
         'на карте они показаны отдельным уровнем. Модуль <code>terminal/</code> (Termux) JaCoCo не меряет, его тесты учтены в счётчиках.</div></section>')
 
     w('<section id="screens"><h2>Экраны</h2><div class="legend">0%<span class="grad"></span>100% · оттенок снимка и значок — доля строк экрана под тестами</div><div class="screens">')
@@ -372,7 +373,7 @@ code{{font:12px ui-monospace,Menlo,monospace}}a{{color:inherit}}.matrix a{{text-
           f'<td class="{"fail" if bad else "pass"}">{"упало " + str(bad) if bad else "прошли"}</td></tr>')
     for cls in sorted({v["cls"] for v in e2e.values()}):
         names = "".join(f"<li>{e(words(v['name']))}</li>" for v in e2e.values() if v["cls"] == cls)
-        w(f'<tr><td>E2E на телефоне</td><td><details><summary><code>e2e/{e(cls)}</code></summary><ul>{names}</ul></details></td>'
+        w(f'<tr><td>На устройстве</td><td><details><summary><code>{"device" if (DEVICE / f"{cls}.kt").exists() else "e2e"}/{e(cls)}</code></summary><ul>{names}</ul></details></td>'
           f'<td class="num">{names.count("<li>")}</td><td class="num">—</td><td class="skip">scripts/e2e.sh, вручную</td></tr>')
     w("</table></section></body></html>")
 

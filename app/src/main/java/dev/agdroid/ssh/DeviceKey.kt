@@ -49,9 +49,11 @@ object DeviceKey {
     }
 
     /** Создаёт ключ, если его ещё нет. Без блокировки экрана Android такой ключ не создаёт: [NoScreenLock]. */
-    fun ensure(): String {
-        if (exists()) return "есть"
-        fun spec(strongBox: Boolean) = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
+    fun ensure(): String = if (exists()) "есть" else generate(ALIAS)
+
+    /** Создаёт ключ под [alias]; отдельное имя нужно тестам на устройстве, чтобы не тронуть ключ сопряжения. */
+    internal fun generate(alias: String): String {
+        fun spec(strongBox: Boolean) = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
             .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
             .setDigests(KeyProperties.DIGEST_SHA256)
             .setIsStrongBoxBacked(strongBox)

@@ -33,8 +33,12 @@ trimmed Termux terminal view. It talks to the Mac only over what agterm already 
   `org.gradle.java.installations.paths` in `~/.gradle/gradle.properties`, never in the repository.
 - The gate for every code change: `./gradlew :app:testDebugUnitTest`, run once at the end, never narrowed to what changed.
   `scripts/install-hooks.sh` makes it a pre-commit check; CI runs the same tests and `assembleDebug`.
-- `scripts/e2e.sh` and `app/src/androidTest` need a device and a real Mac running agterm. They are not in the gate or CI;
+- `scripts/e2e.sh` and `app/src/androidTest/.../e2e` need a device and a real Mac running agterm. They are not in the gate or CI;
   run the ones covering the change when it touches connection, terminal or page behavior, and only after asking.
+- `app/src/androidTest/.../device` checks what only a device has (Keystore, WebView profiles) without a Mac: a device or
+  emulator with a screen lock, unlocked within 5 minutes. Run it with `am instrument -e package dev.agdroid.device`
+  when `ssh/DeviceKey.kt` or `ui/PageProfiles.kt` changes. Never through `connectedAndroidTest` on a paired device:
+  Gradle uninstalls the app afterwards and the pairing goes with it.
 - A change a user would notice gets a line under `## [Unreleased]` in `CHANGELOG.md` and the same line in Russian in
   `CHANGELOG.ru.md`, written for users: the release carries both, the app shows the one in its language.
 - Releases: in both changelogs rename `[Unreleased]` to `[X.Y.Z] - date` and open a new empty one, bump `versionCode` and `versionName` in
