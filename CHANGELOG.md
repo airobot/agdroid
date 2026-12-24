@@ -6,6 +6,8 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-24
+
 ### Added
 
 - Settings → Screen: "Only flagged in Needs you". While the list shows flagged sessions, Needs you keeps only flagged ones too, and the filter says how many it hides (as on the iPhone).
