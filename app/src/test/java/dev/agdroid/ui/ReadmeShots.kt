@@ -52,7 +52,8 @@ class ReadmeShots {
         SessionRow.Item(s("B", "Fix flaky login test", "blocked", "waiting for permission", 300), "Web", "W", 0),
         SessionRow.Header("Backend"),
         SessionRow.Item(s("A", "api: pagination", "blocked", "asks how to ship the change", 40, question), "Backend", "W", 0),
-        SessionRow.Item(s("C", "Migrate to Postgres 17", "active", "running migrations", 90), "Backend", "W", 0),
+        SessionRow.Item(s("C", "Migrate to Postgres 17", "active", "running migrations", 90)
+            .copy(info = dev.agdroid.core.CatalogInfo("""^[**12/40**](color: "blue") tables · ETA 6 min""", markdown = true)), "Backend", "W", 0),
         SessionRow.Item(s("D", "tests", "active", null, 20), "Backend", "W", 1),
         SessionRow.Item(s("E", "Release notes 2.4", "completed", null, 1800), "Backend", "W", 0),
         SessionRow.Header("Web"),

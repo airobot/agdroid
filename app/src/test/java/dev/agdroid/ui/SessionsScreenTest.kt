@@ -79,6 +79,21 @@ class SessionsScreenTest {
         rule.onNodeWithTag("row-other-size").assertDoesNotExist()
     }
 
+    // истёкшую строку info мак очищает сам, а из устаревшего каталога очистка не дойдёт: тогда строку не показываем
+    @Test fun theInfoLineHidesWhileTheListIsOutOfDate() {
+        val info = done.copy(info = dev.agdroid.core.CatalogInfo("деплой идёт"))
+        val rows = listOf(SessionRow.Header("Релизы"), SessionRow.Item(info, "Релизы", "W", 0))
+        var fresh by androidx.compose.runtime.mutableStateOf(true)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                SessionsScreen("mac", CatalogStream.State(CatalogStream.Status.Live, rows, fresh = fresh), onOpen = {}, onRetry = {}, onForget = {})
+            }
+        }
+        rule.onNodeWithTag("info:B", useUnmergedTree = true).assertExists()
+        fresh = false
+        rule.onNodeWithTag("info:B", useUnmergedTree = true).assertDoesNotExist()
+    }
+
     @Test fun retryingShowsReasonAndButton() {
         val retries = IntArray(1)
         show(CatalogStream.State(CatalogStream.Status.Retrying(UiText.raw("timeout"))), retries = retries)
@@ -165,6 +180,19 @@ class SessionsScreenTest {
         // вопрос в «Ждут вас» не прячется фильтром; в папке — только отмеченный компаньон, отдельно и с именем родителя
         assertEquals(listOf(rows[0], rows[1], rows[2], SessionRow.Item(companion, "QA", "W", 0, parentName = "Сервер", companionOf = "Сервер")),
             visibleRows(rows, "", emptySet(), flagged = true))
+    }
+
+    // с настройкой «Ждут вас» сужается до отмеченных, но ждущая сессия не пропадает молча: фильтр считает скрытые
+    @Test fun onlyFlaggedInNeedsYouHidesTheOthersAndCountsThem() {
+        val flaggedBlocked = blocked.copy(id = "B2", name = "релиз", flagged = true)
+        val rows = listOf(
+            SessionRow.Header("", SessionRow.Kind.NEEDS_YOU), SessionRow.Item(blocked, "QA", "W", 0), SessionRow.Item(flaggedBlocked, "QA", "W", 0),
+            SessionRow.Header("QA"), SessionRow.Item(blocked, "QA", "W", 0), SessionRow.Item(flaggedBlocked, "QA", "W", 0),
+        )
+        assertEquals(listOf(rows[0], rows[2], rows[3], rows[5]), visibleRows(rows, "", emptySet(), flagged = true, flaggedNeedsYou = true))
+        assertEquals(1, hiddenFromNeedsYou(rows))
+        // без фильтра по флагу настройка ничего не прячет
+        assertEquals(rows, visibleRows(rows, "", emptySet(), flagged = false, flaggedNeedsYou = true))
     }
 
     @Test fun groupsAreRunsOfSessions() {

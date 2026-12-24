@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -99,6 +100,14 @@ fun SettingsScreen(onBack: () -> Unit, notifications: @Composable () -> Unit = {
                 headlineContent = { Text(stringResource(R.string.keep_awake)) },
                 supportingContent = { Text(stringResource(R.string.keep_awake_sub)) },
                 trailingContent = { androidx.compose.material3.Switch(awake, { Appearance.setKeepAwake(ctx, it) }) })
+            // iOS SettingsView, раздел Session list: что показывает список сессий
+            var flaggedNeedsYou by remember { mutableStateOf(SessionsShown.flaggedNeedsYou(ctx)) }
+            ListItem(modifier = Modifier.clickable { flaggedNeedsYou = !flaggedNeedsYou; SessionsShown.setFlaggedNeedsYou(ctx, flaggedNeedsYou) }
+                .testTag("flagged-needs-you"),
+                leadingContent = { Icon(Icons.Outlined.Flag, null) },
+                headlineContent = { Text(stringResource(R.string.flagged_needs_you)) },
+                supportingContent = { Text(stringResource(R.string.flagged_needs_you_sub)) },
+                trailingContent = { androidx.compose.material3.Switch(flaggedNeedsYou, { flaggedNeedsYou = it; SessionsShown.setFlaggedNeedsYou(ctx, it) }) })
             // iOS SettingsView (#1268): тот же размер, что меняет щипок, 8–20 с шагом 1 и сброс к 11
             SectionTitle(stringResource(R.string.settings_terminal))
             var size by remember { mutableStateOf(storedFontSize(ctx)) }

@@ -187,6 +187,9 @@
     <string name="flagged">Отмечена флагом</string>
     <string name="filter_flagged">Отмеченные флагом</string>
     <string name="filter_flagged_none">Нет отмеченных флагом сессий.</string>
+    <plurals name="filter_flagged_hidden"><item quantity="one">%d скрыта из «Ждут вас»</item><item quantity="few">%d скрыты из «Ждут вас»</item><item quantity="many">%d скрыто из «Ждут вас»</item><item quantity="other">%d скрыто из «Ждут вас»</item></plurals>
+    <string name="flagged_needs_you">Только отмеченные в «Ждут вас»</string>
+    <string name="flagged_needs_you_sub">Когда список отфильтрован по флагу, в «Ждут вас» остаются только отмеченные, а фильтр пишет, сколько скрыто.</string>
     <string name="filter_nothing">Ничего: %1$s</string>
     <string name="page_loopback">Эта страница на localhost мака: открывается только там</string>
     <string name="page_unsupported">Такую страницу телефон пока показать не может (%1$s). Откройте её на маке.</string>

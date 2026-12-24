@@ -188,6 +188,9 @@
     <string name="flagged">Flagged</string>
     <string name="filter_flagged">Flagged sessions</string>
     <string name="filter_flagged_none">No flagged sessions.</string>
+    <plurals name="filter_flagged_hidden"><item quantity="one">%d hidden from Needs you</item><item quantity="other">%d hidden from Needs you</item></plurals>
+    <string name="flagged_needs_you">Only flagged in Needs you</string>
+    <string name="flagged_needs_you_sub">While the list shows flagged sessions, Needs you leaves out the others, and the filter says how many it hides.</string>
     <string name="filter_nothing">Nothing: %1$s</string>
     <string name="page_loopback">This page is on the Mac\'s localhost: it opens only there</string>
     <string name="page_unsupported">The phone cannot show this kind of page yet (%1$s). Open it on the Mac.</string>

@@ -164,6 +164,13 @@ class CatalogTest {
         assertEquals(listOf("X" to 0, "P" to 0, "C" to 1), items.map { it.session.id to it.indent })
     }
 
+    // строка info приходит в виде, который шлёт мак (`CatalogSessionFields.info` = `PresentationInfo`)
+    @Test fun theInfoLineArrivesAsTheMacSendsIt() {
+        val s = catalogJson.decodeFromString(CatalogSession.serializer(),
+            """{"id":"S","name":"api","info":{"source":"^[ok](color: \"green\")","markdown":true,"hideAfter":0}}""")
+        assertEquals(listOf(SessionInfo.Span("ok", color = "green")), SessionInfo.spans(s.info!!))
+    }
+
     // усыплённая с вопросом не будит телефон и не стоит в «Ждут вас»; показанный маком эпизод будит; срок вышел — snooze нет
     @Test fun snoozeHoldsWaitingSessionsOutOfAlerts() {
         fun j(t: String) = catalogJson.decodeFromString(CatalogSession.serializer(), t)

@@ -68,6 +68,8 @@ data class CatalogSession(
     val context: String? = null,
     val status: CatalogStatus? = null,
     val statusSince: Double? = null,
+    /** Строка `agtermctl session info` (iOS #1378); старый мак её не шлёт, истёкшую мак очищает сам. */
+    val info: CatalogInfo? = null,
     val question: CatalogQuestion? = null,
     val panes: List<CatalogPane> = emptyList(),
     val snooze: CatalogSnooze? = null,
