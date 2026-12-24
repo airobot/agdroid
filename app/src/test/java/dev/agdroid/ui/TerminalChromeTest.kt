@@ -194,6 +194,30 @@ class TerminalChromeTest {
         assertEquals(term, rule.onNodeWithTag("page").getBoundsInRoot())
     }
 
+    // Яндекс Клавиатура досылает подчёркнутое слово уже после «Отправить»: отправленное не возвращается черновиком
+    @Test fun aWordTheKeyboardCommitsAfterSendDoesNotComeBackAsADraft() {
+        val compose = ComposeState()
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                TerminalChrome("agdroid-test", PaneController.Phase.Live, false, onTakeBack = {}, onKey = { keys += it }, onCtrl = {},
+                    onCompose = { t, send -> composed += t to send }, compose = compose) { Box(it.testTag("term")) }
+            }
+        }
+        rule.onNodeWithContentDescription("Текст").performClick()
+        rule.onNodeWithTag("compose-field").performTextInput("миграцию не")
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithTag("compose-send").performClick()
+        // поле ещё не ушло с экрана, а клавиатура уже дописывает слово
+        rule.onNodeWithTag("compose-field").performTextInput(" катим")
+        rule.mainClock.autoAdvance = true
+        rule.onNodeWithTag("compose-field").assertDoesNotExist()
+        assertEquals(listOf("миграцию не" to true), composed)
+        assertEquals("", compose.text)
+        rule.onNodeWithContentDescription("Текст").performClick()
+        rule.onNodeWithTag("compose-field").assert(androidx.compose.ui.test.SemanticsMatcher.expectValue(
+            androidx.compose.ui.semantics.SemanticsProperties.EditableText, androidx.compose.ui.text.AnnotatedString("")))
+    }
+
     @Test fun arrowsAreTappable() {
         show(PaneController.Phase.Live)
         rule.onNodeWithContentDescription("Вверх").performClick()
