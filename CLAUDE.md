@@ -29,6 +29,8 @@ trimmed Termux terminal view. It talks to the Mac only over what agterm already 
 
 ## Toolchain and gates
 
+- minSdk stays 29 (Android 10, about 94% of devices in late 2026). Raise it only when a feature needs a system API
+  that the minimum lacks and a fallback would cost more than the devices lost: name the API and the share lost, and ask first.
 - Android SDK platform 37, Java 21 for the JVM tests (Robolectric). If Gradle does not find Java 21, set
   `org.gradle.java.installations.paths` in `~/.gradle/gradle.properties`, never in the repository.
 - The gate for every code change: `./gradlew :app:testDebugUnitTest`, run once at the end, never narrowed to what changed.
