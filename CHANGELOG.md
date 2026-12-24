@@ -10,6 +10,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 - Settings → Screen: "Only flagged in Needs you". While the list shows flagged sessions, Needs you keeps only flagged ones too, and the filter says how many it hides (as on the iPhone).
 - The session list shows the line a session sets with `agtermctl session info`, with its markdown and colors, under its context line (as on the iPhone; needs an agterm newer than 0.48.0).
+- Buttons and forms on HTML pages a session shows (`data-agterm`, and `agterm.request` on a page with scripts) now work on the phone: they act on the Mac as on the iPhone. A page shown without scripts still runs none of its own.
 
 ## [0.9.0] - 2026-12-23
 

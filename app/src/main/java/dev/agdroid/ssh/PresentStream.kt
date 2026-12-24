@@ -353,6 +353,10 @@ class PanePages(private val connect: () -> HostConnection, private val send: (St
     fun fetch(page: String, path: String, timeoutMs: Long = 30_000): PageServeClient.Response =
         withClient(page, timeoutMs) { c, left -> c.fetch(path, left) }
 
+    /** Запрос страницы к маку ([PageServeClient.bridge]). */
+    fun bridge(page: String, request: String): String =
+        withClient(page, 30_000) { c, _ -> c.bridge(request) }
+
     /** Хвост лога страницы; null — файл не менялся. */
     fun tail(page: String, stamp: kotlinx.serialization.json.JsonObject?, timeoutMs: Long = 30_000): PageServeClient.LogRead? =
         withClient(page, timeoutMs) { c, left -> c.tail(stamp, left) }

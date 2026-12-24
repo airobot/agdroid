@@ -131,7 +131,9 @@ sealed interface PageServeFrame {
     data class LogHead(override val id: Int, val stamp: JsonObject, val offset: Long) : PageServeFrame
     /** Файл не менялся с переданного отпечатка. */
     data class LogUnchanged(override val id: Int) : PageServeFrame
-    /** reply и неизвестные: телефон их не просит, пропускаем. */
+    /** Ответ мака на `bridge`: строка JSON `{ok, result?, error?}`. */
+    data class Reply(override val id: Int, val response: String) : PageServeFrame
+    /** Неизвестные: телефон их не просит, пропускаем. */
     data class Other(override val id: Int, val kind: String) : PageServeFrame
 
     companion object {
@@ -140,6 +142,7 @@ sealed interface PageServeFrame {
 
         fun resource(id: Int, path: String) = buildJsonObject { put("id", id); put("kind", "resource"); put("path", path) }.toString()
         fun logTail(id: Int, stamp: JsonObject?) = buildJsonObject { put("id", id); put("kind", "log.tail"); stamp?.let { put("stamp", it) } }.toString()
+        fun bridge(id: Int, request: String) = buildJsonObject { put("id", id); put("kind", "bridge"); put("request", request) }.toString()
         fun cancel(id: Int) = buildJsonObject { put("id", id); put("kind", "cancel") }.toString()
 
         /** null — строка не кадр (битая): канал закрываем. */
@@ -154,6 +157,7 @@ sealed interface PageServeFrame {
                 "failure" -> Failure(id, s("error").orEmpty())
                 "log.head" -> LogHead(id, o["stamp"] as? JsonObject ?: return null, (o["offset"] as? JsonPrimitive)?.longOrNull ?: 0)
                 "log.unchanged" -> LogUnchanged(id)
+                "reply" -> Reply(id, s("response") ?: return null)
                 null -> null
                 else -> Other(id, kind)
             }

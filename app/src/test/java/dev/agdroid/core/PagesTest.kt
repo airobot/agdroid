@@ -66,7 +66,7 @@ class PagesTest {
         assertEquals("<!doctype html><h1>Hi</h1>", chunk.data.toString(Charsets.UTF_8))
         assertEquals(PageServeFrame.End(1), PageServeFrame.parse("""{"id":1,"kind":"end"}"""))
         assertEquals(PageServeFrame.Failure(9, "too many requests in flight"), PageServeFrame.parse("""{"error":"too many requests in flight","id":9,"kind":"failure"}"""))
-        assertEquals(PageServeFrame.Other(6, "reply"), PageServeFrame.parse("""{"id":6,"kind":"reply"}"""))
+        assertEquals(PageServeFrame.Reply(6, """{"ok":true}"""), PageServeFrame.parse("""{"id":6,"kind":"reply","response":"{\"ok\":true}"}"""))
         assertNull(PageServeFrame.parse("garbage"))
         assertNull(PageServeFrame.parse("""{"kind":"end"}"""))
         assertNull(PageServeFrame.parse("""{"id":1,"kind":"chunk","data":"!!!"}"""))

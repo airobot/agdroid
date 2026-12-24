@@ -35,9 +35,9 @@ trimmed Termux terminal view. It talks to the Mac only over what agterm already 
   `scripts/install-hooks.sh` makes it a pre-commit check; CI runs the same tests and `assembleDebug`.
 - `scripts/e2e.sh` and `app/src/androidTest/.../e2e` need a device and a real Mac running agterm. They are not in the gate or CI;
   run the ones covering the change when it touches connection, terminal or page behavior, and only after asking.
-- `app/src/androidTest/.../device` checks what only a device has (Keystore, WebView profiles) without a Mac: a device or
+- `app/src/androidTest/.../device` checks what only a device has (Keystore, WebView profiles, the page bridge's script policy) without a Mac: a device or
   emulator with a screen lock, unlocked within 5 minutes. Run it with `am instrument -e package dev.agdroid.device`
-  when `ssh/DeviceKey.kt` or `ui/PageProfiles.kt` changes. Never through `connectedAndroidTest` on a paired device:
+  when `ssh/DeviceKey.kt`, `ui/PageProfiles.kt`, `core/PageBridge.kt` or `injectTheme` changes. Never through `connectedAndroidTest` on a paired device:
   Gradle uninstalls the app afterwards and the pairing goes with it.
 - A change a user would notice gets a line under `## [Unreleased]` in `CHANGELOG.md` and the same line in Russian in
   `CHANGELOG.ru.md`, written for users: the release carries both, the app shows the one in its language.

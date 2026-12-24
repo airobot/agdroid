@@ -42,6 +42,7 @@ class PageServeClient(private val session: Session, private val onClosed: () -> 
         var stamp: kotlinx.serialization.json.JsonObject? = null
         var offset = 0L
         var unchanged = false
+        var reply: String? = null
     }
 
     /** Ответ на `log.tail`: null — файл не менялся с [stamp]. */
@@ -51,6 +52,8 @@ class PageServeClient(private val session: Session, private val onClosed: () -> 
     private val nextId = AtomicInteger(1)
     private val pending = ConcurrentHashMap<Int, Pending>()
     private val inFlight = Semaphore(MAX_IN_FLIGHT)
+    // у мака у bridge свои 8 мест: запрос, который ждёт человека на маке, не держит загрузку файлов
+    private val bridges = Semaphore(MAX_IN_FLIGHT)
     @Volatile var closed = false
         private set
 
@@ -69,6 +72,7 @@ class PageServeClient(private val session: Session, private val onClosed: () -> 
                             is PageServeFrame.Failure -> { p.error = f.error; finish(f.id) }
                             is PageServeFrame.LogHead -> { p.stamp = f.stamp; p.offset = f.offset }
                             is PageServeFrame.LogUnchanged -> { p.unchanged = true; finish(f.id) }
+                            is PageServeFrame.Reply -> { p.reply = f.response; finish(f.id) }
                             is PageServeFrame.Other -> {}
                         }
                     }
@@ -98,9 +102,16 @@ class PageServeClient(private val session: Session, private val onClosed: () -> 
         return Response(p.mime, p.body.toByteArray())
     }
 
-    private fun request(timeoutMs: Long, frame: (Int) -> String): Pending {
+    /**
+     * Запрос страницы к маку (`bridge`): ответ мака строкой JSON; [Failed] — отказ мака (`failure`) или обрыв.
+     * Ответ может ждать человека на маке (`ask.open`), поэтому срок долгий; отмены у bridge нет.
+     */
+    fun bridge(request: String, timeoutMs: Long = BRIDGE_TIMEOUT_MS): String =
+        request(timeoutMs, bridges, cancel = false) { id -> PageServeFrame.bridge(id, request) }.reply ?: throw Failed("no reply")
+
+    private fun request(timeoutMs: Long, slots: Semaphore = inFlight, cancel: Boolean = true, frame: (Int) -> String): Pending {
         if (closed) throw Failed("channel closed")
-        if (!inFlight.tryAcquire(timeoutMs, TimeUnit.MILLISECONDS)) throw Failed("timeout")
+        if (!slots.tryAcquire(timeoutMs, TimeUnit.MILLISECONDS)) throw Failed("timeout")
         try {
             val id = nextId.getAndIncrement()
             val p = Pending()
@@ -108,17 +119,20 @@ class PageServeClient(private val session: Session, private val onClosed: () -> 
             send(frame(id))
             if (!p.done.await(timeoutMs, TimeUnit.MILLISECONDS)) {
                 pending.remove(id)
-                runCatching { send(PageServeFrame.cancel(id)) }
+                if (cancel) runCatching { send(PageServeFrame.cancel(id)) }
                 throw Failed("timeout")
             }
             p.error?.let { throw Failed(it) }
             return p
-        } finally { inFlight.release() }
+        } finally { slots.release() }
     }
 
     private fun send(line: String) = synchronized(out) { out.write((line + "\n").toByteArray()); out.flush() }
 
     override fun close() { closed = true; runCatching { session.close() } }
 
-    companion object { const val MAX_IN_FLIGHT = 8 }
+    companion object {
+        const val MAX_IN_FLIGHT = 8
+        const val BRIDGE_TIMEOUT_MS = 15 * 60_000L
+    }
 }

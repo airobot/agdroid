@@ -127,6 +127,7 @@ fun BoxScope.PaneOverlay(pages: PanePages, bars: PageBars = remember { PageBars(
                     // проброс: WebView видит ту же ссылку с портом телефона
                     val shownPage = if (fw != null) s.page.copy(source = PageSource.Url(fw.url)) else s.page
                     PageWeb(shownPage, { path -> pages.fetch(s.page.page, path) }, Modifier.weight(1f), showNavigation = false, control = ctl, onLoad = onLoad,
+                        bridge = { request -> pages.bridge(s.page.page, request) },
                         stillOpen = { pages.shown.value.any { it.page.page == s.page.page } }, onBars = { bars.hidden = it })
                 }
             }

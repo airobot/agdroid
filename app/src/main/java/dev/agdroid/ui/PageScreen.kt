@@ -3,6 +3,18 @@ package dev.agdroid.ui
 import androidx.compose.runtime.rememberUpdatedState
 
 import android.annotation.SuppressLint
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import dev.agdroid.core.PageBridge
+import kotlin.concurrent.thread
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -101,10 +113,15 @@ addEventListener('drop',e=>{if(files(e))stop(e)},true);
 addEventListener('paste',e=>{const i=e.clipboardData?Array.from(e.clipboardData.items):[];if(i.some(x=>x.kind==='file'))stop(e)},true)})();"""
 
 /** Вставка темы и viewport в HTML-файл страницы: `<style id="agterm-theme">` первым в документе. */
-fun injectTheme(html: String, css: String): String {
+fun injectTheme(html: String, css: String, nonce: String? = null, script: String = "", noScript: Boolean = false): String {
     val viewport = if (Regex("<meta[^>]+name\\s*=\\s*[\"']?viewport", RegexOption.IGNORE_CASE).containsMatchIn(html)) ""
         else "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-    val tag = "$viewport<style id=\"agterm-theme\">$css</style><script>$FILE_GUARD</script>"
+    val n = nonce?.let { " nonce=\"$it\"" }.orEmpty()
+    // без --js страница получает политику и первым же тегом: заголовок ответа WebView применяет не во всех версиях
+    val policy = if (nonce != null && noScript)
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"${dev.agdroid.core.PageBridge.noScriptPolicy(nonce)}\">" else ""
+    val tag = "$policy$viewport<style id=\"agterm-theme\">$css</style><script$n>$FILE_GUARD</script>" +
+        if (script.isNotEmpty()) "<script$n>$script</script>" else ""
     val head = Regex("<head[^>]*>", RegexOption.IGNORE_CASE).find(html)
     return if (head != null) html.substring(0, head.range.last + 1) + tag + html.substring(head.range.last + 1) else tag + html
 }
@@ -174,7 +191,7 @@ fun PageScreen(title: String, subtitle: String?, link: PageLink, onBack: () -> U
                 Message(stringResource(R.string.page_unsupported, page.source.kind), action = stringResource(R.string.back), onAction = onBack)
                 return@Column
             }
-            PageWeb(page, link::fetch, onBars = { barsHidden = it }, barsHidden = barsHidden)
+            PageWeb(page, link::fetch, bridge = link::bridge, ownSession = link.session, onBars = { barsHidden = it }, barsHidden = barsHidden)
         }
     }
 }
@@ -222,6 +239,17 @@ fun imageHtml(src: String, css: String) =
         "<script>function c(){var i=document.images[0];document.body.style.paddingTop=Math.max(0,(innerHeight-i.offsetHeight)/2)+'px'}" +
         "addEventListener('resize',c);document.images[0].addEventListener('load',c);c()</script></body></html>"
 
+/** Своя команда page-строки (iOS `PanePages.ownCommand`): null — выполнена, иначе отказ, как его дал бы мак. */
+private fun ownCommand(view: WebView, control: PageControl, own: PageBridge.Own): String? = when (own) {
+    is PageBridge.Own.Reload -> { if (own.current) view.reload() else control.reloadOriginal(); null }
+    is PageBridge.Own.Navigate -> when (own.to) {
+        "back" -> if (view.canGoBack()) { view.goBack(); null } else PageBridge.noHistory("back")
+        "forward" -> if (view.canGoForward()) { view.goForward(); null } else PageBridge.noHistory("forward")
+        "browser", "finder" -> PageBridge.REMOTE_FILE
+        else -> PageBridge.NAVIGATION
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun PageWeb(
@@ -233,6 +261,10 @@ fun PageWeb(
     onLoad: (WebLoad, String?) -> Unit = { _, _ -> },
     /** Страница ещё открыта (только скрыта): её куки и вход оставляем до закрытия. */
     stillOpen: () -> Boolean = { false },
+    /** Запрос страницы к маку (`bridge`): у `file`-страниц кнопки `data-agterm` и `agterm.request`; null — моста нет. */
+    bridge: ((String) -> String)? = null,
+    /** Page-строка: свою перезагрузку и навигацию без адреса страница делает здесь (iOS `ownCommandsLocal`), ответ — с этим id. */
+    ownSession: String? = null,
     /** Прятать ли панели вокруг страницы ([dev.agdroid.core.ScrollBars]): по прокрутке, у картинки — по нажатию. */
     onBars: ((Boolean) -> Unit)? = null,
     barsHidden: Boolean = false,
@@ -256,6 +288,10 @@ fun PageWeb(
     val document = page.source is PageSource.Document
     val links = page.markdownLinks?.takeIf { page.source is PageSource.Markdown }
     val styled = colors.css(styled = true)
+    val bridged = bridge != null && PageBridge.bridged(page.source) && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+    val nonce = remember(page.page) { java.util.UUID.randomUUID().toString().replace("-", "") }
+    val bridgeScript = remember(page.page) { PageBridge.script(page.javascript) }
+    val noScript = bridged && !page.javascript
     /** Документ по ссылке markdown-страницы: только `.md` внутри `root`, собранный как первый; всё прочее — 404. */
     fun linkedMarkdown(path: String, mainFrame: Boolean): WebResourceResponse {
         fun refuse(why: String) = WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(why.toByteArray()))
@@ -311,7 +347,8 @@ fun PageWeb(
                         taps?.onTouchEvent(e); false
                     }
                     // свой JS у markdown и текста (рендер и прокрутка), у HTML и ссылки — по флагу страницы, у документа — никогда
-                    settings.javaScriptEnabled = !document && (page.javascript || page.source is PageSource.Markdown || page.source is PageSource.Text || page.source is PageSource.Image)
+                    // мосту нужен JavaScript и у страницы без --js: её собственные скрипты держит политика (PageBridge.noScriptPolicy)
+                    settings.javaScriptEnabled = !document && (page.javascript || bridged || page.source is PageSource.Markdown || page.source is PageSource.Text || page.source is PageSource.Image)
                     settings.domStorageEnabled = page.javascript && !document
                     settings.blockNetworkLoads = document
                     settings.allowFileAccess = false
@@ -335,9 +372,12 @@ fun PageWeb(
                                 val r = fetch(path)
                                 val (mime, charset) = r.mimeType.split(";").let { it[0].trim() to it.getOrNull(1)?.substringAfter("charset=")?.trim() }
                                 val body = if (mime == "text/html" && request.isForMainFrame)
-                                    injectTheme(r.body.toString(Charsets.UTF_8), colors.css(styled = true)).toByteArray() else r.body
+                                    injectTheme(r.body.toString(Charsets.UTF_8), colors.css(styled = true), nonce.takeIf { bridged },
+                                        if (bridged) bridgeScript else "", noScript).toByteArray() else r.body
+                                val headers = mapOf("Cache-Control" to "no-store") +
+                                    if (noScript) mapOf("Content-Security-Policy" to PageBridge.noScriptPolicy(nonce)) else emptyMap()
                                 WebResourceResponse(mime, charset ?: if (mime.startsWith("text/")) "utf-8" else null, 200, "OK",
-                                    mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(body))
+                                    headers, ByteArrayInputStream(body))
                             } catch (e: Exception) {
                                 WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream((e.message ?: "").toByteArray()))
                             }
@@ -381,6 +421,27 @@ fun PageWeb(
                             if (request.isForMainFrame && request.url.host == origin) {
                                 error = "${r.statusCode} ${r.reasonPhrase}"; loading = false
                                 onLoad(WebLoad("failed", error = error), address(request.url.toString()))
+                            }
+                        }
+                    }
+                    if (bridged) WebViewCompat.addWebMessageListener(this, PageBridge.LISTENER, setOf("https://$origin")) { view, message, _, mainFrame, reply ->
+                        val o = runCatching { Json.parseToJsonElement(message.data ?: "").jsonObject }.getOrNull() ?: return@addWebMessageListener
+                        val id = (o["id"] as? JsonPrimitive)?.intOrNull ?: return@addWebMessageListener
+                        // не view.post: у WebView вне окна (страница скрыта) он ждал бы, пока её покажут
+                        fun answer(result: JsonElement?, error: String?) = android.os.Handler(android.os.Looper.getMainLooper()).post { reply.postMessage(PageBridge.answer(id, result, error)) }
+                        val body = o["body"] as? JsonObject
+                        when {
+                            !mainFrame -> answer(null, "requests from frames are refused")
+                            body == null -> answer(null, "invalid request")
+                            ownSession != null && PageBridge.addressesOwnPage(body) -> {
+                                val refusal = ownCommand(view, control, PageBridge.own(body))
+                                answer(if (refusal == null) buildJsonObject { put("id", ownSession) } else null, refusal)
+                            }
+                            // запрос уходит как есть: умолчания (окно, сессия) подставляет мак по месту страницы
+                            else -> thread(name = "page-bridge", isDaemon = true) {
+                                val (result, error) = try { PageBridge.reply(bridge!!(body.toString())) }
+                                    catch (e: Exception) { null to (e.message ?: "request failed") }
+                                answer(result, error)
                             }
                         }
                     }

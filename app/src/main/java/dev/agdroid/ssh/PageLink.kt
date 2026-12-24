@@ -16,7 +16,7 @@ import kotlin.concurrent.thread
  */
 class PageLink(
     private val connect: () -> HostConnection,
-    private val session: String,
+    val session: String,
     private val retryBaseMs: Long = 1000,
 ) : AutoCloseable {
     sealed interface Phase {
@@ -92,6 +92,17 @@ class PageLink(
         while (true) {
             val c = client
             if (c != null && !c.closed) return c.fetch(path, (until - System.currentTimeMillis()).coerceAtLeast(1000))
+            if (closing || System.currentTimeMillis() > until) throw PageServeClient.Failed("no channel")
+            Thread.sleep(100)
+        }
+    }
+
+    /** Запрос страницы к маку ([PageServeClient.bridge]); во время переподключения ждёт новый канал. */
+    fun bridge(request: String): String {
+        val until = System.currentTimeMillis() + 30_000
+        while (true) {
+            val c = client
+            if (c != null && !c.closed) return c.bridge(request)
             if (closing || System.currentTimeMillis() > until) throw PageServeClient.Failed("no channel")
             Thread.sleep(100)
         }

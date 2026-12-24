@@ -22,6 +22,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import kotlinx.serialization.json.put
 
 fun ecKeyPair(): KeyPair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
 
@@ -89,6 +90,8 @@ class FakeMac : AutoCloseable {
     val pageTokens = CopyOnWriteArrayList<String>()
     val pageRequests = CopyOnWriteArrayList<String>()
     @Volatile var pageServeDrop: (() -> Unit)? = null
+    /** bridge: ответ мака на запрос страницы (строка JSON) или отказ `!причина`; отвечает в своём потоке, может ждать. */
+    @Volatile var pageBridge: (String) -> String = { """{"ok":true}""" }
     /** zmx present: что прислал телефон, ручки «написать телефону» и «оборвать», hello мака, число подключений. */
     val presentReceived = java.util.concurrent.LinkedBlockingQueue<String>()
     @Volatile var presentOut: ((String) -> Unit)? = null
@@ -202,6 +205,16 @@ class FakeMac : AutoCloseable {
                 val line = reader.readLine() ?: break
                 pageRequests += line
                 val id = Regex("\"id\":(\\d+)").find(line)!!.groupValues[1]
+                if (line.contains("\"kind\":\"bridge\"")) {
+                    val request = kotlinx.serialization.json.Json.parseToJsonElement(line).let { (it as kotlinx.serialization.json.JsonObject)["request"]!! }
+                        .let { (it as kotlinx.serialization.json.JsonPrimitive).content }
+                    Thread {
+                        val r = pageBridge(request)
+                        write(if (r.startsWith("!")) kotlinx.serialization.json.buildJsonObject { put("error", r.drop(1)); put("id", id.toInt()); put("kind", "failure") }.toString()
+                            else kotlinx.serialization.json.buildJsonObject { put("id", id.toInt()); put("kind", "reply"); put("response", r) }.toString())
+                    }.start()
+                    continue
+                }
                 if (line.contains("\"log.tail\"")) {
                     val log = pageLog
                     if (log == null) { write("""{"error":"no such file","id":$id,"kind":"failure"}"""); continue }

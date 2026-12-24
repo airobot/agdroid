@@ -754,7 +754,7 @@ Android: WebView PDF не показывает. Варианты: `android.graph
 | лог-страницы, поиск, diff, JSON Lines, `page.result` | `page.text`, `page.files`, `page.expand` | самый большой кусок (`text.js`, `TextPageBridge`, `TextPageActions`) |
 | dev-сервер мака | `page.forward` | нужен `direct-tcpip` и `phone upgrade` для старых ключей |
 | страницы, принимающие файлы | `page.accept` | iPhone объявляет, но файлы не передаёт; если объявить, повторить заглушку |
-| bridge (`data-agterm`, `agterm.request`) | — | без него кнопки авторских HTML-страниц не работают, сама страница показывается |
+| bridge (`data-agterm`, `agterm.request`) | — | без него кнопки авторских HTML-страниц не работают, сама страница показывается. В agdroid есть: у страницы без `--js` скрипты держит CSP с nonce (`core/PageBridge.kt`) |
 
 ### 8.4 Объявил и не умеешь — что будет
 

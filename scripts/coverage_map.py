@@ -64,7 +64,7 @@ SCREENS = [
          files=["ui/PageScreen.kt", "ui/TextPage.kt", "ui/PageProfiles.kt", "core/Pages.kt", "core/MarkdownPage.kt", "core/DiffPage.kt",
                 "core/TextPage.kt", "core/ForwardedPage.kt", "ssh/PageServe.kt", "ssh/PageLink.kt", "ssh/PhoneForward.kt"],
          main=[], tests=["PageScreenTest", "TextToolsTest", "PagesTest", "MarkdownPageTest", "DiffPageTest", "TextPageTest", "ForwardedPageTest",
-                          "PageIntegrationTest", "PhoneForwardTest"], e2e=["PagesE2ETest", "PageProfilesTest"]),
+                          "PageIntegrationTest", "PhoneForwardTest"], e2e=["PagesE2ETest", "PageProfilesTest", "PageBridgeWebTest"]),
     dict(id="settings", name="Настройки", what="Уведомления, тема, язык, безопасность, экран, терминал",
          shots=["docs/readme/settings-light.png"], files=["ui/SettingsScreen.kt", "ui/Theme.kt"], main=[],
          tests=["SettingsScreenTest", "LocalizationTest"], e2e=[]),

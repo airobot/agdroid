@@ -44,6 +44,33 @@ class PageIntegrationTest {
         try { l.fetch("/p/../etc/passwd"); fail() } catch (e: PageServeClient.Failed) { assertEquals("file is outside the page's folder", e.message) }
     }
 
+    // кнопка страницы доходит до мака как написана (умолчания ставит мак), отказ мака — её ошибкой;
+    // запросы, ждущие человека на маке, не держат загрузку файлов страницы
+    @Test fun pageRequestsReachTheMacAsWrittenAndWaitingOnesDoNotHoldFiles() {
+        mac.pageTokens += "T1"
+        mac.pageAttachReply = reply("T1", """{"file":{"path":"/p/i.html"}}""")
+        mac.pageFiles["/p/i.html"] = "text/html" to "ok".toByteArray()
+        val hold = java.util.concurrent.CountDownLatch(1)
+        mac.pageBridge = { r -> when {
+            r.contains("ask.open") -> { hold.await(10, java.util.concurrent.TimeUnit.SECONDS); """{"ok":true}""" }
+            r.contains("close.checked") -> "!session.close.checked is unavailable from a remote page"
+            else -> """{"ok":true,"result":{"id":"S","later":1}}"""
+        } }
+        val l = start()
+        live(l)
+        val notify = """{"cmd":"session.notify","args":{"text":"привет \"мак\""}}"""
+        assertEquals("""{"ok":true,"result":{"id":"S","later":1}}""", l.bridge(notify))
+        assertEquals(notify, mac.pageRequests.map { kotlinx.serialization.json.Json.parseToJsonElement(it) as kotlinx.serialization.json.JsonObject }
+            .single { (it["kind"] as kotlinx.serialization.json.JsonPrimitive).content == "bridge" }["request"]!!.let { (it as kotlinx.serialization.json.JsonPrimitive).content })
+        try { l.bridge("""{"cmd":"session.close.checked"}"""); fail() } catch (e: PageServeClient.Failed) { assertEquals("session.close.checked is unavailable from a remote page", e.message) }
+        val asks = (1..PageServeClient.MAX_IN_FLIGHT).map { kotlin.concurrent.thread { runCatching { l.bridge("""{"cmd":"ask.open"}""") } } }
+        val until = System.currentTimeMillis() + 5000
+        while (mac.pageRequests.count { it.contains("ask.open") } < asks.size && System.currentTimeMillis() < until) Thread.sleep(20)
+        assertEquals("ok", l.fetch("/p/i.html", timeoutMs = 3000).body.toString(Charsets.UTF_8))
+        hold.countDown()
+        asks.forEach { it.join(5000) }
+    }
+
     @Test fun manyParallelFetchesAllArrive() {
         mac.pageTokens += "T1"
         mac.pageAttachReply = reply("T1", """{"file":{"path":"/p/i.html"}}""")
@@ -69,6 +96,9 @@ class PageIntegrationTest {
         val l = start(); live(l)
         mac.pageTokens += "T2"
         mac.pageAttachReply = reply("T2", """{"file":{"path":"/p/i.html"}}""")
+        // Live наступает, как только канал открыт у телефона; ручку обрыва фальшивый мак ставит в своём потоке чуть позже
+        val until = System.currentTimeMillis() + 5000
+        while (mac.pageServeDrop == null && System.currentTimeMillis() < until) Thread.sleep(10)
         mac.pageServeDrop!!.invoke()
         runBlocking { withTimeout(5000) { l.state.first { it is PageLink.Phase.Reconnecting && it.page != null } } }
         assertEquals("ok", l.fetch("/p/i.html").body.toString(Charsets.UTF_8)) // ждёт новый канал
