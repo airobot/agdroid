@@ -21,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.agdroid.ssh.PaneController
@@ -60,6 +61,23 @@ class TerminalChromeTest {
         rule.onNodeWithText("Ctrl").performClick()
         assertEquals(listOf(TerminalKey.ESC, TerminalKey.TAB), keys)
         assertEquals(1, ctrlTaps)
+    }
+
+    // сменился размер — agy и подобные печатают весь разговор заново
+    @Test fun theOpeningProgressLeavesTheTerminalItsSize() {
+        var phase by mutableStateOf<PaneController.Phase>(PaneController.Phase.Opening)
+        val heights = mutableSetOf<Int>()
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                TerminalChrome("agdroid-test", phase, false, onTakeBack = {}, onKey = {}, onCtrl = {}) {
+                    Box(it.onSizeChanged { size -> heights += size.height })
+                }
+            }
+        }
+        rule.onNodeWithTag("phase-progress").assertExists()
+        phase = PaneController.Phase.Live
+        rule.onNodeWithTag("phase-progress").assertDoesNotExist()
+        assertEquals(1, heights.size)
     }
 
     @Test fun takenBackOffersTakeBack() {

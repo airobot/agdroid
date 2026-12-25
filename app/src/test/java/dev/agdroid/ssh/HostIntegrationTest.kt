@@ -96,7 +96,7 @@ class HostIntegrationTest {
         try {
             Pairer(MemoryHosts(), "Test Phone", TestPhoneKey(phone)).pair(inviteCode(wrong)) {}
             fail("ожидали остановку")
-        } catch (e: HostKeyMismatch) {}
+        } catch (e: HostKeyMismatch) { assertEquals(dev.agdroid.R.string.pair_other_server, e.text.id) } // не «ключ мака сменился»
         assertEquals(0, mac.redeemCalls)
         assertEquals(0, mac.authAttempts.get()) // до ключа телефона дело не дошло
     }

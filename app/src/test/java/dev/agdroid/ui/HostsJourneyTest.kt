@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -76,6 +77,19 @@ class HostsJourneyTest {
             rule.waitForIdle()
             assertTrue(store.all().isEmpty())
             text(R.string.hosts_empty).assertIsDisplayed()
+        }
+    }
+
+    @Test fun anEmptyNameGivesTheHostItsAutomaticOneBack() {
+        Welcome.done(ctx)
+        store.save(Host("Mac Studio", "127.0.0.1", 1, "me", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleKeyOnly", "mac", presence = true))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            rule.onNodeWithContentDescription(ctx.getString(R.string.more)).performClick()
+            text(R.string.host_rename).performClick()
+            rule.onNodeWithTag("host-name-field").performTextClearance()
+            rule.onNodeWithTag("host-name-save").performClick()
+            rule.waitForIdle()
+            assertEquals(listOf("127.0.0.1"), store.all().map { it.name })
         }
     }
 
