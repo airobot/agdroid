@@ -1,11 +1,38 @@
 #!/usr/bin/env bash
-# E2E на подключённом телефоне против этого мака. Сопряжение в приложении сохраняется.
+# E2E на подключённом телефоне или эмуляторе против этого мака. Сопряжение в приложении сохраняется.
+# На эмуляторе PIN экрана блокировки берётся из AGDROID_E2E_PIN: им скрипт снимает блокировку экрана
+# и отвечает на запрос блокировки приложения, который приходит при каждом запуске теста.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# без Tailscale на телефоне мак недоступен — падать сразу с понятной причиной
-adb shell dumpsys connectivity | grep -q "Transports: VPN" || { echo "На телефоне выключен Tailscale (нет VPN)"; exit 2; }
+cleanup=()
+trap 'st=$?; set +e; for c in ${cleanup[@]+"${cleanup[@]}"}; do eval "$c"; done; exit $st' EXIT
+emu=false
+[[ "$(adb shell getprop ro.boot.qemu | tr -d '\r')$(adb shell getprop ro.kernel.qemu | tr -d '\r')" == *1* ]] && emu=true
+if $emu; then
+  # эмулятор ходит к маку через сеть мака: свой VPN ему не нужен
+  pin="${AGDROID_E2E_PIN:-}"
+  if [[ -n "$pin" ]] && adb shell dumpsys window | grep -q "isKeyguardShowing=true"; then
+    adb shell input keyevent 82; adb shell wm dismiss-keyguard; sleep 1
+    adb shell input text "$pin"; adb shell input keyevent 66; sleep 2
+  fi
+  if [[ -n "$pin" ]]; then
+    # отвечает только системному запросу подтверждения личности, другие окна не трогает
+    ( while true; do
+        if adb shell dumpsys window | grep -q "mCurrentFocus.*BiometricPrompt"; then
+          adb shell input text "$pin"; adb shell input keyevent 66; sleep 3
+        fi
+        sleep 1
+      done ) &
+    cleanup+=("kill $! 2>/dev/null; wait $! 2>/dev/null || true")
+  else
+    echo "AGDROID_E2E_PIN не задан: если в приложении включена блокировка, тесты упрутся в запрос PIN"
+  fi
+else
+  # без Tailscale на телефоне мак недоступен — падать сразу с понятной причиной
+  adb shell dumpsys connectivity | grep -q "Transports: VPN" || { echo "На телефоне выключен Tailscale (нет VPN)"; exit 2; }
+fi
 # на экране блокировки тесты UI не пройдут: разблокировать может только человек
-adb shell dumpsys window | grep -q "isKeyguardShowing=true" && { echo "Телефон заблокирован: разблокируйте экран"; exit 2; }
+adb shell dumpsys window | grep -q "isKeyguardShowing=true" && { echo "Устройство заблокировано: разблокируйте экран"; exit 2; }
 ./gradlew --quiet :app:assembleDebug :app:assembleDebugAndroidTest
 adb install -r app/build/outputs/apk/debug/app-debug.apk >/dev/null
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk >/dev/null
@@ -13,8 +40,12 @@ adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 sessions="$(/Applications/agterm.app/Contents/MacOS/agtermctl zmx tree --json \
   | jq -r '[.result.remote.sessions[] | .name | sub("^[^A-Za-zА-Яа-я0-9]+ *"; "") | .[0:20]] | .[0:5] | join("|")')"
 echo "ожидаю сессии: $sessions"
-adb shell am instrument -w -e sessions "'$sessions'" -e class dev.agdroid.e2e.SessionsE2ETest \
-  dev.agdroid.test/androidx.test.runner.AndroidJUnitRunner
+# am instrument выходит с 0 и когда тест упал, и когда упал процесс: проверяем итог по тексту, как ниже
+out="$(adb shell am instrument -w -e sessions "'$sessions'" -e class dev.agdroid.e2e.SessionsE2ETest \
+  dev.agdroid.test/androidx.test.runner.AndroidJUnitRunner)"
+grep -m1 -A3 "^Error in\|AssertionError\|Process crashed" <<<"$out" || true
+echo "$out" | tail -3
+grep -q "OK (1 test)" <<<"$out" || exit 1
 
 # терминал: тестовая сессия agdroid-test (создаётся, если нет), маркер печатаем с телефона, ищем на маке
 CTL=/Applications/agterm.app/Contents/MacOS/agtermctl
@@ -89,7 +120,7 @@ grep -q '"selected":\["b"\]' <<<"$choice" && echo "выбор из списка 
 sid="$(jq -r '.result.remote.sessions[] | select(.name=="agdroid-test") | .id' <<<"$TREE")"
 $CTL session status blocked --target "$sid" >/dev/null
 # в конце: статус сессии обратно и служба уведомлений в обычный режим (тест включал «мак свободен»)
-trap '$CTL session status idle --target "$sid" >/dev/null; adb shell am start -n dev.agdroid/.ui.MainActivity --ez assumeAway false >/dev/null 2>&1; sleep 2; adb shell input keyevent KEYCODE_HOME' EXIT
+cleanup+=('$CTL session status idle --target "$sid" >/dev/null; adb shell am start -n dev.agdroid/.ui.MainActivity --ez assumeAway false >/dev/null 2>&1; sleep 2; adb shell input keyevent KEYCODE_HOME')
 out="$(adb shell am instrument -w -e blocked agdroid-test -e class dev.agdroid.e2e.NotificationE2ETest \
   dev.agdroid.test/androidx.test.runner.AndroidJUnitRunner)"
 echo "$out" | tail -3

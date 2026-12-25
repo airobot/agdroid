@@ -89,10 +89,11 @@ class PanePagesE2ETest {
         // 2. вопрос с кнопками: ответ «keep» скрипт проверит на маке
         waitTag("ask", 60_000)
         rule.onNodeWithTag("ask:keep").performClick()
-        waitGone("ask", 10_000)
+        // следующий вопрос мак шлёт сразу после ответа и может сменить карточку без паузы: ждём ухода именно этого
+        waitGone("ask:keep", 10_000)
 
         // 3. вопрос со списком и «Другое», как у Claude: выбрать второй пункт, ответ проверит скрипт
-        waitTag("ask", 60_000)
+        waitTag("ask-choice:b", 60_000)
         rule.onNodeWithTag("ask-choice:b").performClick()
         rule.onNodeWithTag("ask:next").performClick()
         waitGone("ask", 10_000)
