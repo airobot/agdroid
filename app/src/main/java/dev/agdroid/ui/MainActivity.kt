@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.background
 import dev.agdroid.hosts.LastSeen
 import dev.agdroid.core.SessionList
+import dev.agdroid.ssh.HostLogin
 import dev.agdroid.ssh.sessionAction
 import dev.agdroid.core.SessionAction
 import dev.agdroid.core.ActionReply
@@ -120,9 +121,7 @@ import dev.agdroid.core.Remote
 import dev.agdroid.hosts.Host
 import dev.agdroid.hosts.HostStore
 import dev.agdroid.hosts.Pairer
-import dev.agdroid.ssh.HostCheck
 import dev.agdroid.ssh.DeviceKey
-import dev.agdroid.ssh.HostConnection
 import kotlin.concurrent.thread
 
 class MainActivity : androidx.fragment.app.FragmentActivity() {
@@ -292,7 +291,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                         is Screen.Terminal -> PaneScreen(s.host, s.session, s.window, s.keeping, onBack = back)
                         is Screen.Page -> {
                             val link = remember(s.host, s.session.id) {
-                                PageLink({ HostConnection.open(s.host.address, s.host.port, s.host.user, HostCheck.Pinned(s.host.hostKey), DeviceKey.auth(s.host)) }, s.session.id)
+                                PageLink({ HostLogin.open(s.host) }, s.session.id)
                             }
                             PageScreen(s.session.name, s.host.name, link, onBack = back,
                                 actions = { live -> CustomCommandsMenu(s.host, s.session.id, s.window, null, enabled = live) })
@@ -364,7 +363,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     @Composable
     private fun HostRow(h: Host, modifier: Modifier, onOpen: () -> Unit) {
         val stream = remember(h) {
-            CatalogHub.shared.acquire(h.streamKey) { HostConnection.open(h.address, h.port, h.user, HostCheck.Pinned(h.hostKey), DeviceKey.auth(h)) }
+            CatalogHub.shared.acquire(h.streamKey) { HostLogin.open(h) }
         }
         DisposableEffect(stream) { onDispose { CatalogHub.shared.release(h.streamKey, stream) } }
         val state by stream.state.collectAsState()
@@ -562,20 +561,20 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     private fun PaneTerminal(host: Host, session: CatalogSession, window: String?, pane: dev.agdroid.core.CatalogPane, keeping: Boolean?, onBack: () -> Unit,
                              switchPane: ((Int) -> Unit)?, drafts: dev.agdroid.core.ComposeDrafts, shownSide: String?, header: @Composable () -> Unit) {
         val controller = remember(host, session.id) {
-            PaneController({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host)) }, pane, session.hasAgent,
+            PaneController({ HostLogin.open(host) }, pane, session.hasAgent,
                 // выбор из меню строки держится и при смене половины, пока не вернулись к списку (iOS #1301)
                 keepHostSize = { keeping ?: ComposePrefs.keepHostSize(this@MainActivity) })
         }
         DisposableEffect(session.id) { Watching.session = session.id; onDispose { if (Watching.session == session.id) Watching.session = null } }
         val stream = remember(host, session.id) {
-            dev.agdroid.ssh.PresentStream({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host)) }, session.id, pane.identity)
+            dev.agdroid.ssh.PresentStream({ HostLogin.open(host) }, session.id, pane.identity)
         }
         // в разделённой сессии — половина, которую ведёт телефон: первая — primary
         val side = if (session.panes.size > 1) (if (session.panes.indexOfFirst { it.identity == pane.identity } == 0) "primary" else "split") else null
         val openOriginal: (String, (Boolean) -> Unit) -> Unit = { path, done ->
             thread {
                 val reply = runCatching {
-                    val c = HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host))
+                    val c = HostLogin.open(host)
                     try { c.sessionAction(SessionAction.imageArguments(session.id, window, side, path)) } finally { c.close() }
                 }.getOrElse { ActionReply.Unanswered }
                 done(reply is ActionReply.Ok)
@@ -603,7 +602,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         LaunchedEffect(enabled) { if (!enabled) { commands = false; menu = false } }
         fun request(arguments: List<String>, operands: List<String> = emptyList(), done: (ActionReply) -> Unit) = thread {
             val reply = runCatching {
-                val c = HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host))
+                val c = HostLogin.open(host)
                 try { c.sessionAction(arguments, operands) } finally { c.close() }
             }.getOrElse { ActionReply.Unanswered }
             runOnUiThread { done(reply) }
@@ -643,7 +642,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                                  onRenamed: (Host) -> Unit = {}) {
         // тот же поток, что у фоновой службы: второй catalog subscribe на тот же мак не открываем
         val stream = remember(host) {
-            CatalogHub.shared.acquire(host.streamKey) { HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host)) }
+            CatalogHub.shared.acquire(host.streamKey) { HostLogin.open(host) }
         }
         DisposableEffect(stream) { onDispose { CatalogHub.shared.release(host.streamKey, stream) } }
         val state by stream.state.collectAsState()
@@ -668,7 +667,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             working = label
             thread {
                 val reply = runCatching {
-                    val c = HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host))
+                    val c = HostLogin.open(host)
                     try { c.sessionAction(arguments, operands) } finally { c.close() }
                 }.getOrElse { ActionReply.Unanswered }
                 runOnUiThread {
@@ -764,7 +763,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             initialFolded = remember(host) { dev.agdroid.hosts.Folds.get(this@MainActivity, host) },
             onFolded = { dev.agdroid.hosts.Folds.set(this@MainActivity, host, it) },
             panelLink = { tab ->
-                PageLink({ HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host)) },
+                PageLink({ HostLogin.open(host) },
                     tab.window, claim = dev.agdroid.core.PageAttach.panelArgs(tab.window), expectPage = tab.panel.page)
             },
             onPanelCommand = if (acting) ({ verb, tab ->
@@ -826,7 +825,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                 busy = true; note = null
                 thread {
                     val outcome = runCatching {
-                        val c = HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), DeviceKey.auth(host))
+                        val c = HostLogin.open(host)
                         try { c.answerQuestion(question.pane, answer) } finally { c.close() }
                     }.getOrElse { AnswerOutcome.Unknown(UiText.from(it)) }
                     runOnUiThread {

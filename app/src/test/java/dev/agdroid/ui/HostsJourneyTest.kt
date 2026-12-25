@@ -17,16 +17,10 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.agdroid.R
-import dev.agdroid.core.SessionRow
 import dev.agdroid.hosts.Host
 import dev.agdroid.hosts.HostStore
 import dev.agdroid.service.WatchService
-import dev.agdroid.ssh.CatalogHub
 import dev.agdroid.ssh.FakeMac
-import dev.agdroid.ssh.HostCheck
-import dev.agdroid.ssh.HostConnection
-import dev.agdroid.ssh.ecKeyPair
-import dev.agdroid.ssh.ecOpenSsh
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -94,24 +88,7 @@ class HostsJourneyTest {
         }
     }
 
-    /** Мак [FakeMac] с настоящим потоком каталога: Keystore в JVM нет, поэтому поток экрана заранее открыт ключом теста. */
-    private fun withMac(block: (FakeMac, Host) -> Unit) {
-        Welcome.done(ctx)
-        val phone = ecKeyPair()
-        FakeMac().use { mac ->
-            mac.allowed += ecOpenSsh(phone)
-            val host = Host("Mac Studio", "127.0.0.1", mac.port, "me", mac.hostKeyLine, "mac", presence = true)
-            store.save(host)
-            val stream = CatalogHub.shared.acquire(host.streamKey) {
-                HostConnection.open(host.address, host.port, host.user, HostCheck.Pinned(host.hostKey), HostConnection.Auth.Key(phone))
-            }
-            try {
-                rule.waitUntil(10_000) { stream.state.value.fresh && stream.state.value.rows.any { it is SessionRow.Item } }
-                block(mac, host)
-            } finally { CatalogHub.shared.release(host.streamKey, stream) }
-        }
-    }
-
+    private fun withMac(block: (FakeMac, Host) -> Unit) = withMac(rule, ctx, block)
     private fun waitFor(text: String) = rule.waitUntil(10_000) { rule.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty() }
 
     @Test fun aTapOnAnEndedSessionSaysWhyItDidNotOpen() = withMac { mac, host ->

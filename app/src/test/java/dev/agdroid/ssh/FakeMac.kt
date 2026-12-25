@@ -76,6 +76,11 @@ class FakeMac : AutoCloseable {
     @Volatile var presenceReply = """{"ok":true}"""
     val answers = CopyOnWriteArrayList<String>()
     @Volatile var answerReply = """{"ok":true}"""
+    /** Действия из меню строки (`agtermctl session …`): команды без кавычек оболочки и ответ мака; null — оборвал, не ответив. */
+    val sessionCommands = CopyOnWriteArrayList<String>()
+    @Volatile var sessionReply: (String) -> String? = { """{"ok":true}""" }
+    /** Мак умеет закрывать с проверкой компаньонов: без этого телефон «Закрыть» не предлагает. */
+    @Volatile var checkedClose = false
     /** Ответ проверки «мак свободен». */
     @Volatile var awayReply = "agdroid-away 0 3 none"
     /** Ответ `zmx screen`: заголовок и текст; null — команда падает. */
@@ -162,6 +167,14 @@ class FakeMac : AutoCloseable {
                         command.contains("' 'attach' '") -> attach(channel, env)
                         command.contains("' 'screen' '") -> screenReply?.let { write(it); exit.onExit(0) } ?: exit.onExit(1)
                         command.contains("' 'type' '") -> { typed += input.readBytes().toString(Charsets.ISO_8859_1); exit.onExit(0) }
+                        command.contains("agtermctl '\\''session'") -> {
+                            val plain = command.substringAfter("agtermctl ").replace("'", "").replace("\\", "")
+                            sessionCommands += plain
+                            when (val r = sessionReply(plain)) {
+                                null -> channel.session.close(true)
+                                else -> { write(r); exit.onExit(if (r.contains("\"ok\":true")) 0 else 1) }
+                            }
+                        }
                         else -> { error.write("unknown\n".toByteArray()); error.flush(); exit.onExit(127) }
                     }
                 } catch (e: Exception) { runCatching { exit.onExit(1) } }
@@ -264,7 +277,7 @@ class FakeMac : AutoCloseable {
                 val line = reader.readLine() ?: break
                 catalogReceived += line
                 when {
-                    line.startsWith("""{"hello"""") -> { write(fixture[0]); write(fixture[1]) }
+                    line.startsWith("""{"hello"""") -> { write(if (checkedClose) fixture[0].replace("\"live\":true", "\"checkedClose\":true,\"live\":true") else fixture[0]); write(fixture[1]) }
                     line.contains("\"catalog.window\"") && line.contains("\"hello\"") -> fixture.drop(2).forEach { write(it) }
                 }
             }
