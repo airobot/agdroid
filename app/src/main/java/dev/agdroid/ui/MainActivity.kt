@@ -369,16 +369,17 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         val state by stream.state.collectAsState()
         SeenWhileLive(h, state.status)
         val unreachable = state.status is CatalogStream.Status.Retrying
+        val kind = state.hostKind ?: h.kind
         val muted = MaterialTheme.colorScheme.onSurfaceVariant
         ListItem(
             modifier = modifier.clickable(onClick = onOpen).alpha(if (unreachable) 0.5f else 1f).testTag("host:${h.name}"),
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            leadingContent = { Icon(if (h.kind == "server") Icons.Outlined.Dns else Icons.Outlined.LaptopMac, null, Modifier.size(28.dp)) },
+            leadingContent = { Icon(if (kind == "server") Icons.Outlined.Dns else Icons.Outlined.LaptopMac, null, Modifier.size(28.dp)) },
             headlineContent = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(h.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     Spacer(Modifier.width(8.dp))
-                    Text(stringResource(if (h.kind == "server") R.string.host_kind_server else R.string.host_kind_mac),
+                    Text(stringResource(if (kind == "server") R.string.host_kind_server else R.string.host_kind_mac),
                         style = MaterialTheme.typography.labelSmall, color = muted)
                 }
             },
@@ -412,7 +413,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             trailingContent = {
                 if (state.status == CatalogStream.Status.Live) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag("host-summary")) {
                     // число окон знает только мак; пока каталог не свежий, худший статус может быть неполным
-                    val windows = state.windows.size.takeIf { h.kind != "server" && it > 0 }
+                    val windows = state.windows.size.takeIf { kind != "server" && it > 0 }
                         ?.let { pluralStringResource(R.plurals.host_windows, it, it) }
                     val text = listOfNotNull(windows, stringResource(R.string.host_incomplete).takeIf { !state.fresh }).joinToString(" · ")
                     if (text.isNotEmpty()) Text(text, style = MaterialTheme.typography.labelMedium, color = muted)
@@ -593,7 +594,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
      */
     @Composable
     private fun CustomCommandsMenu(host: Host, session: String, window: String?, pane: String?, enabled: Boolean = true) {
-        if (host.kind == "server" || window == null) return
+        if (window.isNullOrEmpty()) return
         var commands by remember { mutableStateOf(false) }
         var names by remember { mutableStateOf<List<String>?>(null) }
         var failure by remember { mutableStateOf<String?>(null) }

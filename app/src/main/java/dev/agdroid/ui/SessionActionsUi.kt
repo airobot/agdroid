@@ -68,6 +68,7 @@ data class Closing(val id: String, val name: String, val window: String, val cat
 
 fun closing(windows: List<Pair<MacFeed.Window, CatalogSnapshot>>, id: String, window: String): Closing? {
     val snapshot = windows.firstOrNull { it.first.id == window }?.second ?: return null
+    if (snapshot.catalogID.isEmpty()) return null
     val session = snapshot.workspaces.flatMap { it.sessions }.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: return null
     return Closing(session.id, session.name, window, snapshot.catalogID, SessionAction.companions(snapshot, session.id))
 }

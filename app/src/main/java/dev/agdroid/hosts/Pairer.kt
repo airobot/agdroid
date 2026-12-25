@@ -93,8 +93,12 @@ class Pairer(private val store: HostRegistry, private val deviceName: String, pr
         onStep(Step.Finishing)
         val kind = HostConnection.open(code.host, code.port, code.user,
             HostCheck.Pinned(verifiedHostKey), key.auth()).use { c ->
-            val out = c.run(Remote.agtermctl("version --json")).stdout
-            if (out.contains("\"macCatalog\"")) "mac" else if (out.contains("\"versions\"")) "server" else "unknown"
+            val r = c.run(Remote.agtermctl("version --json"))
+            when (dev.agdroid.ssh.CatalogStream.probeVersion(r.status, r.stdout)) {
+                dev.agdroid.ssh.CatalogStream.VersionProbe.Server -> "server"
+                dev.agdroid.ssh.CatalogStream.VersionProbe.Mac -> "mac"
+                else -> "unknown"
+            }
         }
         val host = Host(
             // имя, данное хосту в приложении, переживает сопряжение заново

@@ -16,6 +16,8 @@ sealed interface SessionRow {
         val parentName: String? = null, val companionOf: String? = null, val place: String? = null,
         /** Усыплена (своим snooze или родителя); [RowSnooze.held] — мак держит её уведомления. */
         val snooze: RowSnooze? = null,
+        /** Раздел, в который попала строка: отличает «Ждут вас» от корневых сессий без заголовка папки. */
+        val section: Kind? = null,
     ) : SessionRow
 }
 
@@ -34,7 +36,7 @@ object SessionList {
                 val place = listOfNotNull(win.name.takeIf { windows.size > 1 && it.isNotBlank() }, w.name.takeIf { w.root != true && it.isNotBlank() })
                     .joinToString(" · ").ifEmpty { null }
                 w.sessions.filter { it.needsYou && !snoozes.getValue(win.id).holdsDelivery(it.id) }
-                    .map { SessionRow.Item(it, w.name, win.id, 0, it.parent?.let { p -> names[p.uppercase()] }, place = place, snooze = snoozes.getValue(win.id).of(it.id)) }
+                    .map { SessionRow.Item(it, w.name, win.id, 0, it.parent?.let { p -> names[p.uppercase()] }, place = place, snooze = snoozes.getValue(win.id).of(it.id), section = SessionRow.Kind.NEEDS_YOU) }
             }
         }
         if (needs.isNotEmpty()) { rows += SessionRow.Header("", SessionRow.Kind.NEEDS_YOU); rows += needs }
@@ -43,7 +45,7 @@ object SessionList {
             val names = snap.workspaces.flatMap { it.sessions }.associate { it.id.uppercase() to it.name }
             val snooze = snoozes.getValue(win.id)
             fun item(s: CatalogSession, w: CatalogWorkspace, indent: Int) =
-                SessionRow.Item(s, w.name, win.id, indent, companionOf = s.parent?.let { names[it.uppercase()] }, snooze = snooze.of(s.id))
+                SessionRow.Item(s, w.name, win.id, indent, companionOf = s.parent?.let { names[it.uppercase()] }, snooze = snooze.of(s.id), section = SessionRow.Kind.WORKSPACE)
             if (manyWindows) rows += SessionRow.Header(win.name, SessionRow.Kind.WINDOW, key = win.id, worst = worst(listOf(snap), now))
             val ordered = snap.workspaces.sortedBy { if (it.root == true) 0 else 1 }
             for (w0 in ordered) {
@@ -63,7 +65,7 @@ object SessionList {
             val names = snap.workspaces.flatMap { it.sessions }.associate { it.id.uppercase() to it.name }
             snap.workspaces.flatMap { w ->
                 w.sessions.mapNotNull { s ->
-                    snoozes.getValue(win.id).of(s.id)?.let { SessionRow.Item(s, w.name, win.id, 0, s.parent?.let { names[it.uppercase()] }, snooze = it) }
+                    snoozes.getValue(win.id).of(s.id)?.let { SessionRow.Item(s, w.name, win.id, 0, s.parent?.let { p -> names[p.uppercase()] }, snooze = it, section = SessionRow.Kind.SNOOZED) }
                 }
             }
         }.sortedBy { it.snooze!!.returns }

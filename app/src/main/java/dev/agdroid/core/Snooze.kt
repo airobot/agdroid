@@ -72,12 +72,12 @@ object Snooze {
     val PRESETS = listOf("1h", "4h", "8h", "1d", "2d", "1w")
 
     fun snoozeArguments(id: String, window: String?, preset: String?, wake: SnoozeWake?) =
-        listOf("session", "snooze", "--target", id) + (window?.let { listOf("--window", it) } ?: emptyList()) +
+        listOf("session", "snooze", "--target", id) + (window?.takeIf { it.isNotEmpty() }?.let { listOf("--window", it) } ?: emptyList()) +
             (preset?.let { SessionAction.optionArgument("--for", it) } ?: emptyList()) +
             (wake?.let { SessionAction.optionArgument("--wake", it.wire) } ?: emptyList())
 
     fun unsnoozeArguments(id: String, window: String?) =
-        listOf("session", "unsnooze", "--target", id) + (window?.let { listOf("--window", it) } ?: emptyList())
+        listOf("session", "unsnooze", "--target", id) + (window?.takeIf { it.isNotEmpty() }?.let { listOf("--window", it) } ?: emptyList())
 
     /** Когда вернётся (`SnoozeReturnTime`): меньше часа — минуты, меньше 12 ч — часы, дальше — время и день. */
     sealed interface Back {

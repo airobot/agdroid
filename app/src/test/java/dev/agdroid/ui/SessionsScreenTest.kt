@@ -18,7 +18,9 @@ import androidx.compose.ui.test.longClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.agdroid.core.CatalogPane
 import dev.agdroid.core.CatalogSession
+import dev.agdroid.core.CatalogSnapshot
 import dev.agdroid.core.CatalogStatus
+import dev.agdroid.core.CatalogWorkspace
 import dev.agdroid.core.SessionRow
 import dev.agdroid.ssh.CatalogStream
 import org.junit.Assert.assertEquals
@@ -274,5 +276,23 @@ class SessionsScreenTest {
         rule.onNodeWithText("Заняты или менялись за 15 минут").performClick()
         rule.onNodeWithTag("session:B").assertExists()
         rule.onNodeWithTag("session:H").assertDoesNotExist()
+    }
+
+    // корневая сессия со статусом blocked попадает и в «Ждут вас», и в дерево без заголовка папки:
+    // ключи LazyColumn, карточки-группы и поиск обязаны различать разделы, иначе список падает с duplicate key
+    @Test fun blockedRootSessionRendersWithoutDuplicateKeys() {
+        val snap = CatalogSnapshot("e", 1, "CAT-1", workspaces = listOf(
+            CatalogWorkspace("ROOT", "", root = true, sessions = listOf(blocked, done)),
+        ))
+        val rows = dev.agdroid.core.SessionList.build(listOf(dev.agdroid.core.MacFeed.Window("", "") to snap))
+        assertEquals(listOf(0 to 1, 0 to 1, 0 to 2, 1 to 2), groupPositions(rows))
+        assertEquals(1, hiddenFromNeedsYou(rows))
+        // поиск по обычной корневой сессии не приклеивает к ней заголовок «Ждут вас»
+        val filtered = visibleRows(rows, "Релизы", emptySet())
+        assertEquals(listOf(rows[3]), filtered)
+        show(CatalogStream.State(CatalogStream.Status.Live, rows, fresh = true,
+            windows = listOf(dev.agdroid.core.MacFeed.Window("", "") to snap), hostKind = "server"))
+        assertEquals(2, rule.onAllNodes(androidx.compose.ui.test.hasTestTag("session:A")).fetchSemanticsNodes().size)
+        rule.onNodeWithTag("session:B").assertExists()
     }
 }

@@ -6,6 +6,10 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Added
+
+- `agterm-server` hosts now serve their session list, actions, terminal, pages and notifications, matching the iPhone app's single-catalog stream.
+
 ## [0.13.0] - 2026-12-25
 
 ### Changed

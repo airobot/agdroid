@@ -175,7 +175,7 @@ fun hiddenFromNeedsYou(rows: List<SessionRow>): Int {
     var section: SessionRow.Kind? = null
     return rows.count { r ->
         if (r is SessionRow.Header) section = r.kind
-        r is SessionRow.Item && section == SessionRow.Kind.NEEDS_YOU && r.session.flagged != true
+        r is SessionRow.Item && (r.section ?: section) == SessionRow.Kind.NEEDS_YOU && r.session.flagged != true
     }
 }
 
@@ -207,7 +207,8 @@ fun visibleRows(rows: List<SessionRow>, query: String, folded: Set<String>, cuto
             else -> { header = r; hidden = false }
         } }
         is SessionRow.Item -> {
-            val needs = section == SessionRow.Kind.NEEDS_YOU
+            val needs = (r.section ?: section) == SessionRow.Kind.NEEDS_YOU
+            if (r.section != null && header != null && header.kind != r.section) header = null
             val item = if (flagged && !needs) r.copy(indent = 0, parentName = r.companionOf) else r
             if (flagged && (!needs || flaggedNeedsYou) && item.session.flagged != true) continue
             if (hidden || (windowFolded && !needs) || !item.matches(query) || (cutoff != null && !item.busyOrChanged(cutoff))) continue
@@ -416,7 +417,7 @@ fun SessionsScreen(
                             }
                         }
                         is SessionRow.Item -> {
-                            val section = sectionOf(rows, i)?.kind
+                            val section = row.section ?: sectionOf(rows, i)?.kind
                             val needs = section == SessionRow.Kind.NEEDS_YOU
                             // под Flagged отмечены все строки: без флажка, как на маке; «Ждут вас» свой держит
                             SessionItem(row, needs, groups[i], onOpen, onQuestion, plainIcon = flaggedOnly && !needs,
@@ -444,9 +445,15 @@ fun groupPositions(rows: List<SessionRow>): List<Pair<Int, Int>> {
     val out = MutableList(rows.size) { 0 to 1 }
     var i = 0
     while (i < rows.size) {
-        if (rows[i] !is SessionRow.Item) { i++; continue }
+        val first = rows[i] as? SessionRow.Item
+        if (first == null) { i++; continue }
+        val sec = first.section
         var j = i
-        while (j < rows.size && rows[j] is SessionRow.Item) j++
+        while (j < rows.size) {
+            val item = rows[j] as? SessionRow.Item ?: break
+            if (item.section != sec) break
+            j++
+        }
         for (k in i until j) out[k] = (k - i) to (j - i)
         i = j
     }
@@ -718,9 +725,11 @@ private fun SessionItemRow(row: SessionRow.Item, needs: Boolean, group: Pair<Int
 
 /** Постоянный ключ строки: сессия может стоять и в «Ждут вас», и в своей папке — различаем по разделу. */
 private fun rowKey(rows: List<SessionRow>, index: Int, row: SessionRow): String {
-    val section = rows.subList(0, index + 1).indexOfLast { it is SessionRow.Header }
     return when (row) {
         is SessionRow.Header -> "h:${row.kind}:${row.title}:$index"
-        is SessionRow.Item -> "s:$section:${row.window}:${row.session.id}"
+        is SessionRow.Item -> {
+            val tag = row.section?.name ?: rows.subList(0, index + 1).indexOfLast { it is SessionRow.Header }.toString()
+            "s:$tag:${row.window}:${row.session.id}"
+        }
     }
 }
