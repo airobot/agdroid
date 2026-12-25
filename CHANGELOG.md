@@ -6,6 +6,10 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Fixed
+
+- A message panel over the terminal whose heading holds a very long run of spaces no longer freezes the app, and a heading that ends in `#`, as in "C#", keeps it.
+
 ## [0.12.0] - 2026-12-25
 
 ### Changed

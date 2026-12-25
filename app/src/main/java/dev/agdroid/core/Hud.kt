@@ -189,12 +189,31 @@ object HudMarkdown {
     }
 
     private val fence = Regex("""^\s{0,3}(```|~~~)""")
-    private val rule = Regex("""^\s{0,3}([-*_])(\s*\1){2,}\s*$""")
-    private val header = Regex("""^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$""")
+    private val header = Regex("""^\s{0,3}#{1,6}\s+(.*)$""")
+    /** Глубже цитата остаётся текстом: каждый уровень — вызов [lines], и строке из тысяч `>` нужен стек больше обычного. */
+    private const val MAX_QUOTES = 16
     private val item = Regex("""^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$""")
     private val quote = Regex("""^\s{0,3}>\s?(.*)$""")
 
-    fun lines(source: String): List<Line> {
+    /** Черта: три и больше `-`, `*` или `_` через пробелы. Не регулярным выражением: в JVM длинная черта переполняет ему стек. */
+    private fun isRule(raw: String): Boolean {
+        val marks = raw.filterNot { it.isWhitespace() }
+        return marks.length >= 3 && marks[0] in "-*_" && marks.all { it == marks[0] } && raw.indexOf(marks[0]) <= 3
+    }
+
+    /**
+     * Текст заголовка без закрывающих `#`; они отделены пробелом, «C#» остаётся целым. Не регулярным выражением:
+     * на длинном ряду пробелов оно перебирало варианты минутами, и приложение не отвечало.
+     */
+    private fun headerText(raw: String): String {
+        val text = header.find(raw)!!.groupValues[1].trim()
+        val open = text.trimEnd('#')
+        return if (open.isEmpty() || open.last().isWhitespace()) open.trimEnd() else text
+    }
+
+    fun lines(source: String): List<Line> = lines(source, 0)
+
+    private fun lines(source: String, quotes: Int): List<Line> {
         val src = Normalizer.normalize(source, Normalizer.Form.NFC).replace("\r\n", "\n").split('\n')
         val out = mutableListOf<Line>()
         var paragraph = mutableListOf<String>()
@@ -225,8 +244,8 @@ object HudMarkdown {
                     emit(body.map { Line(CODE_INDENT, CODE_INDENT, listOf(Run(sanitized(expandTabs(it)))), Kind.CODE) }, false)
                 }
                 raw.isBlank() -> flush()
-                rule.matches(raw) -> { flush(); emit(listOf(Line("", "", emptyList(), Kind.RULE)), false) }
-                header.matches(raw) -> { flush(); emit(textLines(inlineRows(listOf(header.find(raw)!!.groupValues[1]), BOLD), "", ""), false) }
+                isRule(raw) -> { flush(); emit(listOf(Line("", "", emptyList(), Kind.RULE)), false) }
+                header.matches(raw) -> { flush(); emit(textLines(inlineRows(listOf(headerText(raw)), BOLD), "", ""), false) }
                 item.matches(raw) -> {
                     flush()
                     val m = item.find(raw)!!
@@ -236,10 +255,10 @@ object HudMarkdown {
                     paraLead = indent + marker; paraHang = indent + " ".repeat(HudLayout.cellCount(marker)); inList = true
                     paragraph += m.groupValues[3]
                 }
-                quote.matches(raw) && paragraph.isEmpty() -> {
+                quote.matches(raw) && paragraph.isEmpty() && quotes < MAX_QUOTES -> {
                     val body = mutableListOf<String>()
                     while (i < src.size && quote.matches(src[i]) && src[i].isNotBlank()) { body += quote.find(src[i])!!.groupValues[1]; i++ }
-                    emit(lines(body.joinToString("\n")).map { Line(QUOTE_BAR + it.lead, QUOTE_BAR + it.hang, it.runs, it.kind) }, false)
+                    emit(lines(body.joinToString("\n"), quotes + 1).map { Line(QUOTE_BAR + it.lead, QUOTE_BAR + it.hang, it.runs, it.kind) }, false)
                     continue
                 }
                 else -> paragraph += raw
