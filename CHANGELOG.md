@@ -6,6 +6,8 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-25
+
 ### Changed
 
 - A long press in a terminal selects the word without the brackets, quotes and punctuation around it, or the whole link, so Open link is there right away. Keep holding and drag to add whole words (as on the iPhone).
