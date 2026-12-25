@@ -170,6 +170,8 @@ fun TerminalChrome(
     composeSends: Boolean = true,
     composeColors: ComposeColors = ComposeColors(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.onSurface),
     covered: Boolean = false,
+    /** Панель на связи, но её история ещё не пришла вся ([ReplayHold.opening]). */
+    opening: Boolean = false,
     /** Страница поверх терминала раскрыта на весь экран поверх панелей (прокрутили вниз): размер терминала не меняется. */
     expandOverlay: Boolean = false,
     terminal: @Composable (Modifier) -> Unit,
@@ -243,9 +245,6 @@ fun TerminalChrome(
                     }
                 }
             }
-            if (phase == PaneController.Phase.Opening || phase is PaneController.Phase.Reconnecting) {
-                LinearProgressIndicator(Modifier.fillMaxWidth().testTag("phase-progress"))
-            }
             // пока ведёт мак — терминал притушен: смотреть можно, печатать нельзя
             val dim = !live
             var keyBarHeight by remember { mutableStateOf(0) }
@@ -271,6 +270,10 @@ fun TerminalChrome(
                         else KeyBar(ctrl, onKey, onCtrl, onPaste = onPaste, onCompose = { compose.open = true }, onKeyboard = onKeyboard,
                             draftWaiting = compose.text.isNotEmpty())
                     }
+                }
+                // поверх терминала, а не над ним: исчезнув, полоса сменила бы размер панели, и программа печатала бы всё заново
+                if (opening || phase == PaneController.Phase.Opening || phase is PaneController.Phase.Reconnecting) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth().testTag("phase-progress"))
                 }
                 if (compose.open) {
                     // касание терминала под панелью не должно ни печатать, ни прокручивать
@@ -561,12 +564,23 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
     val phase by controller.state.collectAsState()
     var ctrl by remember { mutableStateOf(false) }
     val holder = remember { arrayOfNulls<TerminalView>(1) }
+    val hold = remember(controller) { ReplayHold { holder[0] } }
     val session = remember(controller) {
-        TerminalSession(controller, 5000, SessionClient(context) { holder[0] }).also { s ->
+        TerminalSession(controller, 5000, SessionClient(context, hold::output) { holder[0] }).also { s ->
             s.setRoleListener { controller.onRoleReport(it) }
         }
     }
-    DisposableEffect(controller) { onDispose { controller.close() } }
+    DisposableEffect(controller) {
+        controller.onRedraw = { holder[0]?.post { hold.reprint() } }
+        onDispose { controller.onRedraw = null; hold.stop(); controller.close() }
+    }
+    LaunchedEffect(hold, phase) {
+        when (phase) {
+            PaneController.Phase.Opening, is PaneController.Phase.Reconnecting -> hold.opened()
+            PaneController.Phase.Live, PaneController.Phase.TakenBack -> hold.attached()
+            else -> hold.release() // последние слова панели видны
+        }
+    }
     // масштаб пальцами меняет сетку, а значит размер панели на маке: только пока телефон ведёт панель и вопроса нет (как iOS)
     val askShown = stream?.ask?.collectAsState()?.value != null
     val zoomable = androidx.compose.runtime.rememberUpdatedState(phase == PaneController.Phase.Live && !askShown)
@@ -644,7 +658,7 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
 
     TerminalChrome(
         title = title, phase = phase, ctrl = ctrl, subtitle = subtitle, side = side, onBack = onBack, agentStatus = agentStatus,
-        compose = compose, composeSends = ComposePrefs.sends(context), covered = covered, expandOverlay = covered && bars.hidden,
+        compose = compose, composeSends = ComposePrefs.sends(context), covered = covered, opening = hold.opening, expandOverlay = covered && bars.hidden,
         composeColors = ComposeColors(Color(background), Color(foreground)),
         overlay = {
             if (stream != null) {
@@ -657,7 +671,7 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
         onTakeBack = { controller.takeBack() },
         onRetrySize = { controller.retrySize() },
         onPhoneSize = { controller.openAtPhoneSize() },
-        onPaste = { SessionClient(context) { holder[0] }.onPasteTextFromClipboard(session) },
+        onPaste = { hold.release(); SessionClient(context) { holder[0] }.onPasteTextFromClipboard(session) },
         onKeyboard = {
             val view = holder[0] ?: return@TerminalChrome
             val imm = context.getSystemService(InputMethodManager::class.java)
@@ -665,8 +679,9 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
             if (shown) imm.hideSoftInputFromWindow(view.windowToken, 0) else { view.requestFocus(); imm.showSoftInput(view, 0) }
         },
         onCtrl = { ctrl = !ctrl },
-        onCompose = { text, send -> if (send) sender.send(text) else session.emulator?.paste(text) },
+        onCompose = { text, send -> hold.release(); if (send) sender.send(text) else session.emulator?.paste(text) },
         onKey = { key ->
+            hold.release()
             val view = holder[0]
             when {
                 key.bytes != null -> session.write(key.bytes.toByteArray(), 0, key.bytes.length)
@@ -687,6 +702,10 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
                     setTerminalViewClient(ViewClient(this, readCtrl = { ctrl.also { if (it) ctrl = false } }, zoomable = { zoomable.value }, onImage = { viewed = it }, onLink = { asked = it }, openOriginal = { original.value }))
                     isFocusable = true
                     isFocusableInTouchMode = true
+                    // мак ведёт — размер телефона ему не уходит, и повтора не будет
+                    setHoldListener(object : TerminalView.HoldListener by hold {
+                        override fun onResized() { if (hold.opening || controller.state.value == PaneController.Phase.Live) hold.onResized() }
+                    })
                     attachSession(session)
                     requestFocus()
                 }
@@ -725,8 +744,8 @@ private fun openLink(context: Context, url: String, stream: dev.agdroid.ssh.Pres
     }
 }
 
-private class SessionClient(private val context: Context, private val view: () -> TerminalView?) : TerminalSessionClient {
-    override fun onTextChanged(changedSession: TerminalSession) { view()?.onScreenUpdated() }
+private class SessionClient(private val context: Context, private val output: () -> Unit = {}, private val view: () -> TerminalView?) : TerminalSessionClient {
+    override fun onTextChanged(changedSession: TerminalSession) { output(); view()?.onScreenUpdated() }
     override fun onTitleChanged(changedSession: TerminalSession) {}
     override fun onSessionFinished(finishedSession: TerminalSession) { view()?.onScreenUpdated() }
     override fun onCopyTextToClipboard(session: TerminalSession, text: String) {

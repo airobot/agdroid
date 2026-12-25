@@ -11,6 +11,11 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 - The terminal keeps a narrow margin at both sides, so text no longer touches the screen edge, and a pink workspace is now easy to tell from a red one (as on the iPhone).
 - The panels from a Mac's sidebar are now hidden below the session list; turn them on in Settings → Screen → Sidebar panels. While they are off, nothing of them is loaded from the Mac (as on the iPhone).
 
+### Fixed
+
+- A program that prints its whole conversation again when the terminal changes size, such as agy, no longer scrolls it past when you open a session, switch split panes or open the keyboard: the text stays still until the printing stops, 2 seconds at most. A key or a touch shows the live screen at once (as on the iPhone).
+- The progress line of an opening session no longer changes the terminal's size, which made such programs print once more.
+
 ## [0.11.0] - 2026-12-24
 
 ### Changed

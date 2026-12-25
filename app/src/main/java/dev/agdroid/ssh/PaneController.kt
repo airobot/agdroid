@@ -88,7 +88,7 @@ class PaneController(
                 _state.value = Phase.Live
                 thread(isDaemon = true) {
                     Thread.sleep(redrawDelayMs)
-                    if (agentNow(conn)) writeRaw(byteArrayOf(0x0c))
+                    if (agentNow(conn)) { onRedraw?.invoke(); writeRaw(byteArrayOf(0x0c)) }
                 }
             }
             else -> _state.value = Phase.TakenBack
@@ -107,6 +107,9 @@ class PaneController(
 
     /** Ввод, ушедший маку: поток презентации говорит маку, что метку, может быть, пора снять. */
     @Volatile var onTyped: ((ByteArray) -> Unit)? = null
+
+    /** Перед Ctrl+L агенту: он может напечатать весь разговор заново. Не из главного потока. */
+    @Volatile var onRedraw: (() -> Unit)? = null
 
     override fun write(data: ByteArray, offset: Int, count: Int) {
         if (_state.value != Phase.Live) return // ввод не-лидера демон всё равно выбросит

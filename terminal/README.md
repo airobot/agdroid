@@ -19,4 +19,6 @@ Changes against the original:
 - `TerminalView` tells the keyboard the field is plain text without suggestions when `TerminalViewClient.keyboardWords` says so (added), instead of Termux's password-like field: keyboards allow swipe typing there and still do not autocorrect, as the terminal of agterm's iPhone app does.
 - `TerminalView.setCursorHidden` (added) hides the cursor while the app's compose panel holds the caret, as agterm's iPhone app does.
 
+- `TerminalView.holdPicture` and `showLive` (added) keep the drawn text, or nothing, on screen while the emulator goes on taking output; `HoldListener` hears of a new size and of a touch, scroll or key. agdroid hides a conversation printed again this way, as agterm's iPhone app does (#1422).
+
 Each modified or added file says so in its header.

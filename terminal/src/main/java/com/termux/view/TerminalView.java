@@ -9,7 +9,8 @@
  * a grid the session keeps (TerminalSession.GridListener, the host's pane size) is drawn at that size instead of fitting
  * the view: a pinch zooms it, two fingers or a one-finger drag that sets off sideways move around it, and one-finger
  * touches act on what is drawn under them; in a split (setPaneSwitch) a clearly sideways drag pulls past the edge
- * toward the pane beside it and switches on lift (PaneSwipe).
+ * toward the pane beside it and switches on lift (PaneSwipe);
+ * holdPicture keeps what is drawn, or nothing, on screen while the emulator goes on taking output, until showLive.
  */
 package com.termux.view;
 
@@ -681,6 +682,7 @@ public final class TerminalView extends View {
         float offset = mSmoothScroll ? row * line - position : 0;
         if (offset < 0.5f) offset = 0;
         if (row == mTopRow && offset == mPixelOffset) return;
+        userAction();
         mTopRow = row;
         mPixelOffset = offset;
         if (!awakenScrollBars()) invalidate();
@@ -726,6 +728,7 @@ public final class TerminalView extends View {
 
     /** Perform a scroll, either from dragging the screen or by scrolling a mouse wheel. */
     void doScroll(MotionEvent event, int rowsDown) {
+        userAction();
         boolean up = rowsDown < 0;
         int amount = Math.abs(rowsDown);
         for (int i = 0; i < amount; i++) {
@@ -759,6 +762,7 @@ public final class TerminalView extends View {
     @TargetApi(23)
     public boolean onTouchEvent(MotionEvent event) {
         if (mEmulator == null) return true;
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) userAction();
         if (isFixedGrid() && !event.isFromSource(InputDevice.SOURCE_MOUSE)) {
             final int masked = event.getActionMasked();
             if (masked == MotionEvent.ACTION_DOWN) mTwoFingers = false;
@@ -1042,6 +1046,7 @@ public final class TerminalView extends View {
         }
 
         if (mTermSession == null) return;
+        userAction();
 
         // Ensure cursor is shown when a key is pressed down like long hold on (arrow) keys
         if (mEmulator != null)
@@ -1103,6 +1108,7 @@ public final class TerminalView extends View {
         if (mEmulator != null)
             mEmulator.setCursorBlinkState(true);
 
+        userAction();
         if (handleKeyCodeAction(keyCode, keyMod))
             return true;
 
@@ -1364,6 +1370,7 @@ public final class TerminalView extends View {
         }
 
         if (mEmulator == null || (newColumns != mEmulator.mColumns || newRows != mEmulator.mRows)) {
+            final boolean resized = mEmulator != null;
             mTermSession.updateSize(newColumns, newRows, (int) mRenderer.getFontWidth(), mRenderer.getFontLineSpacing());
             mEmulator = mTermSession.getEmulator();
             mClient.onEmulatorSet();
@@ -1375,7 +1382,47 @@ public final class TerminalView extends View {
             mTopRow = 0;
             scrollTo(0, 0);
             invalidate();
+            if (resized && mHoldListener != null) mHoldListener.onResized();
         }
+    }
+
+    /** Told on the main thread when the emulator got a new size and when the user acts on the text. */
+    public interface HoldListener {
+        void onResized();
+        void onUserAction();
+    }
+
+    private HoldListener mHoldListener;
+    private boolean mHeld;
+    /** What a held view draws; null for nothing. */
+    private android.graphics.Picture mHeldPicture;
+
+    public void setHoldListener(HoldListener listener) {
+        mHoldListener = listener;
+    }
+
+    /** Keeps the terminal as it is now, or nothing when {@code blank}, on screen until {@link #showLive()}. */
+    public void holdPicture(boolean blank) {
+        mHeldPicture = null;
+        if (!blank && mEmulator != null && getWidth() > 0 && getHeight() > 0) {
+            android.graphics.Picture picture = new android.graphics.Picture();
+            drawTerminal(picture.beginRecording(getWidth(), getHeight()));
+            picture.endRecording();
+            mHeldPicture = picture;
+        }
+        mHeld = true;
+        invalidate();
+    }
+
+    public void showLive() {
+        mHeld = false;
+        mHeldPicture = null;
+        invalidate();
+    }
+
+    /** A touch, a scroll or a key acts on the live text, so that has to be what is on screen. */
+    private void userAction() {
+        if (mHeld && mHoldListener != null) mHoldListener.onUserAction();
     }
 
     private boolean mCursorHidden;
@@ -1392,33 +1439,38 @@ public final class TerminalView extends View {
         if (mRenderer != null) mRenderer.mCursorHidden = mCursorHidden;
         if (mEmulator == null) {
             canvas.drawColor(0XFF000000);
+        } else if (mHeld) {
+            if (mHeldPicture != null) mHeldPicture.draw(canvas);
         } else {
-            // render the terminal view and highlight any selected text
-            int[] sel = mDefaultSelectors;
-            if (mTextSelectionCursorController != null) {
-                mTextSelectionCursorController.getSelectors(sel);
-            }
-
-            final boolean fixed = isFixedGrid();
-            if (fixed) {
-                canvas.save();
-                canvas.translate(-mPanX, -mPanY);
-                canvas.scale(mZoom, mZoom);
-            }
-            if (mPixelOffset > 0 && mTopRow > -mEmulator.getScreen().getActiveTranscriptRows()) {
-                // between rows: one more row, from the one above, shifted down by the part of it that shows
-                canvas.save();
-                canvas.translate(0, mPixelOffset - mRenderer.mFontLineSpacing);
-                mRenderer.render(mEmulator, canvas, mTopRow - 1, mEmulator.mRows + 1, sel[0], sel[1], sel[2], sel[3]);
-                canvas.restore();
-            } else {
-                mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3]);
-            }
-            if (fixed) canvas.restore();
-
+            drawTerminal(canvas);
             // render the text selection handles
             renderTextSelection();
         }
+    }
+
+    private void drawTerminal(Canvas canvas) {
+        // render the terminal view and highlight any selected text
+        int[] sel = mDefaultSelectors;
+        if (mTextSelectionCursorController != null) {
+            mTextSelectionCursorController.getSelectors(sel);
+        }
+
+        final boolean fixed = isFixedGrid();
+        if (fixed) {
+            canvas.save();
+            canvas.translate(-mPanX, -mPanY);
+            canvas.scale(mZoom, mZoom);
+        }
+        if (mPixelOffset > 0 && mTopRow > -mEmulator.getScreen().getActiveTranscriptRows()) {
+            // between rows: one more row, from the one above, shifted down by the part of it that shows
+            canvas.save();
+            canvas.translate(0, mPixelOffset - mRenderer.mFontLineSpacing);
+            mRenderer.render(mEmulator, canvas, mTopRow - 1, mEmulator.mRows + 1, sel[0], sel[1], sel[2], sel[3]);
+            canvas.restore();
+        } else {
+            mRenderer.render(mEmulator, canvas, mTopRow, sel[0], sel[1], sel[2], sel[3]);
+        }
+        if (fixed) canvas.restore();
     }
 
     public TerminalSession getCurrentSession() {
