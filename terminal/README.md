@@ -20,5 +20,6 @@ Changes against the original:
 - `TerminalView.setCursorHidden` (added) hides the cursor while the app's compose panel holds the caret, as agterm's iPhone app does.
 
 - `TerminalView.holdPicture` and `showLive` (added) keep the drawn text, or nothing, on screen while the emulator goes on taking output; `HoldListener` hears of a new size and of a touch, scroll or key. agdroid hides a conversation printed again this way, as agterm's iPhone app does (#1422).
+- `TextSelectionHandleView` keeps its window's size when it moves: drawn before the window was laid out, the handles of the first selection got a 0x0 window and stayed invisible.
 
 Each modified or added file says so in its header.

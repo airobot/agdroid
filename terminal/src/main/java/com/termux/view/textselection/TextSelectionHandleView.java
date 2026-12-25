@@ -1,3 +1,7 @@
+/*
+ * Modified by the agdroid authors (2026) from Termux terminal-view v0.118.3 (Apache License 2.0):
+ * a handle moved before its window is laid out keeps its size, so the first selection has handles too.
+ */
 package com.termux.view.textselection;
 
 import android.annotation.SuppressLint;
@@ -167,7 +171,7 @@ public class TextSelectionHandleView extends View {
                 int x1 = coords[0] + mPointX;
                 int y1 = coords[1] + mPointY;
                 if (mHandle != null)
-                    mHandle.update(x1, y1, getWidth(), getHeight());
+                    mHandle.update(x1, y1, -1, -1); // keep the size: a view not laid out yet would give the window 0x0
             } else {
                 show();
             }

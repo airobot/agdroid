@@ -10,6 +10,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 - A message panel over the terminal whose heading holds a very long run of spaces no longer freezes the app, and a heading that ends in `#`, as in "C#", keeps it.
 - When the Mac does not give the phone a window, the session list says why; it used to say there were no sessions. New session shows the same reason, or that the Mac has no open windows, and no longer loads forever (as on the iPhone).
+- The first text selection in a terminal has its handles right away; they appeared only from the second one.
 
 ## [0.12.0] - 2026-12-25
 
