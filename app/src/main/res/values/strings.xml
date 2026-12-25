@@ -258,6 +258,7 @@
     <string name="new_session_create">Create session</string>
     <string name="new_session_workspace">New workspace</string>
     <string name="new_session_window">Window</string>
+    <string name="new_session_no_windows">No open windows on the Mac. Open one there to start a session.</string>
     <string name="new_session_loading">Loading workspaces…</string>
     <string name="workspace_name">Workspace name</string>
     <string name="workspace_root">Top-Level Sessions</string>

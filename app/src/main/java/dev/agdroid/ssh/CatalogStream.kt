@@ -37,11 +37,13 @@ class CatalogStream(
 
     /**
      * [windows] — каталоги окон, из которых собраны строки (папки для новой сессии, группы для закрытия);
+     * [refused] — окна, которые мак не отдаёт, и почему; [loading] — каталог какого-то окна ещё в пути;
      * [checkedClose] — мак умеет закрывать с проверкой компаньонов, только тогда телефон предлагает «Закрыть».
      */
     data class State(
         val status: Status = Status.Connecting, val rows: List<SessionRow> = emptyList(), val fresh: Boolean = false,
         val windows: List<Pair<MacFeed.Window, CatalogSnapshot>> = emptyList(), val checkedClose: Boolean = false,
+        val refused: List<Pair<MacFeed.Window, UiText>> = emptyList(), val loading: Boolean = false,
     )
 
     private val _state = MutableStateFlow(State())
@@ -133,7 +135,9 @@ class CatalogStream(
                     val ready = feed.windows.mapNotNull { w -> feed.snapshot(w.id)?.let { w to it } }
                     if (ready.isNotEmpty()) onSnapshot()
                     _state.value = State(Status.Live, SessionList.build(ready), fresh = true, windows = ready,
-                        checkedClose = feed.versions?.checkedClose == true)
+                        checkedClose = feed.versions?.checkedClose == true,
+                        refused = feed.windows.mapNotNull { w -> feed.refusals[w.id]?.let { w to it } },
+                        loading = feed.windows.any { feed.snapshot(it.id) == null && it.id !in feed.refusals })
                 }
             }
         } finally {

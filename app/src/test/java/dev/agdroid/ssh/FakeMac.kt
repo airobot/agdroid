@@ -105,6 +105,9 @@ class FakeMac : AutoCloseable {
     @Volatile var presentDrop: (() -> Unit)? = null
     @Volatile var presentHello = """{"gen":7,"hello":{"kinds":["lead.report","offer.id","ended","asks.only","page.request","page.rejected","page.close","page.closed","page.command","page.state","page.content","page.pdf","page.document"],"mode":"mirror","version":1},"kind":"hello","rev":0}"""
     val presents = AtomicInteger()
+    /** Что мак отвечает вместо `catalog.windows` и каталога окна: пустой список, отказ окна. */
+    @Volatile var windowsReply: String? = null
+    @Volatile var windowRefusal: String? = null
     /** Не отвечать вообще (для сторожа тишины). */
     @Volatile var silentCatalog = false
 
@@ -277,8 +280,10 @@ class FakeMac : AutoCloseable {
                 val line = reader.readLine() ?: break
                 catalogReceived += line
                 when {
-                    line.startsWith("""{"hello"""") -> { write(if (checkedClose) fixture[0].replace("\"live\":true", "\"checkedClose\":true,\"live\":true") else fixture[0]); write(fixture[1]) }
-                    line.contains("\"catalog.window\"") && line.contains("\"hello\"") -> fixture.drop(2).forEach { write(it) }
+                    line.startsWith("""{"hello"""") -> { write(if (checkedClose) fixture[0].replace("\"live\":true", "\"checkedClose\":true,\"live\":true") else fixture[0]); write(windowsReply ?: fixture[1]) }
+                    line.contains("\"catalog.window\"") && line.contains("\"hello\"") -> windowRefusal?.let {
+                        write("""{"frame":{"kind":"refused","reason":"$it"},"kind":"catalog.window","window":"7AD05211-9E89-434B-BA33-41F431BE096D"}""")
+                    } ?: fixture.drop(2).forEach { write(it) }
                 }
             }
             exit.onExit(0)

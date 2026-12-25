@@ -33,7 +33,7 @@ class NewSessionSheetTest {
             MacFeed.Window("WIN-2", "Дом") to CatalogSnapshot("e", 1, "C2", listOf(CatalogWorkspace("WS-2", "notes"))),
         )
         val picked = mutableListOf<Pair<SessionAction, String>>()
-        rule.setContent { MaterialTheme { NewSessionSheet(windows, onPick = { a, w -> picked += a to w }, onDismiss = {}) } }
+        rule.setContent { MaterialTheme { NewSessionSheet(windows, emptyList(), loading = false, onPick = { a, w -> picked += a to w }, onDismiss = {}) } }
 
         rule.onNodeWithTag("new-session-workspace:notes").performClick()
         assertEquals(SessionAction.New("WS-2") to "WIN-2", picked.single())

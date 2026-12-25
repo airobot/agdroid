@@ -775,7 +775,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             initialPanelTab = remember(host) { dev.agdroid.hosts.PanelPrefs.tab(this@MainActivity, host) },
             onPanelTab = { dev.agdroid.hosts.PanelPrefs.setTab(this@MainActivity, host, it) },
         )
-        if (creating) NewSessionSheet(state.windows, onPick = { action, window -> creating = false; create(action, window) }, onDismiss = { creating = false })
+        if (creating) NewSessionSheet(state.windows, state.refused, state.loading, onPick = { action, window -> creating = false; create(action, window) }, onDismiss = { creating = false })
         renaming?.let { row ->
             RenameDialog(row.session.name, onDismiss = { renaming = null }, onRename = { name ->
                 renaming = null

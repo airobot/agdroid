@@ -257,6 +257,7 @@
     <string name="new_session_create">Создать сессию</string>
     <string name="new_session_workspace">Новая папка</string>
     <string name="new_session_window">Окно</string>
+    <string name="new_session_no_windows">На маке нет открытых окон. Откройте там окно, чтобы начать сессию.</string>
     <string name="new_session_loading">Загружаю папки…</string>
     <string name="workspace_name">Имя папки</string>
     <string name="workspace_root">Сессии верхнего уровня</string>

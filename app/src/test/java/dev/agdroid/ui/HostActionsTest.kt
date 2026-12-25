@@ -3,6 +3,8 @@ package dev.agdroid.ui
 import android.content.Context
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -132,6 +134,35 @@ class HostActionsTest {
         assertEquals(1, mac.answers.size)
         assertTrue(mac.answers.single(), mac.answers.single().contains("\"a1\"") && mac.answers.single().contains("\"y\""))
         assertTrue(mac.commands.last { it.contains("question answer") }.contains("P-Q"))
+    }
+
+    private fun withoutSessions(prepare: (FakeMac) -> Unit, block: () -> Unit) {
+        Welcome.done(ctx)
+        FakeMac().use { mac -> loggedInTo(mac) {
+            prepare(mac)
+            HostStore(ctx).save(Host("Mac Studio", "127.0.0.1", mac.port, "me", mac.hostKeyLine, "mac", presence = true))
+            ActivityScenario.launch(MainActivity::class.java).use {
+                waitForTag("sessions-new")
+                block()
+            }
+        } }
+    }
+
+    // мак не отдал окно: его сессии живы, список не говорит «сессий нет», а «Новая сессия» не грузится без конца
+    @Test fun aWindowTheMacRefusesSaysWhy() = withoutSessions({ it.windowRefusal = "window is busy" }) {
+        waitForTag("window-refused")
+        rule.onNodeWithTag("window-refused").assertTextEquals("window is busy")
+        rule.onNodeWithText(ctx.getString(R.string.sessions_none)).assertDoesNotExist()
+        rule.onNodeWithTag("sessions-new").performClick()
+        waitForTag("new-session-unavailable")
+        rule.onNode(hasText("window is busy") and hasAnyAncestor(hasTestTag("new-session"))).assertExists()
+        rule.onNodeWithText(ctx.getString(R.string.new_session_loading)).assertDoesNotExist()
+    }
+
+    @Test fun aMacWithoutWindowsDoesNotLoadForever() = withoutSessions({ it.windowsReply = """{"kind":"catalog.windows","windows":[]}""" }) {
+        rule.onNodeWithTag("sessions-new").performClick()
+        waitForTag("new-session-unavailable")
+        rule.onNodeWithText(ctx.getString(R.string.new_session_loading)).assertDoesNotExist()
     }
 
     // по адресу ответил сервер с другим ключом: ключ телефона ему не предъявляем, обойти нельзя, удаление спрашивает

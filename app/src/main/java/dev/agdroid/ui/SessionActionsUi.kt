@@ -55,6 +55,7 @@ import dev.agdroid.core.CatalogSession
 import dev.agdroid.core.CatalogSnapshot
 import dev.agdroid.core.MacFeed
 import dev.agdroid.core.SessionAction
+import dev.agdroid.core.UiText
 
 /**
  * Действия долгого нажатия (iOS SessionsView `RowAction`): у усыплённой — «Разбудить», «Усыпить на», «Режим
@@ -73,11 +74,13 @@ fun closing(windows: List<Pair<MacFeed.Window, CatalogSnapshot>>, id: String, wi
 
 /**
  * Новая сессия: папка из каталога окна или новая по имени (iOS `NewSessionSheet`). Окно выбирается, только когда их
- * несколько; новая папка уходит в выбранное окно.
+ * несколько; новая папка уходит в выбранное окно. Без окон — почему их нет ([refused] — мак отказал), загрузка — только
+ * пока каталог в пути (iOS #1429).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NewSessionSheet(windows: List<Pair<MacFeed.Window, CatalogSnapshot>>, onPick: (SessionAction, String) -> Unit, onDismiss: () -> Unit) {
+fun NewSessionSheet(windows: List<Pair<MacFeed.Window, CatalogSnapshot>>, refused: List<Pair<MacFeed.Window, UiText>>, loading: Boolean,
+                    onPick: (SessionAction, String) -> Unit, onDismiss: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var picked by remember { mutableStateOf(windows.firstOrNull()?.first?.id) }
     val destination = windows.firstOrNull { it.first.id == picked }?.first?.id ?: windows.firstOrNull()?.first?.id
@@ -86,7 +89,17 @@ fun NewSessionSheet(windows: List<Pair<MacFeed.Window, CatalogSnapshot>>, onPick
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         LazyColumn(Modifier.fillMaxWidth().testTag("new-session")) {
             item { Text(stringResource(R.string.new_session), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp)) }
-            if (windows.isEmpty()) item {
+            if (windows.isEmpty() && !loading) item {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                Column(Modifier.padding(24.dp).testTag("new-session-unavailable"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (refused.isEmpty()) Text(stringResource(R.string.new_session_no_windows), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    refused.forEach { (window, reason) ->
+                        val text = reason.get(context)
+                        Text(if (refused.size > 1) "${window.name}: $text" else text, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            else if (windows.isEmpty()) item {
                 Row(Modifier.padding(24.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     CircularProgressIndicator(Modifier.size(20.dp)); Text(stringResource(R.string.new_session_loading))
                 }

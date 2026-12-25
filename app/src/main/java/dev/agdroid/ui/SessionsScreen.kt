@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -378,8 +379,17 @@ fun SessionsScreen(
                         }
                     }
                 }
+                // сессии этих окон не показаны: без причины их сочли бы закрытыми (iOS SessionsView `sessions-refusal`)
+                items(state.refused, key = { "refused:${it.first.id}" }) { (window, reason) ->
+                    val text = reason.get(LocalContext.current)
+                    Text(if (state.windows.size + state.refused.size > 1) "${window.name}: $text" else text,
+                        Modifier.padding(16.dp).testTag("window-refused"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (state.status == CatalogStream.Status.Live && state.rows.none { it is SessionRow.Item }) {
-                    item { Text(stringResource(R.string.sessions_none), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    if (state.loading) item {
+                        Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
+                    }
+                    else if (state.refused.isEmpty()) item { Text(stringResource(R.string.sessions_none), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
                 if (query.isNotBlank() && rows.none { it is SessionRow.Item }) {
                     item { Text(stringResource(R.string.search_nothing, query), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
