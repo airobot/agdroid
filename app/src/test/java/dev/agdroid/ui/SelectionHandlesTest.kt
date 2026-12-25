@@ -31,7 +31,9 @@ class SelectionHandlesTest {
         when (m.returnType) { Integer.TYPE -> 0; java.lang.Boolean.TYPE -> false; java.lang.Float.TYPE -> 1f; else -> null }
     } as T
 
-    @Test fun theFirstSelectionHasHandlesToDrag() {
+    private val looper = shadowOf(Looper.getMainLooper())
+
+    private fun terminal(text: String): TerminalView {
         lateinit var sink: RemotePty.Sink
         val pty = object : RemotePty {
             override fun start(columns: Int, rows: Int, s: RemotePty.Sink) { sink = s }
@@ -45,16 +47,21 @@ class SelectionHandlesTest {
         view.setTerminalViewClient(client<TerminalViewClient>())
         view.setTextSize(20)
         activity.setContentView(view)
-        val looper = shadowOf(Looper.getMainLooper())
         looper.idle()
         view.attachSession(TerminalSession(pty, 100, client<TerminalSessionClient>()))
         view.updateSize()
-        "\r\n\r\nselect some words".toByteArray().let { sink.onBytes(it, it.size) }
+        text.toByteArray().let { sink.onBytes(it, it.size) }
         looper.idle()
+        return view
+    }
 
-        val now = SystemClock.uptimeMillis()
-        val press = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, view.getPointX(2) + 1f, view.getPointY(3) - 5f, 0)
-        view.startTextSelectionMode(press)
+    private val down = SystemClock.uptimeMillis()
+    private fun TerminalView.event(action: Int, column: Int, row: Int) =
+        MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, getPointX(column) + 1f, getPointY(row + 1) - 5f, 0)
+
+    @Test fun theFirstSelectionHasHandlesToDrag() {
+        val view = terminal("\r\n\r\nselect some words")
+        view.startTextSelectionMode(view.event(MotionEvent.ACTION_DOWN, 2, 2))
         view.draw(android.graphics.Canvas(android.graphics.Bitmap.createBitmap(view.width, view.height, android.graphics.Bitmap.Config.ARGB_8888)))
         looper.idle()
 
@@ -62,6 +69,21 @@ class SelectionHandlesTest {
         val handles = WindowInspector.getGlobalWindowViews().flatMap(::inside).filterIsInstance<TextSelectionHandleView>()
         assertEquals(2, handles.size)
         assertTrue(handles.joinToString { "${it.rootView.width}x${it.rootView.height}" }, handles.all { it.rootView.width > 0 && it.rootView.height > 0 })
+    }
+
+    // палец ещё не поднят: слова добавляются в обе стороны от первого, а после отрыва выделение двигают только ручки
+    @Test fun draggingOnAfterTheLongPressAddsWords() {
+        val view = terminal("\r\n\r\none (two) three\r\nfour five")
+        view.dispatchTouchEvent(view.event(MotionEvent.ACTION_DOWN, 6, 2))
+        looper.idleFor(java.time.Duration.ofSeconds(1))
+        assertEquals("two", view.selectedText)
+        view.dispatchTouchEvent(view.event(MotionEvent.ACTION_MOVE, 1, 3))
+        assertEquals("two) three\nfour", view.selectedText)
+        view.dispatchTouchEvent(view.event(MotionEvent.ACTION_MOVE, 1, 2))
+        assertEquals("one (two", view.selectedText)
+        view.dispatchTouchEvent(view.event(MotionEvent.ACTION_UP, 1, 2))
+        looper.idle()
+        assertEquals("one (two", view.selectedText)
     }
 
     private fun inside(v: View): List<View> = listOf(v) + if (v is ViewGroup) (0 until v.childCount).flatMap { inside(v.getChildAt(it)) } else emptyList()

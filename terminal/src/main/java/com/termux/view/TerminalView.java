@@ -10,6 +10,7 @@
  * the view: a pinch zooms it, two fingers or a one-finger drag that sets off sideways move around it, and one-finger
  * touches act on what is drawn under them; in a split (setPaneSwitch) a clearly sideways drag pulls past the edge
  * toward the pane beside it and switches on lift (PaneSwipe);
+ * dragging on after a long press adds words to the selection;
  * holdPicture keeps what is drawn, or nothing, on screen while the emulator goes on taking output, until showLive.
  */
 package com.termux.view;
@@ -807,6 +808,7 @@ public final class TerminalView extends View {
 
         if (isSelectingText()) {
             updateFloatingToolbarVisibility(event);
+            getTextSelectionCursorController().drag(event);
             mGestureRecognizer.onTouchEvent(event);
             return true;
         } else if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {

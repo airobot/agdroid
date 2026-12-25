@@ -6,6 +6,10 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Changed
+
+- A long press in a terminal selects the word without the brackets, quotes and punctuation around it, or the whole link, so Open link is there right away. Keep holding and drag to add whole words (as on the iPhone).
+
 ### Fixed
 
 - A message panel over the terminal whose heading holds a very long run of spaces no longer freezes the app, and a heading that ends in `#`, as in "C#", keeps it.

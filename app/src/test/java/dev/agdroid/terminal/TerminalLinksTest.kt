@@ -4,6 +4,7 @@ import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalOutput
 import com.termux.terminal.TerminalSessionClient
 import com.termux.view.TerminalLinks
+import com.termux.view.TerminalWords
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -73,6 +74,31 @@ class TerminalLinksTest {
         // it may go on past what the terminal holds, so the part shown can name another page
         val e = screen(10, "\r\n\r\n\r\n\r\n\r\nhttps://ex")
         assertNull(e.linkAt(2, 5))
+    }
+
+    private fun TerminalEmulator.press(column: Int, row: Int) = TerminalWords.at(screen, mColumns, mRows, column, row)
+        .let { (x1, y1, x2, y2) -> screen.getSelectedText(x1, y1, x2, y2) }
+
+    // скобка, попавшая в выделение, уходила в буфер обмена вместе со словом, а у ссылки прятала «Открыть»
+    @Test fun aLongPressTakesTheWordWithoutWhatStandsAroundIt() {
+        val e = screen(60, "run \"make\" in (~/src/a-b_c.txt): --force 日本語, ok\r\nsee (https://example.com/a?b=c:d).")
+        assertEquals("make", e.press(6, 0))
+        assertEquals("~/src/a-b_c.txt", e.press(20, 0))
+        assertEquals("--force", e.press(36, 0))
+        for (half in 41..46) assertEquals("日本語", e.press(half, 0))
+        assertEquals("(", e.press(14, 0))
+        assertEquals("https://example.com/a?b=c:d", e.press(8, 1)) // двоеточие слово кончает, ссылку — нет
+        assertEquals("", e.press(59, 3).trim())
+    }
+
+    @Test fun aLongPressFollowsWrappedRows() {
+        val e = screen(10, "a longword-over-rows b\r\nhttps://example.com/wrapped")
+        for ((x, y) in listOf(5 to 0, 3 to 1)) assertEquals("longword-over-rows", e.press(x, y))
+        assertEquals("https://example.com/wrapped", e.press(2, 4))
+        // ссылку разорвала сама программа: берётся часть этой строки, без отступа следующей; адрес в меню целый
+        val broken = screen(20, "  https://example.co\r\n  m/a/b/c done\r\n")
+        assertEquals("m/a/b/c", broken.press(4, 1))
+        assertEquals("https://example.co", broken.press(4, 0))
     }
 
     @Test fun aSelectionOffersTheLinkOnlyWhenItLiesInOne() {

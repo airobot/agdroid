@@ -1,6 +1,7 @@
 /*
  * Modified by the agdroid authors (2026) from Termux terminal-view v0.118.3 (Apache License 2.0):
  * a selection that lies in one web link offers Open link and Copy link (TerminalLinks.selected), as agterm's iPhone app does;
+ * a long press selects a link or a word (TerminalWords) and dragging before the lift adds words, as that app does;
  * no More item: it opened the Termux app's context menu, which agdroid does not have.
  */
 package com.termux.view.textselection;
@@ -24,6 +25,7 @@ import com.termux.terminal.WcWidth;
 import com.termux.view.R;
 import com.termux.view.TerminalLinks;
 import com.termux.view.TerminalView;
+import com.termux.view.TerminalWords;
 
 public class TextSelectionCursorController implements CursorController {
 
@@ -35,6 +37,9 @@ public class TextSelectionCursorController implements CursorController {
 
     private final int mHandleHeight;
     private int mSelX1 = -1, mSelX2 = -1, mSelY1 = -1, mSelY2 = -1;
+
+    /** The first word, while the finger that selected it is down: first column and row, last column and row. */
+    private int[] mWord;
 
     private ActionMode mActionMode;
     public final int ACTION_COPY = 1;
@@ -82,6 +87,7 @@ public class TextSelectionCursorController implements CursorController {
         }
 
         mSelX1 = mSelY1 = mSelX2 = mSelY2 = -1;
+        mWord = null;
         mIsSelectingText = false;
 
         return true;
@@ -131,22 +137,40 @@ public class TextSelectionCursorController implements CursorController {
     }
 
     public void setInitialTextSelectionPosition(MotionEvent event) {
-        int[] columnAndRow = terminalView.getColumnAndRow(event, true);
-        mSelX1 = mSelX2 = columnAndRow[0];
-        mSelY1 = mSelY2 = columnAndRow[1];
-
-        TerminalBuffer screen = terminalView.mEmulator.getScreen();
-        if (!" ".equals(screen.getSelectedText(mSelX1, mSelY1, mSelX1, mSelY1))) {
-            // Selecting something other than whitespace. Expand to word.
-            while (mSelX1 > 0 && !"".equals(screen.getSelectedText(mSelX1 - 1, mSelY1, mSelX1 - 1, mSelY1))) {
-                mSelX1--;
-            }
-            while (mSelX2 < terminalView.mEmulator.mColumns - 1 && !"".equals(screen.getSelectedText(mSelX2 + 1, mSelY1, mSelX2 + 1, mSelY1))) {
-                mSelX2++;
-            }
-        }
+        mWord = wordAt(event);
+        select(mWord);
     }
-    
+
+    private int[] wordAt(MotionEvent event) {
+        int[] cell = terminalView.getColumnAndRow(event, true);
+        return TerminalWords.at(terminalView.mEmulator.getScreen(), terminalView.mEmulator.mColumns, terminalView.mEmulator.mRows, cell[0], cell[1]);
+    }
+
+    private void select(int[] range) {
+        mSelX1 = range[0];
+        mSelY1 = range[1];
+        mSelX2 = range[2];
+        mSelY2 = range[3];
+    }
+
+    private static boolean before(int x, int y, int otherX, int otherY) {
+        return y < otherY || y == otherY && x < otherX;
+    }
+
+    /** The finger that started the selection has not lifted yet: dragging it adds whole words to the first one. */
+    public void drag(MotionEvent event) {
+        if (mWord == null) return;
+        if (event.getActionMasked() != MotionEvent.ACTION_MOVE) {
+            mWord = null;
+            return;
+        }
+        int[] word = wordAt(event);
+        boolean starts = before(word[0], word[1], mWord[0], mWord[1]);
+        boolean ends = before(mWord[2], mWord[3], word[2], word[3]);
+        select(new int[] { starts ? word[0] : mWord[0], starts ? word[1] : mWord[1], ends ? word[2] : mWord[2], ends ? word[3] : mWord[3] });
+        terminalView.invalidate();
+    }
+
     public void setActionModeCallBacks() {
         final ActionMode.Callback callback = new ActionMode.Callback() {
             @Override
@@ -375,6 +399,10 @@ public class TextSelectionCursorController implements CursorController {
     public void decrementYTextSelectionCursors(int decrement) {
         mSelY1 -= decrement;
         mSelY2 -= decrement;
+        if (mWord != null) {
+            mWord[1] -= decrement;
+            mWord[3] -= decrement;
+        }
     }
 
     public boolean onTouchEvent(MotionEvent event) {
