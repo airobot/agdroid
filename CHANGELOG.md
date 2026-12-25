@@ -6,6 +6,10 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Changed
+
+- The terminal keeps a narrow margin at both sides, so text no longer touches the screen edge, and a pink workspace is now easy to tell from a red one (as on the iPhone).
+
 ## [0.11.0] - 2026-12-24
 
 ### Changed

@@ -3,6 +3,7 @@ package dev.agdroid.ui
 import androidx.compose.foundation.layout.windowInsetsPadding
 
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.asPaddingValues
 
 import androidx.compose.foundation.layout.WindowInsets
 
@@ -674,7 +675,8 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
         },
     ) { modifier ->
         AndroidView(
-            modifier = modifier.testTag("terminal"),
+            // поле только у текста: страница поверх терминала занимает его место целиком, как на iPhone
+            modifier = modifier.padding(horizontal = terminalMargin()).testTag("terminal"),
             factory = { ctx ->
                 TerminalView(ctx, null).apply {
                     holder[0] = this
@@ -835,3 +837,15 @@ object TerminalLook {
 /** Цвет мака `#rrggbb`; иное (имена ghostty, `cell-foreground`) не разбираем — остаётся цвет телефона. */
 fun hostColor(value: String): Int? =
     value.takeIf { it.matches(Regex("#[0-9a-fA-F]{6}")) }?.let { (0xFF000000 or it.drop(1).toLong(16)).toInt() }
+
+/**
+ * Поле по бокам терминала, чтобы буквы не липли к краю экрана (iOS 685b3143, `TerminalView.margin`): 8 dp, за вычетом
+ * того, что уже оставил вырез экрана или жестовая панель сбоку.
+ */
+@Composable
+private fun terminalMargin(): androidx.compose.ui.unit.Dp {
+    val safe = WindowInsets.safeDrawing.asPaddingValues()
+    val dir = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val side = maxOf(safe.calculateLeftPadding(dir), safe.calculateRightPadding(dir))
+    return (8.dp - side).coerceAtLeast(0.dp)
+}

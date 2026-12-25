@@ -145,12 +145,13 @@ fun statusColor(s: dev.agdroid.core.CatalogStatus): Color = tintColor(s.color) ?
 
 /** Оттенок agterm (`red`…`mint` или `#rrggbb`) в цвет; null — нет оттенка. */
 fun tintColor(tint: String?): Color? {
+    // розовый не системный: системный почти не отличить от красного на строке (agterm TintColor.pinkHex, 4605ae4e)
     if (tint.isNullOrBlank()) return null
     if (tint.length == 7 && tint[0] == '#') return tint.drop(1).toLongOrNull(16)?.let { Color(0xFF000000 or it) }
     return when (tint) {
         "red" -> Color(0xFFFF3B30); "orange" -> Color(0xFFFF9500); "yellow" -> Color(0xFFFFCC00)
         "green" -> Color(0xFF34C759); "blue" -> Color(0xFF007AFF); "purple" -> Color(0xFFAF52DE)
-        "gray" -> Color(0xFF8E8E93); "teal" -> Color(0xFF30B0C7); "pink" -> Color(0xFFFF2D55)
+        "gray" -> Color(0xFF8E8E93); "teal" -> Color(0xFF30B0C7); "pink" -> Color(0xFFF050B0)
         "brown" -> Color(0xFFA2845E); "indigo" -> Color(0xFF5856D6); "mint" -> Color(0xFF00C7BE)
         else -> null
     }
