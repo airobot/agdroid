@@ -191,6 +191,61 @@ class HostIntegrationTest {
         assertEquals(0, mac.subscribes.get())
     }
 
+    private fun configureServer(): String {
+        val epoch = "AAAAAAAA-1111-2222-3333-444444444444.activity"
+        mac.version = """{"ok":true,"result":{"app":{"version":"0.49.0"},"headless":true,"versions":{"catalog":1,"checkedClose":true,"protocol":1,"server":"0.49.0","statusSince":true}}}"""
+        mac.serverCatalog = listOf(
+            """{"hello":{"epoch":"$epoch","version":1,"versions":{"catalog":1,"checkedClose":true,"protocol":1,"server":"0.49.0","statusSince":true}},"kind":"hello"}""",
+            """{"kind":"snapshot","snapshot":{"catalogID":"BBBBBBBB-1111-2222-3333-444444444444","epoch":"$epoch","rev":0,"versions":{"catalog":1,"checkedClose":true,"protocol":1,"server":"0.49.0","statusSince":true},"workspaces":[{"id":"W1","name":"Work","sessions":[{"id":"S1","name":"server-task","primary":"P1","lifecycle":"live","panes":[{"identity":"P1","daemon":"agterm-11111111111111111111111111111111","endpoint":{"executable":"/zmx","socketDirectory":"/tmp"}}]}]}]}}""",
+        )
+        return epoch
+    }
+
+    @Test fun agtermServerServesSessionsAndDeltas() {
+        val epoch = configureServer()
+        val s = stream()
+        val st = s.await { it.status == CatalogStream.Status.Live && items(it).size == 1 }
+        assertTrue(st.server)
+        assertTrue(st.checkedClose)
+        assertEquals("server-task", items(st).single().session.name)
+        assertEquals("BBBBBBBB-1111-2222-3333-444444444444", st.windows.single().second.catalogID)
+        mac.catalogOut!!("""{"kind":"ping"}""")
+        mac.awaitReceived({ it == """{"kind":"ack"}""" })
+        mac.catalogOut!!("""{"epoch":"$epoch","kind":"session.changed","rev":1,"session":{"id":"S1","name":"server-task","primary":"P1","lifecycle":"live","status":{"state":"blocked"}}}""")
+        val after = s.await { it.rows.firstOrNull() == SessionRow.Header("", SessionRow.Kind.NEEDS_YOU) }
+        assertEquals("S1", (after.rows[1] as SessionRow.Item).session.id)
+    }
+
+    @Test fun agtermServerWatchAlertsWithoutMacAwayProbe() {
+        val epoch = configureServer()
+        val alerts = java.util.concurrent.LinkedBlockingQueue<dev.agdroid.core.AlertRules.Alert>()
+        val settled = java.util.concurrent.LinkedBlockingQueue<Set<String>>()
+        val w = HostWatch({ device() }, onAlert = { alerts += it }, awayEveryMs = 150, onSettled = { settled += it })
+        w.start()
+        try {
+            w.stream!!.await { items(it).size == 1 }
+            mac.catalogOut!!("""{"epoch":"$epoch","kind":"session.changed","rev":1,"session":{"id":"S1","name":"server-task","primary":"P1","lifecycle":"live","status":{"state":"blocked"}}}""")
+            val a = alerts.poll(5, java.util.concurrent.TimeUnit.SECONDS)
+            assertEquals("S1", a?.sessionId)
+            val deadline = System.currentTimeMillis() + 5_000
+            var sawWaiting = false
+            while (System.currentTimeMillis() < deadline) {
+                val s = settled.poll(100, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
+                if ("S1" in s) { sawWaiting = true; break }
+            }
+            assertTrue("ожидали S1 в списке ждущих", sawWaiting)
+            assertEquals(0, mac.awayProbes.get())
+            mac.catalogOut!!("""{"epoch":"$epoch","kind":"session.changed","rev":2,"session":{"id":"S1","name":"server-task","primary":"P1","lifecycle":"live"}}""")
+            var cleared = false
+            val clearDeadline = System.currentTimeMillis() + 5_000
+            while (System.currentTimeMillis() < clearDeadline) {
+                val s = settled.poll(100, java.util.concurrent.TimeUnit.MILLISECONDS) ?: continue
+                if ("S1" !in s) { cleared = true; break }
+            }
+            assertTrue("ожидали снятие S1 из списка ждущих", cleared)
+        } finally { w.stop() }
+    }
+
     private fun device(): HostConnection {
         mac.allowed += ecOpenSsh(phone)
         return HostConnection.open("127.0.0.1", mac.port, "me", HostCheck.Pinned(mac.hostKeyLine), HostConnection.Auth.Key(phone))

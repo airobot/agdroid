@@ -21,7 +21,7 @@ sealed interface SessionAction {
         is CompanionOf -> listOf("session", "new", "--parent", parent)
         is New -> listOf("session", "new", "--workspace", workspace)
         is NewWorkspace -> listOf("session", "new", "--create-workspace") + optionArgument("--workspace-name", name)
-    } + (window?.let { listOf("--window", it, "--no-select") } ?: emptyList())
+    } + (window?.takeIf { it.isNotEmpty() }?.let { listOf("--window", it, "--no-select") } ?: emptyList())
 
     companion object {
         /** Закрыть `id` ровно с этими компаньонами: если группа уже другая, мак откажет. */
@@ -31,21 +31,21 @@ sealed interface SessionAction {
         /** Флаг сессии из меню строки (iOS SessionAction.flagArguments): пункт меню переключает то, что показано. */
         fun flagArguments(session: CatalogSession, window: String?) =
             listOf("session", "flag", if (session.flagged == true) "off" else "on", "--target", session.id) +
-                (window?.let { listOf("--window", it) } ?: emptyList())
+                (window?.takeIf { it.isNotEmpty() }?.let { listOf("--window", it) } ?: emptyList())
 
         /** `reload` или `close` панели окна, пока она та же страница: замену на маке телефон не тронет (iOS `panelArguments`). */
         fun panelArguments(verb: String, window: String, page: String) =
             listOf("sidebar", "panel", verb, "--window", window, "--page", page)
 
         fun renameArguments(id: String, window: String?) =
-            listOf("session", "rename", "--target", id) + (window?.let { listOf("--window", it) } ?: emptyList())
+            listOf("session", "rename", "--target", id) + (window?.takeIf { it.isNotEmpty() }?.let { listOf("--window", it) } ?: emptyList())
 
         /**
          * Оригинал картинки страницей-картинкой на панели, которую ведёт телефон (docs/protocol/04: `overlay open --image`);
          * мак сам проверяет, что файл — картинка, и отдаёт её телефону. [side] — `primary`/`split` в разделённой сессии.
          */
         fun imageArguments(id: String, window: String?, side: String?, path: String) =
-            listOf("session", "overlay", "open", "--target", id) + (window?.let { listOf("--window", it) } ?: emptyList()) +
+            listOf("session", "overlay", "open", "--target", id) + (window?.takeIf { it.isNotEmpty() }?.let { listOf("--window", it) } ?: emptyList()) +
                 (side?.let { listOf("--pane", it) } ?: emptyList()) + optionArgument("--image", path)
 
         /** `--pane-id` только для разделённой сессии: одиночная работает и со старым маком. */

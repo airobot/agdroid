@@ -110,6 +110,8 @@ class FakeMac : AutoCloseable {
     @Volatile var windowRefusal: String? = null
     /** Не отвечать вообще (для сторожа тишины). */
     @Volatile var silentCatalog = false
+    /** Режим agterm-server: одиночный каталог без обёртки `catalog.window`; отказ на `windows:true`. */
+    @Volatile var serverCatalog: List<String>? = null
 
     private val fixture = File("../docs/protocol/fixtures/catalog-mac-live.ndjson").readLines()
 
@@ -279,11 +281,20 @@ class FakeMac : AutoCloseable {
             while (true) {
                 val line = reader.readLine() ?: break
                 catalogReceived += line
+                val server = serverCatalog
+                if (server != null) {
+                    if (line.startsWith("""{"hello"""")) {
+                        if (line.contains("\"windows\":true")) {
+                            write("""{"final":true,"kind":"refused","reason":"this host serves one catalog, not windows"}""")
+                        } else server.forEach { write(it) }
+                    }
+                    continue
+                }
                 when {
                     line.startsWith("""{"hello"""") -> { write(if (checkedClose) fixture[0].replace("\"live\":true", "\"checkedClose\":true,\"live\":true") else fixture[0]); write(windowsReply ?: fixture[1]) }
                     line.contains("\"catalog.window\"") && line.contains("\"hello\"") -> windowRefusal?.let {
                         write("""{"frame":{"kind":"refused","reason":"$it"},"kind":"catalog.window","window":"7AD05211-9E89-434B-BA33-41F431BE096D"}""")
-                    } ?: fixture.drop(2).forEach { write(it) }
+                    } ?: fixture.drop(2).forEach { write(if (checkedClose) it.replace("\"live\":true", "\"checkedClose\":true,\"live\":true") else it) }
                 }
             }
             exit.onExit(0)

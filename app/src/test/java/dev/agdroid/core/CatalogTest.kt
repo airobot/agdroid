@@ -201,4 +201,83 @@ class CatalogTest {
         assertEquals(setOf("SHOWN", "OVER"), alerts.map { it.sessionId }.toSet())
         assertEquals("blocked", SessionList.worst(listOf(snap), now = 1000.0)?.state)
     }
+
+    @Test fun serverFeedReadsSingleCatalogAndDeltas() {
+        val feed = ServerFeed()
+        val hello = feed.hello()
+        assertTrue(hello.contains("\"activity\":true") && hello.contains("\"pageRows\":true"))
+        assertFalse(hello.contains("\"windows\""))
+        assertEquals(listOf("""{"kind":"ack"}"""), feed.onLine("""{"kind":"ping"}""").send)
+
+        val epoch = "E1.activity"
+        assertFalse(feed.onLine("""{"hello":{"epoch":"$epoch","version":1,"versions":{"catalog":1,"checkedClose":true,"protocol":1,"server":"0.49.0","statusSince":true}},"kind":"hello"}""").restart)
+        assertEquals(true, feed.versions?.checkedClose)
+        val snap = """{"kind":"snapshot","snapshot":{"catalogID":"CAT-1","epoch":"$epoch","rev":0,"workspaces":[{"id":"W1","name":"Work","sessions":[{"id":"S1","name":"api","primary":"P1","lifecycle":"live","panes":[{"identity":"P1","daemon":"agterm-11111111111111111111111111111111"}]}]}]}}"""
+        assertTrue(feed.onLine(snap).changed)
+        assertEquals("CAT-1", feed.snapshot("")?.catalogID)
+
+        val delta = """{"epoch":"$epoch","kind":"session.changed","rev":1,"session":{"id":"S1","name":"api","primary":"P1","lifecycle":"live","status":{"state":"blocked"}}}"""
+        assertTrue(feed.onLine(delta).changed)
+        val rows = SessionList.build(feed.windows.map { it to feed.snapshot(it.id)!! })
+        assertEquals(SessionRow.Header("", SessionRow.Kind.NEEDS_YOU), rows[0])
+        assertEquals("S1", (rows[1] as SessionRow.Item).session.id)
+        assertTrue(rows.none { it is SessionRow.Header && it.kind == SessionRow.Kind.WINDOW })
+
+        // пропуск ревизии → переподписка через restart (iOS CatalogFeed.swift)
+        assertTrue(feed.onLine("""{"epoch":"$epoch","kind":"catalog.skip","rev":9}""").restart)
+        // временный отказ сохраняет причину хоста, окончательный останавливает поток
+        val retry = feed.onLine("""{"kind":"refused","final":false,"reason":"busy"}""")
+        assertTrue(retry.restart)
+        assertEquals(UiText.raw("busy"), retry.restartReason)
+        val refused = feed.onLine("""{"kind":"refused","final":true,"reason":"nope"}""")
+        assertEquals(UiText.raw("nope"), refused.hostRefused)
+    }
+
+    @Test fun serverFeedChecksHelloCompatibilityAndAssemblesChunkedSnapshot() {
+        assertEquals(UiText.of(R.string.agterm_cannot), ServerFeed().onLine("""{"hello":{"epoch":"e","version":1},"kind":"hello"}""").hostRefused)
+        assertEquals(UiText.of(R.string.mac_unknown_format),
+            ServerFeed().onLine("""{"hello":{"epoch":"e","version":1,"versions":{"catalog":99,"protocol":1,"server":"1.0"}},"kind":"hello"}""").hostRefused)
+        assertEquals(UiText.of(R.string.mac_unknown_format),
+            ServerFeed().onLine("""{"hello":{"epoch":"e","version":1,"versions":{"catalog":1,"protocol":0,"server":"1.0"}},"kind":"hello"}""").hostRefused)
+
+        val feed = ServerFeed()
+        val epoch = "E2.activity"
+        feed.onLine("""{"hello":{"epoch":"$epoch","version":1,"versions":{"catalog":1,"checkedClose":true,"protocol":1,"server":"0.49.0"}},"kind":"hello"}""")
+        val snapBytes = """{"catalogID":"CAT-2","epoch":"$epoch","rev":0,"versions":{"catalog":1,"checkedClose":true,"protocol":1,"server":"0.49.0"},"workspaces":[{"id":"W1","name":"Work","sessions":[{"id":"S1","name":"api","primary":"P1","lifecycle":"live"}]}]}""".toByteArray()
+        val half = snapBytes.size / 2
+        val p0 = Base64.getEncoder().encodeToString(snapBytes.copyOfRange(0, half))
+        val p1 = Base64.getEncoder().encodeToString(snapBytes.copyOfRange(half, snapBytes.size))
+        assertFalse(feed.onLine("""{"data":"$p0","index":0,"kind":"snapshot.chunk"}""").changed)
+        assertFalse(feed.onLine("""{"data":"$p1","index":1,"kind":"snapshot.chunk"}""").changed)
+        assertTrue(feed.onLine("""{"chunks":2,"epoch":"$epoch","kind":"snapshot.commit","rev":0}""").changed)
+        assertEquals("CAT-2", feed.snapshot("")?.catalogID)
+        assertEquals(true, feed.snapshot("")?.versions?.checkedClose)
+    }
+
+    @Test fun versionProbeMatchesIosPrecedenceAndRetriesTransientFailures() {
+        val probe = dev.agdroid.ssh.CatalogStream.Companion::probeVersion
+        assertEquals(dev.agdroid.ssh.CatalogStream.VersionProbe.Server,
+            probe(0, """{"ok":true,"result":{"versions":{"catalog":1},"macCatalog":{"windows":true}}}"""))
+        assertTrue(probe(0, """{"ok":false,"error":"restarting","result":{"versions":{"catalog":1}}}""") is dev.agdroid.ssh.CatalogStream.VersionProbe.Retry)
+        assertTrue(probe(1, """{"ok":true,"result":{"versions":{"catalog":1}}}""") is dev.agdroid.ssh.CatalogStream.VersionProbe.Retry)
+        assertTrue(probe(null, """{"ok":true,"result":{"versions":{"catalog":1}}}""") is dev.agdroid.ssh.CatalogStream.VersionProbe.Retry)
+        assertTrue(probe(0, """{"result":{"versions":{"catalog":1}}}""") is dev.agdroid.ssh.CatalogStream.VersionProbe.Retry)
+        assertEquals(dev.agdroid.ssh.CatalogStream.VersionProbe.Refused(UiText.of(R.string.agterm_cannot)),
+            probe(0, """{"ok":true,"result":{"versions":null}}"""))
+        assertEquals(dev.agdroid.ssh.CatalogStream.VersionProbe.Mac,
+            probe(0, """{"ok":true,"result":{"macCatalog":{"windows":true}}}"""))
+        assertEquals(dev.agdroid.ssh.CatalogStream.VersionProbe.Refused(UiText.of(R.string.agterm_update)),
+            probe(0, """{"ok":true,"result":{"macCatalog":{"windows":false}}}"""))
+    }
+
+    @Test fun serverActionsOmitWindowFlagWhenWindowIsEmpty() {
+        assertEquals(listOf("session", "new", "--workspace", "W1"), SessionAction.New("W1").arguments(""))
+        assertEquals(listOf("session", "rename", "--target", "S1"), SessionAction.renameArguments("S1", ""))
+        assertEquals(listOf("session", "flag", "on", "--target", "S1"), SessionAction.flagArguments(CatalogSession("S1", "api", flagged = false), ""))
+        assertEquals(listOf("session", "snooze", "--target", "S1", "--for=1h"), Snooze.snoozeArguments("S1", "", "1h", null))
+        assertEquals(listOf("session", "unsnooze", "--target", "S1"), Snooze.unsnoozeArguments("S1", ""))
+        // закрытие с проверкой всегда несёт catalogID в --window: agterm-server сверяет его со своим
+        assertEquals(listOf("session", "close", "--target", "S1", "--window", "CAT-1", "--expect-companions=C1"),
+            SessionAction.closeArguments("S1", "CAT-1", listOf("C1")))
+    }
 }

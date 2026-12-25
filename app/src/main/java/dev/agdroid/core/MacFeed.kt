@@ -9,11 +9,21 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 
+/** Общий интерфейс потока каталога: [MacFeed] для окон мака и [ServerFeed] для одного каталога agterm-server. */
+interface CatalogFeed {
+    val windows: List<MacFeed.Window>
+    val refusals: Map<String, UiText>
+    val versions: CatalogVersions?
+    fun snapshot(window: String): CatalogSnapshot?
+    fun hello(): String
+    fun onLine(line: String): MacFeed.Result
+}
+
 /**
  * Протокол каталога мака в режиме «все окна» (docs/protocol/01 §2.5): один стрим, окна по одному,
  * кадры окна обёрнуты в `catalog.window`. Без сети: строка на вход, строки на отправку на выход.
  */
-class MacFeed {
+class MacFeed : CatalogFeed {
     data class Window(val id: String, val name: String)
 
     data class Result(
@@ -21,31 +31,33 @@ class MacFeed {
         val changed: Boolean = false,
         /** Стрим надо открыть заново (через backoff). */
         val restart: Boolean = false,
+        /** Причина перезапуска, если её назвал хост (иначе покажем общую про нечитаемый кадр). */
+        val restartReason: UiText? = null,
         /** Хост отказал насовсем (например, выключены Live sessions). */
         val hostRefused: UiText? = null,
     )
 
-    var windows: List<Window> = emptyList()
+    override var windows: List<Window> = emptyList()
         private set
     private val cursors = mutableMapOf<String, CatalogCursor>()
     private val unanswered = mutableMapOf<String, Int>()
     private val rereads = mutableMapOf<String, Int>()
-    val refusals = mutableMapOf<String, UiText>()
+    override val refusals = mutableMapOf<String, UiText>()
     private val queue = ArrayDeque<String>()
     private var asking: String? = null
 
-    fun snapshot(window: String): CatalogSnapshot? = cursors[window]?.snapshot
+    override fun snapshot(window: String): CatalogSnapshot? = cursors[window]?.snapshot
 
     /** Версии из hello потока: что умеет мак. */
-    var versions: CatalogVersions? = null
+    override var versions: CatalogVersions? = null
         private set
 
-    fun hello(): String = buildJsonObject {
+    override fun hello(): String = buildJsonObject {
         putJsonObject("hello") { put("activity", true); put("version", CatalogCursor.CODEC_VERSION); put("windows", true) }
         put("kind", "hello")
     }.toString()
 
-    fun onLine(line: String): Result {
+    override fun onLine(line: String): Result {
         val frame = runCatching { catalogJson.parseToJsonElement(line).jsonObject }.getOrNull() ?: return Result(restart = true)
         return when (frame.str("kind")) {
             "hello" -> {
@@ -57,7 +69,7 @@ class MacFeed {
             "ping" -> Result(send = listOf("""{"kind":"ack"}"""))
             "refused" -> {
                 val reason = frame.str("reason")?.let(UiText::raw) ?: UiText.of(R.string.mac_refused)
-                if (frame["final"]?.toString() == "true") Result(hostRefused = reason) else Result(restart = true)
+                if (frame["final"]?.toString() == "true") Result(hostRefused = reason) else Result(restart = true, restartReason = reason)
             }
             "catalog.windows" -> onWindows(frame)
             "catalog.window" -> onWindowFrame(frame)

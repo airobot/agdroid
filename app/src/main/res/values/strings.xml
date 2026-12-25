@@ -112,7 +112,6 @@
     <string name="mac_closed_stream">the Mac closed the session stream</string>
     <string name="agterm_no_answer">agterm on the Mac did not answer</string>
     <string name="agterm_update">Update agterm on the Mac to see sessions</string>
-    <string name="agterm_server">This is agterm-server: the phone supports only a Mac for now</string>
     <string name="agterm_cannot">The Mac cannot list sessions: update agterm</string>
     <string name="question_gone">The question is gone</string>
     <string name="answer_sent">Answer sent to Claude</string>

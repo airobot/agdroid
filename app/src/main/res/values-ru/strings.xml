@@ -111,7 +111,6 @@
     <string name="mac_closed_stream">мак закрыл поток сессий</string>
     <string name="agterm_no_answer">agterm на маке не ответил</string>
     <string name="agterm_update">Обновите agterm на маке, чтобы видеть сессии</string>
-    <string name="agterm_server">Это agterm-server: телефон пока умеет только мак</string>
     <string name="agterm_cannot">Мак не может отдать сессии: обновите agterm</string>
     <string name="question_gone">Вопроса больше нет</string>
     <string name="answer_sent">Ответ ушёл в Claude</string>

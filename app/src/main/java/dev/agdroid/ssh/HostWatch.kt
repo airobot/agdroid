@@ -38,24 +38,47 @@ class HostWatch(
         private set
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
-    @Volatile private var items: List<SessionRow.Item> = emptyList()
-    @Volatile private var away = false
+    private var items: List<SessionRow.Item> = emptyList()
+    private var server = false
+    private var liveFresh = false
+    private var away = false
+    private var generation = 0L
     private var probeConn: HostConnection? = null
 
     fun start() {
         val stream = acquire().also { stream = it }
         scope.launch {
             stream.state.collect { st ->
-                items = st.rows.filterIsInstance<SessionRow.Item>()
-                evaluate()
-                if (st.status == CatalogStream.Status.Live && st.fresh)
-                    onSettled(items.filter { it.session.needsYou && it.snooze?.held != true }.map { it.session.id }.toSet())
+                val settled = mutex.withLock {
+                    val fresh = st.status == CatalogStream.Status.Live && st.fresh
+                    if (st.server != server || !fresh) {
+                        generation++
+                        away = false
+                    }
+                    server = st.server
+                    liveFresh = fresh
+                    items = st.rows.filterIsInstance<SessionRow.Item>()
+                    if (!server || liveFresh) evaluateLocked()
+                    if (fresh) items.filter { it.session.needsYou && it.snooze?.held != true }.map { it.session.id }.toSet() else null
+                }
+                if (settled != null) onSettled(settled)
             }
         }
         scope.launch {
             while (isActive) {
                 delay(awayEveryMs)
-                if (rules.needsAwayCheck) { away = probe(); evaluate() } else away = false // старое «свободен» не переносим на новый эпизод
+                val gen = mutex.withLock {
+                    if (liveFresh && !server && rules.needsAwayCheck) generation else { away = false; null }
+                }
+                if (gen != null) {
+                    val free = probe()
+                    mutex.withLock {
+                        if (gen == generation && liveFresh && !server) {
+                            away = free
+                            evaluateLocked()
+                        }
+                    }
+                }
             }
         }
     }
@@ -66,8 +89,10 @@ class HostWatch(
         runCatching { probeConn?.close() }
     }
 
-    private suspend fun evaluate() = mutex.withLock {
-        rules.update(items, away || assumeAway, clock(), watching()).forEach(onAlert)
+    // agterm-server без экрана: мак-проверка ioreg к нему не относится, а активность подключённого мака
+    // протокол каталога не отдаёт, поэтому считаем хост свободным (открытая на телефоне сессия подавляется watching)
+    private fun evaluateLocked() {
+        rules.update(items, away || assumeAway || server, clock(), watching()).forEach(onAlert)
     }
 
     private fun probe(): Boolean {

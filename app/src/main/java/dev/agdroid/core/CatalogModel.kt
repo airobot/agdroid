@@ -121,6 +121,7 @@ data class CatalogSnapshot(
     val workspaces: List<CatalogWorkspace> = emptyList(),
     /** Панель боковой колонки окна (agterm #1372): приходит, только если hello её просил. */
     val panel: CatalogPanel? = null,
+    val versions: CatalogVersions? = null,
 )
 
 /**

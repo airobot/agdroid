@@ -2,15 +2,20 @@ package dev.agdroid.ssh
 
 import dev.agdroid.core.UiText
 import dev.agdroid.R
+import dev.agdroid.core.CatalogFeed
 import dev.agdroid.core.CatalogSnapshot
 import dev.agdroid.core.MacFeed
 import dev.agdroid.core.Remote
+import dev.agdroid.core.ServerFeed
 import dev.agdroid.core.SessionList
 import dev.agdroid.core.SessionRow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import java.io.OutputStream
 import java.util.concurrent.atomic.AtomicBoolean
@@ -44,7 +49,11 @@ class CatalogStream(
         val status: Status = Status.Connecting, val rows: List<SessionRow> = emptyList(), val fresh: Boolean = false,
         val windows: List<Pair<MacFeed.Window, CatalogSnapshot>> = emptyList(), val checkedClose: Boolean = false,
         val refused: List<Pair<MacFeed.Window, UiText>> = emptyList(), val loading: Boolean = false,
-    )
+        /** Что фактически ответил хост на `version --json` (`"mac"` / `"server"`), пока не известен — null. */
+        val hostKind: String? = null,
+    ) {
+        val server: Boolean get() = hostKind == "server"
+    }
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state
@@ -107,9 +116,16 @@ class CatalogStream(
 
     private fun session(onSnapshot: () -> Unit): Outcome {
         val c = connect().also { conn = it }
-        versionProblem(c.run(Remote.agtermctl("version --json")).stdout)?.let { return Outcome.Refused(it) }
+        val probed = c.run(Remote.agtermctl("version --json"))
+        val feed: CatalogFeed = when (val p = probeVersion(probed.status, probed.stdout)) {
+            VersionProbe.Mac -> MacFeed()
+            VersionProbe.Server -> ServerFeed()
+            is VersionProbe.Retry -> return Outcome.Retry(p.reason)
+            is VersionProbe.Refused -> return Outcome.Refused(p.reason)
+        }
+        val hostKind = if (feed is ServerFeed) "server" else "mac"
+        if (_state.value.hostKind != hostKind) _state.value = _state.value.copy(hostKind = hostKind)
         val s = c.open(Remote.agtermctl("catalog subscribe"))
-        val feed = MacFeed()
         val out = s.stdin
         send(out, listOf(feed.hello()))
         val lastLine = AtomicLong(System.currentTimeMillis())
@@ -130,14 +146,17 @@ class CatalogStream(
                 val r = feed.onLine(line)
                 send(out, r.send)
                 r.hostRefused?.let { return Outcome.Refused(it) }
-                if (r.restart) return Outcome.Retry(UiText.of(R.string.mac_bad_frame))
+                if (r.restart) return Outcome.Retry(r.restartReason ?: UiText.of(R.string.mac_bad_frame))
                 if (r.changed) {
                     val ready = feed.windows.mapNotNull { w -> feed.snapshot(w.id)?.let { w to it } }
                     if (ready.isNotEmpty()) onSnapshot()
+                    val checked = if (ready.any { it.second.versions != null }) ready.any { it.second.versions?.checkedClose == true }
+                        else feed.versions?.checkedClose == true
                     _state.value = State(Status.Live, SessionList.build(ready), fresh = true, windows = ready,
-                        checkedClose = feed.versions?.checkedClose == true,
+                        checkedClose = checked,
                         refused = feed.windows.mapNotNull { w -> feed.refusals[w.id]?.let { w to it } },
-                        loading = feed.windows.any { feed.snapshot(it.id) == null && it.id !in feed.refusals })
+                        loading = feed.windows.any { feed.snapshot(it.id) == null && it.id !in feed.refusals },
+                        hostKind = hostKind)
                 }
             }
         } finally {
@@ -154,17 +173,34 @@ class CatalogStream(
         synchronized(out) { lines.forEach { out.write((it + "\n").toByteArray()) }; out.flush() }
     }
 
+    sealed interface VersionProbe {
+        data object Mac : VersionProbe
+        data object Server : VersionProbe
+        data class Retry(val reason: UiText) : VersionProbe
+        data class Refused(val reason: UiText) : VersionProbe
+    }
+
     companion object {
-        /** null — мак подходит; иначе текст для экрана (docs/protocol/01 §2.1). */
-        fun versionProblem(out: String): UiText? {
-            val obj = runCatching { Json.parseToJsonElement(out).jsonObject }.getOrNull() ?: return UiText.of(R.string.agterm_no_answer)
-            val result = obj["result"] as? JsonObject ?: return UiText.of(R.string.agterm_no_answer)
+        /**
+         * Что отдаёт хост по `version --json` (ios/App/Hosts/HostStore.swift `Host.Kind.probe`, docs/protocol/01 §2.1):
+         * ненулевой статус, `ok:false` и нечитаемый ответ — временный сбой (повтор), `versions` важнее `macCatalog`.
+         */
+        fun probeVersion(status: Int?, out: String): VersionProbe {
+            val obj = runCatching { Json.parseToJsonElement(out).jsonObject }.getOrNull()
+            val ok = (obj?.get("ok") as? JsonPrimitive)?.booleanOrNull
+            if (ok == false) {
+                val err = (obj["error"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                return VersionProbe.Retry(err?.let(UiText::raw) ?: UiText.of(R.string.agterm_no_answer))
+            }
+            if (status != 0 || ok != true) return VersionProbe.Retry(UiText.of(R.string.agterm_no_answer))
+            val result = obj["result"] as? JsonObject ?: return VersionProbe.Retry(UiText.of(R.string.agterm_no_answer))
+            val server = result["versions"] as? JsonObject
+            if (server != null) return VersionProbe.Server
             val mac = result["macCatalog"] as? JsonObject
             return when {
-                mac != null && mac["windows"]?.toString() == "true" -> null
-                mac != null -> UiText.of(R.string.agterm_update)
-                result["versions"] != null -> UiText.of(R.string.agterm_server)
-                else -> UiText.of(R.string.agterm_cannot)
+                mac != null && (mac["windows"] as? JsonPrimitive)?.booleanOrNull == true -> VersionProbe.Mac
+                mac != null -> VersionProbe.Refused(UiText.of(R.string.agterm_update))
+                else -> VersionProbe.Refused(UiText.of(R.string.agterm_cannot))
             }
         }
     }
