@@ -59,6 +59,7 @@ class HostIntegrationTest {
         val hosts = MemoryHosts()
         val steps = mutableListOf<Pairer.Step>()
         val host = Pairer(hosts, "Test Phone", TestPhoneKey(phone)).pair(inviteCode()) { steps += it }
+        assertEquals("127.0.0.1", host.name) // адрес целиком, а не «127»
         assertTrue(steps.contains(Pairer.Step.Confirm("123456")))
         assertEquals(mac.hostKeyLine, host.hostKey)
         assertEquals("mac", host.kind)

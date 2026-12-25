@@ -15,6 +15,9 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 - A program that prints its whole conversation again when the terminal changes size, such as agy, no longer scrolls it past when you open a session, switch split panes or open the keyboard: the text stays still until the printing stops, 2 seconds at most. A key or a touch shows the live screen at once (as on the iPhone).
 - The progress line of an opening session no longer changes the terminal's size, which made such programs print once more.
+- A tap on a session that has ended or has no terminal now says why it did not open; it used to do nothing. A notification for a session that is no longer in the list says so too (as on the iPhone).
+- When pairing reaches a server whose key the code does not list, the phone says another ssh server may have answered and what to check.
+- A host added by its IP address is named by the whole address, not by its first number. An empty name in "Rename host" restores the automatic one.
 
 ## [0.11.0] - 2026-12-24
 

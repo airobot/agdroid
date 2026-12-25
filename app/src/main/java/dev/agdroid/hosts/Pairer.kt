@@ -98,7 +98,7 @@ class Pairer(private val store: HostRegistry, private val deviceName: String, pr
         }
         val host = Host(
             // имя, данное хосту в приложении, переживает сопряжение заново
-            name = previous?.name ?: code.host.substringBefore('.'),
+            name = previous?.name ?: Host.nameAt(code.host),
             address = code.host, port = code.port, user = code.user,
             hostKey = verifiedHostKey, kind = kind, phoneId = phoneId, presence = true,
         )

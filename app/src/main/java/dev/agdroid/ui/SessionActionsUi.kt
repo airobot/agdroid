@@ -219,13 +219,16 @@ fun HostNameDialog(current: String, onSave: (String) -> Unit, onDismiss: () -> U
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.host_rename_title)) },
         text = {
-            OutlinedTextField(name, { name = it }, singleLine = true, label = { Text(stringResource(R.string.session_name)) },
-                trailingIcon = { ClearButton(name.text) { name = TextFieldValue("") } },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { if (trimmed.isNotEmpty()) onSave(trimmed) }),
-                modifier = Modifier.focusOnShow().testTag("host-name-field"))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(name, { name = it }, singleLine = true, label = { Text(stringResource(R.string.session_name)) },
+                    trailingIcon = { ClearButton(name.text) { name = TextFieldValue("") } },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { onSave(trimmed) }),
+                    modifier = Modifier.focusOnShow().testTag("host-name-field"))
+                Text(stringResource(R.string.session_rename_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
-        confirmButton = { TextButton(onClick = { onSave(trimmed) }, enabled = trimmed.isNotEmpty(), modifier = Modifier.testTag("host-name-save")) { Text(stringResource(R.string.save)) } },
+        confirmButton = { TextButton(onClick = { onSave(trimmed) }, modifier = Modifier.testTag("host-name-save")) { Text(stringResource(R.string.save)) } },
     )
 }
 

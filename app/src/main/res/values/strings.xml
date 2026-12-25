@@ -72,6 +72,7 @@
     <string name="code_part_key">key</string>
     <string name="code_part_confirm">confirmation flag</string>
     <string name="key_refused">The Mac did not accept the phone\'s key</string>
+    <string name="pair_other_server">another ssh server may have answered. The one at %1$s, port %2$s, has a key this code does not list, so the connection was refused. Check the address and port on the host and the network or VPN this phone uses, then show a new code and scan it.\n\nKey presented: %3$s</string>
     <string name="host_key_mismatch">The Mac\'s key does not match the expected one (%1$s). Connection stopped.</string>
     <string name="forget">Forget</string>
     <string name="forget_title">Forget %1$s?</string>
@@ -100,7 +101,9 @@
     <string name="status_in_scratch">in scratch, open on the host</string>
     <string name="status_ended">ended</string>
     <string name="claude_question">Claude question</string>
-    <string name="no_pane">The session has no pane to connect to</string>
+    <string name="no_pane">%1$s has no terminal pane to open.</string>
+    <string name="session_ended_on">%1$s ended on %2$s.</string>
+    <string name="session_not_listed">This session is no longer in the list.</string>
     <string name="mac_unknown_format">The Mac sends the session list in an unknown format</string>
     <string name="mac_refused">the Mac refused</string>
     <string name="window_unavailable">window unavailable</string>

@@ -284,10 +284,11 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                         Screen.Settings -> SettingsScreen(onBack = back, notifications = { NotificationsRow() })
                         Screen.Welcome -> WelcomeScreen(notifications = { NotificationsRow() }, onDone = { screen = Screen.Hosts })
                         Screen.AddHost -> AddHostScreen(onBack = back, onDone = { screen = Screen.HostDetail(it); hosts = store.all() })
-                        is Screen.HostDetail -> HostDetailScreen(s.host, s.focus, onBack = back,
+                        // свой экран на хост: окно с ответом одного хоста не остаётся над другим, открытым из уведомления
+                        is Screen.HostDetail -> key(s.host.streamKey) { HostDetailScreen(s.host, s.focus, onBack = back,
                             onOpen = { row, keeping -> screen = if (row.session.isPage) Screen.Page(s.host, row.session, row.window) else Screen.Terminal(s.host, row.session, row.window, keeping) },
                             onRemoved = { store.remove(s.host); hosts = store.all(); screen = Screen.Hosts },
-                            onRenamed = { renamed -> store.save(renamed); hosts = store.all(); screen = s.copy(host = renamed) })
+                            onRenamed = { renamed -> store.save(renamed); hosts = store.all(); screen = s.copy(host = renamed) }) }
                         is Screen.Terminal -> PaneScreen(s.host, s.session, s.window, s.keeping, onBack = back)
                         is Screen.Page -> {
                             val link = remember(s.host, s.session.id) {
@@ -490,7 +491,9 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(autoCorrectEnabled = false,
                 capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None))
 
+        val focus = androidx.compose.ui.platform.LocalFocusManager.current
         fun start(text: String) {
+            focus.clearFocus() // ответ — под полем, клавиатура закрыла бы его
             val parsed = try { PairingCode.parse(text) } catch (e: PairingCode.Error) { status = e.text.get(this@MainActivity); return }
             busy = true
             thread {
@@ -530,7 +533,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
     @Composable
     private fun PaneScreen(host: Host, session: CatalogSession, window: String?, keeping: Boolean?, onBack: () -> Unit) {
         val first = session.attachPane()
-        if (first == null) { Text(stringResource(R.string.no_pane)); return }
+        if (first == null) { LaunchedEffect(Unit) { onBack() }; return } // список такую не открывает
         // разделённая сессия: какая половина на экране; смена отпускает одну панель и берёт другую (как iOS switchPane)
         var shown by remember(host, session.id) { mutableStateOf(first.identity) }
         val pane = session.panes.firstOrNull { it.identity == shown && it.held != true && it.endpoint != null } ?: first
@@ -698,19 +701,30 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         fun unsnooze(row: SessionRow.Item, then: () -> Unit = {}) = perform(getString(R.string.working_unsnoozing, row.session.name),
             getString(R.string.action_unanswered_unsnooze, host.name, row.session.name),
             dev.agdroid.core.Snooze.unsnoozeArguments(row.session.id, row.window), onOk = { then() })
+        // не открылась — говорим почему, окном поверх списка, где бы он ни был прокручен (iOS #1423)
+        fun open(row: SessionRow.Item, keeping: Boolean?) {
+            val why = row.session.notOpening(host.name)
+            when {
+                why != null -> outcome = why.get(this@MainActivity)
+                // усыплённую, чьи уведомления мак держит, сначала будим, как клик на маке (iOS `HostSessions.reach`)
+                row.snooze?.held == true && acting -> unsnooze(row) {
+                    // пока будили, сессия могла закончиться
+                    val now = stream.state.value.rows.firstOrNull { it is SessionRow.Item && it.session.id == row.session.id } as? SessionRow.Item
+                    val gone = if (now == null) getString(R.string.session_not_listed) else now.session.notOpening(host.name)?.get(this@MainActivity)
+                    if (gone != null) outcome = gone else onOpen(now!!, keeping)
+                }
+                else -> onOpen(row, keeping)
+            }
+        }
         val keyChanged = (state.status as? CatalogStream.Status.Refused)?.keyChanged
         if (keyChanged != null) HostKeyMismatchScreen(host.name, pairedFingerprint(host.hostKey), keyChanged, onBack = onBack,
             onRemove = { confirmForget = true })
         else SessionsScreen(
             title = host.name, state = state,
-            // усыплённую, чьи уведомления мак держит, сначала будим, как клик на маке (iOS `HostSessions.reach`)
-            onOpen = { row -> if (row.snooze?.held == true && acting) unsnooze(row) { onOpen(row, null) } else onOpen(row, null) },
+            onOpen = { row -> open(row, null) },
             // другой размер на одно открытие (iOS SessionsView `otherSize`): те же правила snooze, что у нажатия
             otherSize = if (ComposePrefs.keepHostSize(this@MainActivity)) R.string.open_phone_size_once else R.string.open_host_size_once,
-            onOpenOtherSize = { row ->
-                val keeping = !ComposePrefs.keepHostSize(this@MainActivity)
-                if (row.snooze?.held == true && acting) unsnooze(row) { onOpen(row, keeping) } else onOpen(row, keeping)
-            },
+            onOpenOtherSize = { row -> open(row, !ComposePrefs.keepHostSize(this@MainActivity)) },
             onRetry = { stream.retryNow() },
             onForget = { confirmForget = true },
             onRenameHost = { renamingHost = true },
@@ -786,7 +800,12 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
             val target = state.rows.firstOrNull { it is SessionRow.Item && it.session.id == focus } as? SessionRow.Item
             if (target != null) LaunchedEffect(target.session.id) {
                 focusDone = true
-                if (target.session.question != null) asking = target.session.id else if (target.session.openable || target.session.isPage) onOpen(target, null)
+                if (target.session.question != null) asking = target.session.id
+                else target.session.notOpening(host.name)?.let { outcome = it.get(this@MainActivity) } ?: onOpen(target, null)
+            } else if (state.fresh) LaunchedEffect(Unit) {
+                // окна мака приходят по одному: сессия может быть в том, что ещё не дошло
+                kotlinx.coroutines.delay(3_000)
+                focusDone = true; outcome = getString(R.string.session_not_listed)
             }
         }
         val row = asking?.let { id -> state.rows.firstOrNull { it is SessionRow.Item && it.session.id == id } as? SessionRow.Item }
@@ -821,11 +840,11 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                     }
                 }
             },
-            onOpenSession = { asking = null; onOpen(row, null) },
+            onOpenSession = { asking = null; open(row, null) },
             onDismiss = { asking = null },
         )
         // имя хоста живёт только на телефоне (на iPhone оно задаётся при добавлении): мак об этом не знает
-        if (renamingHost) HostNameDialog(host.name, onDismiss = { renamingHost = false }, onSave = { renamingHost = false; onRenamed(host.copy(name = it)) })
+        if (renamingHost) HostNameDialog(host.name, onDismiss = { renamingHost = false }, onSave = { renamingHost = false; onRenamed(host.copy(name = it.ifEmpty { Host.nameAt(host.address) })) })
         if (confirmForget) AlertDialog(
             onDismissRequest = { confirmForget = false },
             title = { Text(stringResource(R.string.forget_title, host.name)) },

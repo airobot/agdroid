@@ -20,6 +20,12 @@ data class Host(
 ) {
     /** Ключ общего потока каталога ([dev.agdroid.ssh.CatalogHub]): адрес, пиннинг и ключ телефона. */
     val streamKey get() = "$user@$address:$port#$hostKey" + if (presence) "#presence" else ""
+
+    companion object {
+        /** Имя, пока человек не дал своё (iOS `Host.name(at:)`): начало имени в сети, а у IP-адреса — он целиком. */
+        fun nameAt(address: String): String =
+            if (':' in address || address.none { it.isLetter() }) address else address.substringBefore('.').ifEmpty { address }
+    }
 }
 
 /** Хранилище маков; в тестах подменяется памятью. */

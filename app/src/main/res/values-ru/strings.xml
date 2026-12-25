@@ -71,6 +71,7 @@
     <string name="code_part_key">ключ</string>
     <string name="code_part_confirm">флаг подтверждения</string>
     <string name="key_refused">Мак не принял ключ телефона</string>
+    <string name="pair_other_server">похоже, ответил другой ssh-сервер. У сервера %1$s, порт %2$s, ключ не из этого кода, поэтому подключение остановлено. Проверьте адрес и порт на хосте, сеть и VPN на телефоне, потом покажите новый код и отсканируйте его.\n\nПоказанный ключ: %3$s</string>
     <string name="host_key_mismatch">Ключ мака не совпадает с ожидаемым (%1$s). Подключение остановлено.</string>
     <string name="forget">Забыть</string>
     <string name="forget_title">Забыть %1$s?</string>
@@ -99,7 +100,9 @@
     <string name="status_in_scratch">в скретче, откройте на маке</string>
     <string name="status_ended">завершена</string>
     <string name="claude_question">Вопрос Claude</string>
-    <string name="no_pane">У сессии нет панели, к которой можно подключиться</string>
+    <string name="no_pane">У сессии %1$s нет терминала, который можно открыть.</string>
+    <string name="session_ended_on">Сессия %1$s на %2$s закончилась.</string>
+    <string name="session_not_listed">Этой сессии уже нет в списке.</string>
     <string name="mac_unknown_format">Мак отдаёт каталог в неизвестном формате</string>
     <string name="mac_refused">мак отказал</string>
     <string name="window_unavailable">окно недоступно</string>

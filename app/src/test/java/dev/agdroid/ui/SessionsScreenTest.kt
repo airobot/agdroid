@@ -56,8 +56,9 @@ class SessionsScreenTest {
         rule.onNodeWithText("ждёт ответа").assertExists()
         rule.onNodeWithTag("session:A").performClick()
         assertEquals(listOf("A"), opened)
-        // панель без запущенного демона не открывается
-        rule.onNodeWithTag("session:C").assertIsNotEnabled()
+        // без запущенной панели строка бледная, но нажимается: экран хоста скажет, почему она не открылась
+        rule.onNodeWithTag("session:C").performClick()
+        assertEquals(listOf("A", "C"), opened)
     }
 
     @Test fun theOtherSizeOpensFromTheRowMenuOnlyForALiveTerminalInAFreshList() {

@@ -90,6 +90,13 @@ data class CatalogSession(
         return live.firstOrNull { it.identity.equals(status?.pane, ignoreCase = true) } ?: live.firstOrNull()
     }
 
+    /** Почему нажатие на строку не откроет сессию; null — откроет (iOS `HostSessions.openPane`, #1423). */
+    fun notOpening(host: String): UiText? = when {
+        !isLive -> UiText.of(dev.agdroid.R.string.session_ended_on, name, host)
+        page == null && attachPane() == null -> UiText.of(dev.agdroid.R.string.no_pane, name)
+        else -> null
+    }
+
     /** Первой идёт primary-панель (нормализация как в agterm). */
     fun normalized(): CatalogSession {
         val i = panes.indexOfFirst { it.identity.equals(primary, ignoreCase = true) }

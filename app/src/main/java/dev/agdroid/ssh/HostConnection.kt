@@ -51,7 +51,11 @@ class HostConnection private constructor(private val conn: Connection, val hostK
                 }, CONNECT_TIMEOUT_MS, CONNECT_TIMEOUT_MS)
             } catch (e: IOException) {
                 conn.close()
-                mismatch?.let { throw HostKeyMismatch(UiText.of(R.string.host_key_mismatch, it), presentedPrint) }
+                // при сопряжении чужой ключ чаще всего значит, что по адресу ответил другой ssh-сервер (iOS #1423)
+                mismatch?.let {
+                    throw HostKeyMismatch(if (check is HostCheck.Fingerprints) UiText.of(R.string.pair_other_server, host, port.toString(), it)
+                        else UiText.of(R.string.host_key_mismatch, it), presentedPrint)
+                }
                 throw e
             }
             val ok = try {

@@ -643,7 +643,8 @@ private fun SessionItemRow(row: SessionRow.Item, needs: Boolean, group: Pair<Int
             .groupedItem(group.first, group.second, dividerInset = 48.dp)
             .background(if (needs) StatusColors.blocked.copy(alpha = 0.12f) else Color.Transparent)
             // сессия с удержанным вопросом открывает карточку, а не терминал: открытие панели вернуло бы вопрос в Claude
-            .combinedClickable(enabled = enabled, onLongClick = onLongClick) { if (s.question != null) onQuestion(row) else onOpen(row) }
+            // бледная строка тоже нажимается: экран скажет, почему сессия не открылась
+            .combinedClickable(onLongClick = onLongClick) { if (s.question != null) onQuestion(row) else onOpen(row) }
             .heightIn(min = 48.dp)
             .padding(start = 16.dp + (row.indent * 20).dp, end = 16.dp, top = 10.dp, bottom = 10.dp)
             .testTag("session:${s.id}"),
