@@ -9,6 +9,7 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 ### Changed
 
 - The terminal keeps a narrow margin at both sides, so text no longer touches the screen edge, and a pink workspace is now easy to tell from a red one (as on the iPhone).
+- The panels from a Mac's sidebar are now hidden below the session list; turn them on in Settings → Screen → Sidebar panels. While they are off, nothing of them is loaded from the Mac (as on the iPhone).
 
 ## [0.11.0] - 2026-12-24
 

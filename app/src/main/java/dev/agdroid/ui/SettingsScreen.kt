@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -108,6 +109,13 @@ fun SettingsScreen(onBack: () -> Unit, notifications: @Composable () -> Unit = {
                 headlineContent = { Text(stringResource(R.string.flagged_needs_you)) },
                 supportingContent = { Text(stringResource(R.string.flagged_needs_you_sub)) },
                 trailingContent = { androidx.compose.material3.Switch(flaggedNeedsYou, { flaggedNeedsYou = it; SessionsShown.setFlaggedNeedsYou(ctx, it) }) })
+            var sidebarPanels by remember { mutableStateOf(SessionsShown.sidebarPanels(ctx)) }
+            ListItem(modifier = Modifier.clickable { sidebarPanels = !sidebarPanels; SessionsShown.setSidebarPanels(ctx, sidebarPanels) }
+                .testTag("sidebar-panels"),
+                leadingContent = { Icon(Icons.Outlined.ViewAgenda, null) },
+                headlineContent = { Text(stringResource(R.string.sidebar_panels)) },
+                supportingContent = { Text(stringResource(R.string.sidebar_panels_sub)) },
+                trailingContent = { androidx.compose.material3.Switch(sidebarPanels, { sidebarPanels = it; SessionsShown.setSidebarPanels(ctx, it) }) })
             // iOS SettingsView (#1268): тот же размер, что меняет щипок, 8–20 с шагом 1 и сброс к 11
             SectionTitle(stringResource(R.string.settings_terminal))
             var size by remember { mutableStateOf(storedFontSize(ctx)) }

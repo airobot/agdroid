@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.longClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.agdroid.core.CatalogPane
@@ -101,6 +102,7 @@ class SessionsScreenTest {
         val windows = listOf(dev.agdroid.core.MacFeed.Window("WIN-1", "Работа") to snap("P-1"), dev.agdroid.core.MacFeed.Window("WIN-2", "Дом") to snap("P-2"))
         val claimed = mutableListOf<String>()
         val commands = mutableListOf<Pair<String, String>>()
+        SessionsShown.setSidebarPanels(androidx.test.core.app.ApplicationProvider.getApplicationContext(), true)
         rule.setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 SessionsScreen("mac", CatalogStream.State(CatalogStream.Status.Live, listOf(SessionRow.Header("Релизы"), SessionRow.Item(done, "Релизы", "WIN-1", 0)),
@@ -121,6 +123,30 @@ class SessionsScreenTest {
         rule.onNodeWithTag("panel-menu").performClick()
         rule.onNodeWithTag("panel-close").performClick()
         assertEquals(listOf("close" to "WIN-2/P-2"), commands)
+    }
+
+    // пока панели не включены в Настройках, под списком их нет и страницу с мака никто не просит (iOS 78c157cf)
+    @Test fun panelsStayAwayUntilTurnedOnInSettings() {
+        val snap = dev.agdroid.core.CatalogSnapshot("e", 1, panel = dev.agdroid.core.CatalogPanel("P-1", "Деплои", 200))
+        val claimed = mutableListOf<String>()
+        var settings by androidx.compose.runtime.mutableStateOf(false)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                if (settings) SettingsScreen(onBack = {})
+                else SessionsScreen("mac", CatalogStream.State(CatalogStream.Status.Live, listOf(SessionRow.Header("Релизы"), SessionRow.Item(done, "Релизы", "WIN-1", 0)),
+                    fresh = true, windows = listOf(dev.agdroid.core.MacFeed.Window("WIN-1", "Работа") to snap)), onOpen = {}, onRetry = {}, onForget = {},
+                    panelLink = { tab -> claimed += tab.panel.page; dev.agdroid.ssh.PageLink({ error("offline") }, tab.window) },
+                    initialPanelFolded = false)
+            }
+        }
+        rule.onNodeWithTag("panel-dock").assertDoesNotExist()
+        assertEquals(emptyList<String>(), claimed)
+        settings = true
+        rule.onNodeWithTag("sidebar-panels").performScrollTo().performClick()
+        settings = false
+        rule.onNodeWithTag("panel-dock").assertExists()
+        rule.waitForIdle()
+        assertEquals(listOf("P-1"), claimed)
     }
 
     @Test fun retryingShowsReasonAndButton() {

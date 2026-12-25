@@ -143,6 +143,11 @@ object SessionsShown {
     fun flaggedNeedsYou(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("flaggedNeedsYou", false)
 
     fun setFlaggedNeedsYou(c: Context, on: Boolean) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("flaggedNeedsYou", on).apply()
+
+    /** Панели окон мака под списком (iOS `ShowSidebarPanels`, 78c157cf): по умолчанию выключены, и страниц с мака не грузим. */
+    fun sidebarPanels(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("sidebarPanels", false)
+
+    fun setSidebarPanels(c: Context, on: Boolean) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("sidebarPanels", on).apply()
 }
 
 /**
@@ -256,6 +261,7 @@ fun SessionsScreen(
     val flaggedOnly = shown == SessionsShown.FLAGGED
     // читается при каждом показе: настройку меняют на другом экране
     val flaggedNeedsYou = SessionsShown.flaggedNeedsYou(context)
+    val sidebarPanels = SessionsShown.sidebarPanels(context)
     // ждущая сессия не пропадает молча: фильтр говорит, сколько их скрыто (iOS SessionsView)
     val hiddenWaiting = if (flaggedNeedsYou) hiddenFromNeedsYou(state.rows) else 0
     // часы для фильтра: отсечка сдвигается, даже когда каталог молчит
@@ -320,7 +326,7 @@ fun SessionsScreen(
         },
         // док панелей в нижней панели: кнопка «Новая сессия» встаёт над ним, а не на нём
         bottomBar = {
-            val tabs = if (panelLink != null && state.status is CatalogStream.Status.Live) dev.agdroid.core.Panels.tabs(state.windows) else emptyList()
+            val tabs = if (sidebarPanels && panelLink != null && state.status is CatalogStream.Status.Live) dev.agdroid.core.Panels.tabs(state.windows) else emptyList()
             var panelTab by remember { mutableStateOf(initialPanelTab) }
             var panelFolded by remember { mutableStateOf(initialPanelFolded) }
             // окна, которого мак больше не показывает, нет и среди вкладок
