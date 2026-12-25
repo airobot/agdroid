@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.termux.view.TerminalView
@@ -15,6 +16,7 @@ import dev.agdroid.core.CatalogPane
 import dev.agdroid.ssh.PaneController
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,6 +34,13 @@ class TerminalLinkTest {
 
     private fun View.terminal(): TerminalView? = this as? TerminalView
         ?: (this as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { g.getChildAt(it).terminal() } }
+
+    @Test fun theTextKeepsOffBothScreenEdges() {
+        rule.setContent { TerminalScreen("t", PaneController({ throw java.io.IOException("no Mac") }, pane, false)) }
+        val terminal = rule.onNodeWithTag("terminal").fetchSemanticsNode().boundsInRoot
+        val screen = rule.onRoot().fetchSemanticsNode().boundsInRoot
+        assertTrue("$terminal в $screen", terminal.left > screen.left && terminal.right < screen.right)
+    }
 
     @Test fun aTappedLinkShowsItsWholeAddressAndOpensOnlyOnOpen() {
         val controller = PaneController({ throw java.io.IOException("no Mac") }, pane, false)

@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import dev.agdroid.R
 import dev.agdroid.core.SessionRow
 import dev.agdroid.hosts.Host
@@ -131,5 +132,19 @@ class HostsJourneyTest {
         val tap = Intent(ctx, MainActivity::class.java)
             .putExtra(WatchService.EXTRA_HOST, "${host.user}@${host.address}:${host.port}").putExtra(WatchService.EXTRA_SESSION, "NOT-THERE")
         ActivityScenario.launch<MainActivity>(tap).use { waitFor(ctx.getString(R.string.session_not_listed)) }
+    }
+
+    // ответ одного мака не остаётся над другим, открытым из уведомления: его приняли бы за ответ второго
+    @Test fun anAnswerOfOneHostIsNotShownOverAnother() = withMac { _, host ->
+        val other = host.copy(name = "Mac mini", port = 1)
+        store.save(other)
+        fun tap(h: Host) = Intent(ctx, MainActivity::class.java)
+            .putExtra(WatchService.EXTRA_HOST, "${h.user}@${h.address}:${h.port}").putExtra(WatchService.EXTRA_SESSION, "NOT-THERE")
+        ActivityScenario.launch<MainActivity>(tap(host)).use { scenario ->
+            waitFor(ctx.getString(R.string.session_not_listed))
+            scenario.onActivity { InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(it, tap(other)) }
+            waitFor(other.name)
+            rule.onNodeWithTag("outcome-ok").assertDoesNotExist()
+        }
     }
 }

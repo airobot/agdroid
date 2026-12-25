@@ -22,6 +22,7 @@ import dev.agdroid.core.CatalogStatus
 import dev.agdroid.core.SessionRow
 import dev.agdroid.ssh.CatalogStream
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,6 +43,12 @@ class SessionsScreenTest {
                 SessionsScreen("mac", state, onOpen = { opened += it.session.id }, onRetry = { retries[0]++ }, onForget = {})
             }
         }
+    }
+
+    // системный розовый от красного на строке не отличить: по каждому каналу они расходились не больше чем на 37
+    @Test fun aPinkWorkspaceIsNotMistakenForARedOne() {
+        val pink = tintColor("pink")!!; val red = tintColor("red")!!
+        assertTrue(maxOf(kotlin.math.abs(pink.green - red.green), kotlin.math.abs(pink.blue - red.blue)) > 0.3f)
     }
 
     @Test fun showsSectionsStatusesAndOpens() {
