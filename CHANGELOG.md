@@ -6,6 +6,10 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Fixed
+
+- Forwarded pages on `[::1]` now listen on IPv6 loopback instead of silently falling back to `127.0.0.1` (as on the iPhone).
+
 ## [0.13.0] - 2026-12-25
 
 ### Changed

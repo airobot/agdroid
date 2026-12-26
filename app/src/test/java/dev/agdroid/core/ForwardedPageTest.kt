@@ -20,5 +20,13 @@ class ForwardedPageTest {
         assertEquals("http://localhost:49152/app?x=1#top", f.local(49152)) // хост тот же: cookies и CORS совпадают
         assertEquals("http://localhost:5173/next", f.origin("http://localhost:49152/next", 49152))
         assertEquals("https://example.com/", f.origin("https://example.com/", 49152)) // чужой адрес не трогаем
+
+        val v6 = ForwardedPage.of("http://[::1]:8080/app?x=1#top")!!
+        assertEquals("http://[::1]:49152/app?x=1#top", v6.local(49152))
+        assertEquals("http://[::1]:8080/next", v6.origin("http://[::1]:49152/next", 49152))
+
+        val v6Default = ForwardedPage.of("http://[::1]/app")!!
+        assertEquals("http://[::1]:49152/app", v6Default.local(49152))
+        assertEquals("http://[::1]/next", v6Default.origin("http://[::1]:49152/next", 49152))
     }
 }

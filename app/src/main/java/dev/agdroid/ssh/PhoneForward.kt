@@ -1,7 +1,10 @@
 package dev.agdroid.ssh
 
+import android.system.ErrnoException
+import android.system.OsConstants
 import dev.agdroid.core.ForwardedPage
 import java.io.Closeable
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetAddress
@@ -61,15 +64,68 @@ class PhoneForward private constructor(val page: ForwardedPage, private val list
     }
 
     companion object {
+        // хост страницы решает, где слушает телефон (`ios/App/Pages/PhoneForward.swift`, `binds`)
+        private fun binds(host: String): List<String>? = when (host) {
+            "127.0.0.1" -> listOf("127.0.0.1")
+            "::1" -> listOf("::1")
+            "localhost" -> listOf("127.0.0.1", "::1")
+            else -> null
+        }
+
+        internal fun bindLoopback(host: String, port: Int): ServerSocket {
+            val socket = ServerSocket()
+            try {
+                if (port == 0) socket.reuseAddress = false
+                socket.bind(InetSocketAddress(InetAddress.getByName(host), port), 50)
+                return socket
+            } catch (e: Throwable) {
+                runCatching { socket.close() }
+                throw e
+            }
+        }
+
+        // как в `PhoneForward.swift` (`start`): на втором bind для `localhost` терпим только отсутствие IPv6, но не EADDRINUSE
+        internal fun isIpv6Unavailable(e: IOException): Boolean {
+            var cur: Throwable? = e
+            while (cur != null) {
+                if (cur is ErrnoException) {
+                    return cur.errno == OsConstants.EADDRNOTAVAIL || cur.errno == OsConstants.EAFNOSUPPORT
+                }
+                cur = cur.cause
+            }
+            return false
+        }
+
         /** null — не loopback-адрес или порт телефона не открылся. Слушатель только на loopback телефона. */
-        fun start(url: String, tunnel: (String, Int) -> Tunnel): PhoneForward? {
+        fun start(url: String, tunnel: (String, Int) -> Tunnel): PhoneForward? =
+            start(url, tunnel, ::bindLoopback, ::isIpv6Unavailable)
+
+        internal fun start(
+            url: String,
+            tunnel: (String, Int) -> Tunnel,
+            bind: (host: String, port: Int) -> ServerSocket,
+            ipv6Unavailable: (IOException) -> Boolean = ::isIpv6Unavailable,
+        ): PhoneForward? {
             val page = ForwardedPage.of(url) ?: return null
-            val v4 = runCatching { ServerSocket().apply { reuseAddress = false; bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 50) } }.getOrNull() ?: return null
-            // «localhost» WebView может искать и по ::1 — тот же порт там, если свободен
-            val v6 = if (page.host == "127.0.0.1") null else runCatching {
-                ServerSocket().apply { bind(InetSocketAddress(InetAddress.getByName("::1"), v4.localPort), 50) }
-            }.getOrNull()
-            return PhoneForward(page, listOfNotNull(v4, v6), tunnel).also { f -> f.listeners.forEach { f.acceptors += f.accept(it) } }
+            val hosts = binds(page.host) ?: return null
+            val listeners = mutableListOf<ServerSocket>()
+            var port = 0
+            for ((index, host) in hosts.withIndex()) {
+                val socket = try {
+                    bind(host, port)
+                } catch (e: IOException) {
+                    // телефон без IPv6 loopback всё равно доходит до `localhost` по 127.0.0.1
+                    if (index > 0 && ipv6Unavailable(e)) continue
+                    listeners.forEach { runCatching { it.close() } }
+                    return null
+                } catch (e: Throwable) {
+                    listeners.forEach { runCatching { it.close() } }
+                    throw e
+                }
+                if (port == 0) port = socket.localPort
+                listeners += socket
+            }
+            return PhoneForward(page, listeners, tunnel).also { f -> f.listeners.forEach { f.acceptors += f.accept(it) } }
         }
     }
 }
