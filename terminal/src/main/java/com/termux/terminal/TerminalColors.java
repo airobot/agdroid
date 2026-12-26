@@ -1,6 +1,13 @@
+/*
+ * Modified by the agdroid authors (2026) from Termux terminal-emulator v0.118.3 (Apache License 2.0):
+ * tracks slots set by a program through OSC 4/10/11/12 (mProgramSet), adds applyDefaults() so theme changes update
+ * only untouched slots until reset, and adds resetPalette() so bare OSC 104 resets 0..255 without clearing OSC 10/11/12.
+ */
 package com.termux.terminal;
 
 import android.graphics.Color;
+
+import java.util.Arrays;
 
 /** Current terminal colors (if different from default). */
 public final class TerminalColors {
@@ -14,6 +21,9 @@ public final class TerminalColors {
      */
     public final int[] mCurrentColors = new int[TextStyle.NUM_INDEXED_COLORS];
 
+    /** Slots overridden by a program via OSC 4/10/11/12; preserved by {@link #applyDefaults} until reset. */
+    private final boolean[] mProgramSet = new boolean[TextStyle.NUM_INDEXED_COLORS];
+
     /** Create a new instance with default colors from the theme. */
     public TerminalColors() {
         reset();
@@ -21,12 +31,33 @@ public final class TerminalColors {
 
     /** Reset a particular indexed color with the default color from the color theme. */
     public void reset(int index) {
+        if (index < 0 || index >= TextStyle.NUM_INDEXED_COLORS) return;
+        mProgramSet[index] = false;
         mCurrentColors[index] = COLOR_SCHEME.mDefaultColors[index];
     }
 
     /** Reset all indexed colors with the default color from the color theme. */
     public void reset() {
+        Arrays.fill(mProgramSet, false);
         System.arraycopy(COLOR_SCHEME.mDefaultColors, 0, mCurrentColors, 0, TextStyle.NUM_INDEXED_COLORS);
+    }
+
+    /** Reset the 256-color palette (0..255) to defaults, preserving dynamic fg/bg/cursor overrides (OSC 10/11/12). */
+    public void resetPalette() {
+        Arrays.fill(mProgramSet, 0, TextStyle.COLOR_INDEX_FOREGROUND, false);
+        System.arraycopy(COLOR_SCHEME.mDefaultColors, 0, mCurrentColors, 0, TextStyle.COLOR_INDEX_FOREGROUND);
+    }
+
+    /** Refresh default colors from {@link #COLOR_SCHEME}, keeping slots set by a program (OSC 4/10/11/12). */
+    public void applyDefaults() {
+        applyDefaults(COLOR_SCHEME);
+    }
+
+    /** Refresh default colors from {@code scheme}, keeping slots set by a program (OSC 4/10/11/12). */
+    public void applyDefaults(TerminalColorScheme scheme) {
+        for (int i = 0; i < TextStyle.NUM_INDEXED_COLORS; i++) {
+            if (!mProgramSet[i]) mCurrentColors[i] = scheme.mDefaultColors[i];
+        }
     }
 
     /**
@@ -71,8 +102,12 @@ public final class TerminalColors {
 
     /** Try parse a color from a text parameter and into a specified index. */
     public void tryParseColor(int intoIndex, String textParameter) {
+        if (intoIndex < 0 || intoIndex >= TextStyle.NUM_INDEXED_COLORS) return;
         int c = parse(textParameter);
-        if (c != 0) mCurrentColors[intoIndex] = c;
+        if (c != 0) {
+            mCurrentColors[intoIndex] = c;
+            mProgramSet[intoIndex] = true;
+        }
     }
 
     /**

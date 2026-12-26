@@ -565,8 +565,39 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
     var ctrl by remember { mutableStateOf(false) }
     val holder = remember { arrayOfNulls<TerminalView>(1) }
     val hold = remember(controller) { ReplayHold { holder[0] } }
+    val look by (stream?.look ?: remember { kotlinx.coroutines.flow.MutableStateFlow(null) }).collectAsState()
+    val askShown = stream?.ask?.collectAsState()?.value != null
+    val shownPages = stream?.pages?.shown?.collectAsState()?.value
+    val covered = hasVisiblePage(shownPages)
+    val compose = remember(controller) { ComposeState(atBottom = ComposePrefs.atBottom(context), drafts, draftPane.orEmpty(), draftSession.orEmpty()) }
+    val cursorStyle = androidx.compose.runtime.rememberUpdatedState(terminalCursorStyle(look?.cursorStyle))
+    val lookState = androidx.compose.runtime.rememberUpdatedState(look)
+    val liveState = androidx.compose.runtime.rememberUpdatedState(phase == PaneController.Phase.Live)
+    val coveredState = androidx.compose.runtime.rememberUpdatedState(covered || askShown)
+    val cursorHiddenState = androidx.compose.runtime.rememberUpdatedState(compose.open)
+    fun syncBlink(view: TerminalView?, emu: com.termux.terminal.TerminalEmulator? = view?.mEmulator) {
+        val v = view ?: return
+        val active = shouldBlinkCursor(
+            look = lookState.value,
+            live = liveState.value,
+            covered = coveredState.value,
+            cursorHidden = cursorHiddenState.value,
+            programBlink = emu?.programCursorBlink,
+        )
+        v.setTerminalCursorBlinkerState(active, true)
+    }
     val session = remember(controller) {
-        TerminalSession(controller, 5000, SessionClient(context, hold::output) { holder[0] }).also { s ->
+        TerminalSession(
+            controller,
+            5000,
+            SessionClient(
+                context,
+                output = hold::output,
+                cursorStyle = { cursorStyle.value },
+                onCursorState = { syncBlink(holder[0]) },
+                view = { holder[0] },
+            ),
+        ).also { s ->
             s.setRoleListener { controller.onRoleReport(it) }
         }
     }
@@ -582,7 +613,6 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
         }
     }
     // масштаб пальцами меняет сетку, а значит размер панели на маке: только пока телефон ведёт панель и вопроса нет (как iOS)
-    val askShown = stream?.ask?.collectAsState()?.value != null
     val zoomable = androidx.compose.runtime.rememberUpdatedState(phase == PaneController.Phase.Live && !askShown)
     // поток событий сессии: мак узнаёт, что панель ведёт телефон, и шлёт сюда вопросы и страницы
     if (stream != null) {
@@ -592,7 +622,6 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
             onDispose { controller.onTyped = null; stream.close() }
         }
         LaunchedEffect(stream, phase) { stream.setLeading(phase == PaneController.Phase.Live) }
-        AskDialog(stream)
     }
     // статус агента, как в подзаголовке iPhone: пока поток событий жив; без статуса — idle
     val link = stream?.link?.collectAsState()?.value
@@ -608,25 +637,28 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
     }
     // картинка из терминала на весь экран; закрылась — клавиатура не возвращается сама, как и после ссылки
     var viewed by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
-    viewed?.let { ImageViewer(it) { viewed = null } }
     var asked by remember(controller) { mutableStateOf<String?>(null) }
-    asked?.let { url -> LinkDialog(url, onDismiss = { asked = null }) { asked = null; openLink(context, url, stream) } }
     // палитра терминала: тема мака, если он её делит (iOS TerminalScreen `restyle`), иначе телефонная по теме;
-    // общая схема Termux, затем сброс цветов эмулятора и перерисовка
+    // обновляем только слоты по умолчанию, чтобы не стереть цвета программ (OSC 4/10/11/12) и стиль DECSCUSR
     val mode = resolveTheme(Appearance.theme.value, isSystemInDarkTheme())
-    val look by (stream?.look ?: remember { kotlinx.coroutines.flow.MutableStateFlow(null) }).collectAsState()
     LaunchedEffect(mode, look) {
         // программы подбирают цвета под фон мака: поднимаем блеклый текст до 7:1, только когда фон телефонный
         com.termux.view.TerminalRenderer.sReadable = look == null
         TerminalColors.COLOR_SCHEME.updateWith(terminalColors(mode, look))
         TerminalLook.background = look?.background?.let(::hostColor)
-        session.emulator?.mColors?.reset()
+        session.emulator?.mColors?.applyDefaults()
+        session.emulator?.applyDefaultCursorStyle()
         holder[0]?.onScreenUpdated()
     }
-    DisposableEffect(Unit) { onDispose { TerminalLook.background = null } }
+    LaunchedEffect(look?.cursorBlink, phase, covered, askShown, compose.open) { syncBlink(holder[0]) }
+    DisposableEffect(Unit) {
+        onDispose {
+            holder[0]?.setTerminalCursorBlinkerState(false, false)
+            TerminalLook.background = null
+        }
+    }
 
     // страница поверх терминала: клавиатура не должна печатать в скрытую под ней строку
-    val covered = stream?.pages?.shown?.collectAsState()?.value?.isNotEmpty() == true
     LaunchedEffect(covered) {
         val view = holder[0] ?: return@LaunchedEffect
         if (covered && view.hasFocus()) {
@@ -635,7 +667,6 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
         }
     }
 
-    val compose = remember(controller) { ComposeState(atBottom = ComposePrefs.atBottom(context), drafts, draftPane.orEmpty(), draftSession.orEmpty()) }
     val bars = remember(controller) { PageBars() }
     val scope = rememberCoroutineScope()
     val sender = remember(session) {
@@ -656,6 +687,11 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
     val foreground = look?.foreground?.let(::hostColor)
         ?: com.termux.view.ContrastFloor.raise(palette[com.termux.terminal.TextStyle.COLOR_INDEX_FOREGROUND], background)
 
+    // тема панели подстраивает Material-хром (TopAppBar, Scaffold) и системные значки под фон темы мака (iOS HostsView.scheme)
+    TerminalPaneTheme(mode, hostDark(look)) {
+    if (stream != null) AskDialog(stream)
+    viewed?.let { ImageViewer(it) { viewed = null } }
+    asked?.let { url -> LinkDialog(url, onDismiss = { asked = null }) { asked = null; openLink(context, url, stream) } }
     TerminalChrome(
         title = title, phase = phase, ctrl = ctrl, subtitle = subtitle, side = side, onBack = onBack, agentStatus = agentStatus,
         compose = compose, composeSends = ComposePrefs.sends(context), covered = covered, opening = hold.opening, expandOverlay = covered && bars.hidden,
@@ -699,7 +735,8 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
                     setSmoothScroll(ComposePrefs.smoothScroll(ctx))
                     // Nerd Font: значки приглашений (git, папки) вместо квадратов
                     setTypeface(Typeface.createFromAsset(ctx.assets, "fonts/JetBrainsMonoNerdFontMono-Regular.ttf"))
-                    setTerminalViewClient(ViewClient(this, readCtrl = { ctrl.also { if (it) ctrl = false } }, zoomable = { zoomable.value }, onImage = { viewed = it }, onLink = { asked = it }, openOriginal = { original.value }))
+                    setTerminalViewClient(ViewClient(this, readCtrl = { ctrl.also { if (it) ctrl = false } }, zoomable = { zoomable.value }, onImage = { viewed = it }, onLink = { asked = it }, openOriginal = { original.value }, onEmulatorReady = { syncBlink(this, mEmulator) }))
+                    setTerminalCursorBlinkerRate(CURSOR_BLINK_MS)
                     isFocusable = true
                     isFocusableInTouchMode = true
                     // мак ведёт — размер телефона ему не уходит, и повтора не будет
@@ -714,7 +751,12 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
             update = { v -> v.setPaneSwitch(switchPane?.let { s -> TerminalView.PaneSwitch { s(it) } }) },
         )
     }
+    }
 }
+
+/** Есть ли видимая (не скрытая пользователем/маком) страница поверх терминала. */
+internal fun hasVisiblePage(pages: List<dev.agdroid.ssh.PanePages.Shown>?): Boolean =
+    pages?.any { !it.state.hidden } == true
 
 /**
  * Полный адрес перед переходом (iOS `LinkAlert`, #1327): программа может поставить за текстом любой адрес. Обычный
@@ -744,7 +786,13 @@ private fun openLink(context: Context, url: String, stream: dev.agdroid.ssh.Pres
     }
 }
 
-private class SessionClient(private val context: Context, private val output: () -> Unit = {}, private val view: () -> TerminalView?) : TerminalSessionClient {
+private class SessionClient(
+    private val context: Context,
+    private val output: () -> Unit = {},
+    private val cursorStyle: () -> Int = { com.termux.terminal.TerminalEmulator.DEFAULT_TERMINAL_CURSOR_STYLE },
+    private val onCursorState: (Boolean) -> Unit = {},
+    private val view: () -> TerminalView?,
+) : TerminalSessionClient {
     override fun onTextChanged(changedSession: TerminalSession) { output(); view()?.onScreenUpdated() }
     override fun onTitleChanged(changedSession: TerminalSession) {}
     override fun onSessionFinished(finishedSession: TerminalSession) { view()?.onScreenUpdated() }
@@ -756,9 +804,9 @@ private class SessionClient(private val context: Context, private val output: ()
         session.emulator?.paste(text)
     }
     override fun onBell(session: TerminalSession) {}
-    override fun onColorsChanged(session: TerminalSession) {}
-    override fun onTerminalCursorStateChange(state: Boolean) {}
-    override fun getTerminalCursorStyle(): Int? = null
+    override fun onColorsChanged(session: TerminalSession) { view()?.invalidate() }
+    override fun onTerminalCursorStateChange(state: Boolean) { onCursorState(state) }
+    override fun getTerminalCursorStyle(): Int = cursorStyle()
     override fun logError(tag: String, message: String) { android.util.Log.e(tag, message) }
     override fun logWarn(tag: String, message: String) { android.util.Log.w(tag, message) }
     override fun logInfo(tag: String, message: String) {}
@@ -768,6 +816,7 @@ private class SessionClient(private val context: Context, private val output: ()
     override fun logStackTrace(tag: String, e: Exception) { android.util.Log.e(tag, "", e) }
 }
 
+private const val CURSOR_BLINK_MS = 600 // Ghostty's 0.6 s blink interval (iOS TerminalCanvas.syncBlink)
 private const val FONT_PREFS = "settings"
 private const val FONT_KEY = "terminalFontSize"
 
@@ -782,7 +831,8 @@ fun saveFontSize(c: Context, sp: Float) =
 private class ViewClient(private val view: TerminalView, private val readCtrl: () -> Boolean, private val zoomable: () -> Boolean,
                          private val onImage: (android.graphics.Bitmap) -> Unit,
                          private val onLink: (String) -> Unit,
-                         private val openOriginal: () -> ((String, (Boolean) -> Unit) -> Unit)? = { null }) : TerminalViewClient {
+                         private val openOriginal: () -> ((String, (Boolean) -> Unit) -> Unit)? = { null },
+                         private val onEmulatorReady: () -> Unit = {}) : TerminalViewClient {
     private var sp = storedFontSize(view.context)
     /** Накопленный масштаб жеста: шаг — целый пункт, как в iOS. */
     override fun onScale(scale: Float): Float {
@@ -830,7 +880,7 @@ private class ViewClient(private val view: TerminalView, private val readCtrl: (
     override fun readShiftKey() = false
     override fun readFnKey() = false
     override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession) = false
-    override fun onEmulatorSet() {}
+    override fun onEmulatorSet() { onEmulatorReady() }
     override fun logError(tag: String, message: String) { android.util.Log.e(tag, message) }
     override fun logWarn(tag: String, message: String) {}
     override fun logInfo(tag: String, message: String) {}
@@ -848,9 +898,11 @@ fun terminalBackground(): Color = TerminalLook.background?.let { Color(it) } ?: 
     else -> Color(0xFF1C1C1E)
 }
 
-/** Фон терминала по теме мака, пока открыта панель с ней: им же красится место вокруг терминала. */
+/** Фон и яркость терминала по теме мака, пока открыта панель с ней: им красится место вокруг терминала и системные бары. */
 object TerminalLook {
     var background by mutableStateOf<Int?>(null)
+    var hostDark by mutableStateOf<Boolean?>(null)
+    var lockOverlay by mutableStateOf(false)
 }
 
 /** Цвет мака `#rrggbb`; иное (имена ghostty, `cell-foreground`) не разбираем — остаётся цвет телефона. */

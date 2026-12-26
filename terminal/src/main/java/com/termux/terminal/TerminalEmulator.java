@@ -1,6 +1,11 @@
 /*
  * Modified by the agdroid authors (2026) from Termux terminal-emulator v0.118.3 (Apache License 2.0):
- * kitty graphics commands in APC go to KittyImages, whose placeholder cells (U+10EEEE) the renderer draws as images.
+ * kitty graphics commands in APC go to KittyImages, whose placeholder cells (U+10EEEE) the renderer draws as images;
+ * adds TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW, applyDefaultCursorStyle() preserving program DECSCUSR overrides (with
+ * DECSCUSR 0 restoring client defaults), tracks program cursor blink intent (DECSCUSR 1..6 and DEC mode 12) separately
+ * from cursor visibility (?25), restricts onTerminalCursorStateChange to cursor-relevant modes (12, 25, DECSCUSR, RIS),
+ * exposes isCursorBlinkingEnabled() / getProgramCursorBlink() / shouldCursorBlink(boolean), and restricts OSC 104 to 0..255
+ * (fixing upstream OSC 104 tokenizer bounds on trailing delimiters / invalid final tokens).
  */
 package com.termux.terminal;
 
@@ -158,11 +163,19 @@ public final class TerminalEmulator {
     public static final int TERMINAL_CURSOR_STYLE_BLOCK = 0;
     public static final int TERMINAL_CURSOR_STYLE_UNDERLINE = 1;
     public static final int TERMINAL_CURSOR_STYLE_BAR = 2;
+    public static final int TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW = 3;
     public static final int DEFAULT_TERMINAL_CURSOR_STYLE = TERMINAL_CURSOR_STYLE_BLOCK;
-    public static final Integer[] TERMINAL_CURSOR_STYLES_LIST = new Integer[]{TERMINAL_CURSOR_STYLE_BLOCK, TERMINAL_CURSOR_STYLE_UNDERLINE, TERMINAL_CURSOR_STYLE_BAR};
+    public static final Integer[] TERMINAL_CURSOR_STYLES_LIST = new Integer[]{
+        TERMINAL_CURSOR_STYLE_BLOCK, TERMINAL_CURSOR_STYLE_UNDERLINE,
+        TERMINAL_CURSOR_STYLE_BAR, TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW
+    };
 
     /** The terminal cursor styles. */
     private int mCursorStyle = DEFAULT_TERMINAL_CURSOR_STYLE;
+    /** Whether a program explicitly chose a cursor style via DECSCUSR (1..6) since last reset or DECSCUSR 0. */
+    private boolean mProgramCursorStyle;
+    /** Program's explicit cursor blink preference (DECSCUSR 1..6 or DEC mode 12), or null to use host/client default. */
+    private Boolean mProgramCursorBlink;
 
 
     /** The normal screen buffer. Stores the characters that appear on the screen of the emulated terminal. */
@@ -455,6 +468,25 @@ public final class TerminalEmulator {
             mCursorStyle = cursorStyle;
     }
 
+    /** Update cursor style from client defaults unless a program explicitly set one via DECSCUSR. */
+    public void applyDefaultCursorStyle() {
+        if (!mProgramCursorStyle) setCursorStyle();
+    }
+
+    /** Program's explicit blink override (DECSCUSR 1..6 or DEC mode 12), or null if using default. */
+    public Boolean getProgramCursorBlink() {
+        return mProgramCursorBlink;
+    }
+
+    /** Effective cursor blink preference: program override when set, otherwise {@code defaultBlink}. */
+    public boolean shouldCursorBlink(boolean defaultBlink) {
+        return mProgramCursorBlink != null ? mProgramCursorBlink : defaultBlink;
+    }
+
+    private void notifyCursorState() {
+        if (mClient != null) mClient.onTerminalCursorStateChange(isCursorEnabled());
+    }
+
     public boolean isReverseVideo() {
         return isDecsetInternalBitSet(DECSET_BIT_REVERSE_VIDEO);
     }
@@ -469,6 +501,10 @@ public final class TerminalEmulator {
             return false;
         else
             return mCursorBlinkingEnabled ? mCursorBlinkState : true;
+    }
+
+    public boolean isCursorBlinkingEnabled() {
+        return mCursorBlinkingEnabled;
     }
 
     public void setCursorBlinkingEnabled(boolean cursorBlinkingEnabled) {
@@ -881,18 +917,47 @@ public final class TerminalEmulator {
                         switch (b) {
                             case 'q': // "${CSI}${STYLE} q" - set cursor style (http://www.vt100.net/docs/vt510-rm/DECSCUSR).
                                 switch (arg) {
-                                    case 0: // Blinking block.
+                                    case 0: // Default cursor style and blink.
+                                        mProgramCursorStyle = false;
+                                        mProgramCursorBlink = null;
+                                        setCursorStyle();
+                                        notifyCursorState();
+                                        break;
                                     case 1: // Blinking block.
-                                    case 2: // Steady block.
+                                        mProgramCursorStyle = true;
+                                        mProgramCursorBlink = Boolean.TRUE;
                                         mCursorStyle = TERMINAL_CURSOR_STYLE_BLOCK;
+                                        notifyCursorState();
+                                        break;
+                                    case 2: // Steady block.
+                                        mProgramCursorStyle = true;
+                                        mProgramCursorBlink = Boolean.FALSE;
+                                        mCursorStyle = TERMINAL_CURSOR_STYLE_BLOCK;
+                                        notifyCursorState();
                                         break;
                                     case 3: // Blinking underline.
-                                    case 4: // Steady underline.
+                                        mProgramCursorStyle = true;
+                                        mProgramCursorBlink = Boolean.TRUE;
                                         mCursorStyle = TERMINAL_CURSOR_STYLE_UNDERLINE;
+                                        notifyCursorState();
+                                        break;
+                                    case 4: // Steady underline.
+                                        mProgramCursorStyle = true;
+                                        mProgramCursorBlink = Boolean.FALSE;
+                                        mCursorStyle = TERMINAL_CURSOR_STYLE_UNDERLINE;
+                                        notifyCursorState();
                                         break;
                                     case 5: // Blinking bar (xterm addition).
-                                    case 6: // Steady bar (xterm addition).
+                                        mProgramCursorStyle = true;
+                                        mProgramCursorBlink = Boolean.TRUE;
                                         mCursorStyle = TERMINAL_CURSOR_STYLE_BAR;
+                                        notifyCursorState();
+                                        break;
+                                    case 6: // Steady bar (xterm addition).
+                                        mProgramCursorStyle = true;
+                                        mProgramCursorBlink = Boolean.FALSE;
+                                        mCursorStyle = TERMINAL_CURSOR_STYLE_BAR;
+                                        notifyCursorState();
                                         break;
                                 }
                                 break;
@@ -1227,10 +1292,13 @@ public final class TerminalEmulator {
             case 7: // Wrap-around bit, not specific action.
             case 8: // Auto-repeat Keys (DECARM). Do not implement.
             case 9: // X10 mouse reporting - outdated. Do not implement.
-            case 12: // Control cursor blinking - ignore.
+                break;
+            case 12: // Start/stop blinking cursor (AT&T 610).
+                mProgramCursorBlink = setting;
+                notifyCursorState();
+                break;
             case 25: // Hide/show cursor - no action needed, renderer will check with shouldCursorBeVisible().
-                if (mClient != null)
-                    mClient.onTerminalCursorStateChange(setting);
+                notifyCursorState();
                 break;
             case 40: // Allow 80 => 132 Mode, ignore.
             case 45: // TODO: Reverse wrap-around. Implement???
@@ -2130,25 +2198,27 @@ public final class TerminalEmulator {
                 // "104;$c" → Reset Color Number $c. It is reset to the color specified by the corresponding X
                 // resource. Any number of c parameters may be given. These parameters correspond to the ANSI colors 0-7,
                 // their bright versions 8-15, and if supported, the remainder of the 88-color or 256-color table. If no
-                // parameters are given, the entire table will be reset.
+                // parameters are given, the entire 256-color palette (0..255) is reset without clearing OSC 10/11/12.
                 if (textParameter.isEmpty()) {
-                    mColors.reset();
+                    mColors.resetPalette();
                     mSession.onColorsChanged();
                 } else {
                     int lastIndex = 0;
-                    for (int charIndex = 0; ; charIndex++) {
+                    for (int charIndex = 0; charIndex <= textParameter.length(); charIndex++) {
                         boolean endOfInput = charIndex == textParameter.length();
                         if (endOfInput || textParameter.charAt(charIndex) == ';') {
-                            try {
-                                int colorToReset = Integer.parseInt(textParameter.substring(lastIndex, charIndex));
-                                mColors.reset(colorToReset);
-                                mSession.onColorsChanged();
-                                if (endOfInput) break;
-                                charIndex++;
-                                lastIndex = charIndex;
-                            } catch (NumberFormatException e) {
-                                // Ignore.
+                            if (charIndex > lastIndex) {
+                                try {
+                                    int colorToReset = Integer.parseInt(textParameter.substring(lastIndex, charIndex));
+                                    if (colorToReset >= 0 && colorToReset < TextStyle.COLOR_INDEX_FOREGROUND) {
+                                        mColors.reset(colorToReset);
+                                        mSession.onColorsChanged();
+                                    }
+                                } catch (NumberFormatException e) {
+                                    // Ignore.
+                                }
                             }
+                            lastIndex = charIndex + 1;
                         }
                     }
                 }
@@ -2541,6 +2611,8 @@ public final class TerminalEmulator {
     /** Reset terminal state so user can interact with it regardless of present state. */
     public void reset() {
         mKittyImages.clear();
+        mProgramCursorStyle = false;
+        mProgramCursorBlink = null;
         setCursorStyle();
         mArgIndex = 0;
         mContinueSequence = false;
@@ -2570,6 +2642,7 @@ public final class TerminalEmulator {
 
         mColors.reset();
         mSession.onColorsChanged();
+        notifyCursorState();
     }
 
     public String getSelectedText(int x1, int y1, int x2, int y2) {

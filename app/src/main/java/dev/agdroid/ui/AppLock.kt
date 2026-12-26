@@ -17,14 +17,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.Switch
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -71,6 +74,16 @@ object AppLock {
 /** Экран замка поверх приложения: под ним ничего не видно и не нажать (Surface забирает касания); Назад уводит в фон. */
 @Composable
 fun LockScreen(onUnlock: () -> Unit, onBack: () -> Unit) {
+    val mode = resolveTheme(Appearance.theme.value, isSystemInDarkTheme())
+    val view = LocalView.current
+    DisposableEffect(view, mode) {
+        TerminalLook.lockOverlay = true
+        applySystemBarContrast(view, mode == ThemeMode.LIGHT)
+        onDispose {
+            TerminalLook.lockOverlay = false
+            applySystemBarContrast(view, effectiveLightSystemBars(mode, TerminalLook.hostDark, AppLock.locked.value))
+        }
+    }
     BackHandler(onBack = onBack)
     Surface(Modifier.fillMaxSize().testTag("app-lock")) {
         Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),

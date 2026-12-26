@@ -11,7 +11,9 @@
  * touches act on what is drawn under them; in a split (setPaneSwitch) a clearly sideways drag pulls past the edge
  * toward the pane beside it and switches on lift (PaneSwipe);
  * dragging on after a long press adds words to the selection;
- * holdPicture keeps what is drawn, or nothing, on screen while the emulator goes on taking output, until showLive.
+ * holdPicture keeps what is drawn, or nothing, on screen while the emulator goes on taking output, until showLive;
+ * onDetachedFromWindow stops the cursor blinker while preserving desired state to resume on onAttachedToWindow,
+ * refuses to start the timer while detached, and invalidates when stopping so a steady cursor redraws immediately.
  */
 package com.termux.view;
 
@@ -78,6 +80,8 @@ public final class TerminalView extends View {
     private Handler mTerminalCursorBlinkerHandler;
     private TerminalCursorBlinkerRunnable mTerminalCursorBlinkerRunnable;
     private int mTerminalCursorBlinkerRate;
+    private boolean mCursorBlinkerDesired;
+    private boolean mCursorBlinkerOnlyIfEnabled;
     private boolean mCursorInvisibleIgnoreOnce;
     public static final int TERMINAL_CURSOR_BLINK_RATE_MIN = 100;
     public static final int TERMINAL_CURSOR_BLINK_RATE_MAX = 2000;
@@ -1651,17 +1655,20 @@ public final class TerminalView extends View {
 
         // If cursor blinking rate is not valid
         if (blinkRate != 0 && (blinkRate < TERMINAL_CURSOR_BLINK_RATE_MIN || blinkRate > TERMINAL_CURSOR_BLINK_RATE_MAX)) {
-            mClient.logError(LOG_TAG, "The cursor blink rate must be in between " + TERMINAL_CURSOR_BLINK_RATE_MIN + "-" + TERMINAL_CURSOR_BLINK_RATE_MAX + ": " + blinkRate);
+            if (mClient != null)
+                mClient.logError(LOG_TAG, "The cursor blink rate must be in between " + TERMINAL_CURSOR_BLINK_RATE_MIN + "-" + TERMINAL_CURSOR_BLINK_RATE_MAX + ": " + blinkRate);
             mTerminalCursorBlinkerRate = 0;
             result = false;
         } else {
-            mClient.logVerbose(LOG_TAG, "Setting cursor blinker rate to " + blinkRate);
+            if (mClient != null)
+                mClient.logVerbose(LOG_TAG, "Setting cursor blinker rate to " + blinkRate);
             mTerminalCursorBlinkerRate = blinkRate;
             result = true;
         }
 
         if (mTerminalCursorBlinkerRate == 0) {
-            mClient.logVerbose(LOG_TAG, "Cursor blinker disabled");
+            if (mClient != null)
+                mClient.logVerbose(LOG_TAG, "Cursor blinker disabled");
             stopTerminalCursorBlinker();
         }
 
@@ -1718,6 +1725,12 @@ public final class TerminalView extends View {
      *                                 starting the cursor blinker.
      */
     public synchronized void setTerminalCursorBlinkerState(boolean start, boolean startOnlyIfCursorEnabled) {
+        mCursorBlinkerDesired = start;
+        mCursorBlinkerOnlyIfEnabled = startOnlyIfCursorEnabled;
+        applyTerminalCursorBlinkerState(start, startOnlyIfCursorEnabled);
+    }
+
+    private void applyTerminalCursorBlinkerState(boolean start, boolean startOnlyIfCursorEnabled) {
         // Stop any existing cursor blinker callbacks
         stopTerminalCursorBlinker();
 
@@ -1726,24 +1739,31 @@ public final class TerminalView extends View {
         mEmulator.setCursorBlinkingEnabled(false);
 
         if (start) {
+            // Do not start or resurrect a blinker while detached; onAttachedToWindow reapplies mCursorBlinkerDesired.
+            if (!isAttachedToWindow()) {
+                invalidate();
+                return;
+            }
             // If cursor blinker is not enabled or is not valid
             if (mTerminalCursorBlinkerRate < TERMINAL_CURSOR_BLINK_RATE_MIN || mTerminalCursorBlinkerRate > TERMINAL_CURSOR_BLINK_RATE_MAX)
                 return;
             // If cursor blinder is to be started only if cursor is enabled
             else if (startOnlyIfCursorEnabled && ! mEmulator.isCursorEnabled()) {
-                if (TERMINAL_VIEW_KEY_LOGGING_ENABLED)
+                if (TERMINAL_VIEW_KEY_LOGGING_ENABLED && mClient != null)
                     mClient.logVerbose(LOG_TAG, "Ignoring call to start cursor blinker since cursor is not enabled");
                 return;
             }
 
             // Start cursor blinker runnable
-            if (TERMINAL_VIEW_KEY_LOGGING_ENABLED)
+            if (TERMINAL_VIEW_KEY_LOGGING_ENABLED && mClient != null)
                 mClient.logVerbose(LOG_TAG, "Starting cursor blinker with the blink rate " + mTerminalCursorBlinkerRate);
             if (mTerminalCursorBlinkerHandler == null)
                 mTerminalCursorBlinkerHandler = new Handler(Looper.getMainLooper());
             mTerminalCursorBlinkerRunnable = new TerminalCursorBlinkerRunnable(mEmulator, mTerminalCursorBlinkerRate);
             mEmulator.setCursorBlinkingEnabled(true);
             mTerminalCursorBlinkerRunnable.run();
+        } else {
+            invalidate();
         }
     }
 
@@ -1752,9 +1772,10 @@ public final class TerminalView extends View {
      */
     private void stopTerminalCursorBlinker() {
         if (mTerminalCursorBlinkerHandler != null && mTerminalCursorBlinkerRunnable != null) {
-            if (TERMINAL_VIEW_KEY_LOGGING_ENABLED)
+            if (TERMINAL_VIEW_KEY_LOGGING_ENABLED && mClient != null)
                 mClient.logVerbose(LOG_TAG, "Stopping cursor blinker");
             mTerminalCursorBlinkerHandler.removeCallbacks(mTerminalCursorBlinkerRunnable);
+            mTerminalCursorBlinkerRunnable = null;
         }
     }
 
@@ -1776,6 +1797,7 @@ public final class TerminalView extends View {
         }
 
         public void run() {
+            if (!isAttachedToWindow() || mTerminalCursorBlinkerRunnable != this) return;
             try {
                 if (mEmulator != null) {
                     // Toggle the blink state and then invalidate() the view so
@@ -1789,7 +1811,9 @@ public final class TerminalView extends View {
                 }
             } finally {
                 // Recall the Runnable after mBlinkRate milliseconds to toggle the blink state
-                mTerminalCursorBlinkerHandler.postDelayed(this, mBlinkRate);
+                if (isAttachedToWindow() && mTerminalCursorBlinkerRunnable == this) {
+                    mTerminalCursorBlinkerHandler.postDelayed(this, mBlinkRate);
+                }
             }
         }
     }
@@ -1891,11 +1915,16 @@ public final class TerminalView extends View {
         if (mTextSelectionCursorController != null) {
             getViewTreeObserver().addOnTouchModeChangeListener(mTextSelectionCursorController);
         }
+        if (mCursorBlinkerDesired) {
+            applyTerminalCursorBlinkerState(true, mCursorBlinkerOnlyIfEnabled);
+        }
     }
 
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+
+        applyTerminalCursorBlinkerState(false, false);
 
         if (mTextSelectionCursorController != null) {
             // Might solve the following exception
