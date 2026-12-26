@@ -21,20 +21,68 @@ object AskForm {
 
     fun isBlank(text: String) = text.all { it.isWhitespace() }
 
-    /** Обрезать по границе символа так, чтобы влезло в [MAX_TEXT_BYTES] байт UTF-8. */
+    /** Обрезать по границе графемы (как Swift `Character` в `AskInputForm.clamped`), чтобы влезло в [MAX_TEXT_BYTES] байт UTF-8. */
     fun clamped(text: String): String {
         if (text.toByteArray().size <= MAX_TEXT_BYTES) return text
+        val breaks = java.text.BreakIterator.getCharacterInstance(java.util.Locale.ROOT)
+        breaks.setText(text)
         var bytes = 0
-        val sb = StringBuilder()
-        var i = 0
-        while (i < text.length) {
-            val cp = text.codePointAt(i)
-            val s = String(Character.toChars(cp))
-            bytes += s.toByteArray().size
-            if (bytes > MAX_TEXT_BYTES) break
-            sb.append(s); i += Character.charCount(cp)
+        var start = breaks.first()
+        var end = breaks.next()
+        while (end != java.text.BreakIterator.DONE) {
+            val step = utf8Length(text, start, end)
+            if (bytes + step > MAX_TEXT_BYTES) break
+            bytes += step
+            start = end
+            end = breaks.next()
         }
-        return sb.toString()
+        return text.substring(0, start)
+    }
+
+    private fun utf8Length(text: String, start: Int, end: Int): Int {
+        var bytes = 0
+        var i = start
+        while (i < end) {
+            val cp = text.codePointAt(i)
+            bytes += when {
+                cp <= 0x7F -> 1
+                cp <= 0x7FF -> 2
+                cp <= 0xFFFF -> if (cp in 0xD800..0xDFFF) 1 else 3
+                else -> 4
+            }
+            i += Character.charCount(cp)
+        }
+        return bytes
+    }
+
+    /**
+     * Проверить ответ кнопкой [button] по правилам хоста (`PendingAsk.validatedAnswer`, 02 §2.7).
+     * Кнопка отмены возвращает `Answer(null)` (escape без полезной нагрузки); null — хост ответ не примет.
+     */
+    fun validate(
+        buttons: List<String>,
+        cancelId: String?,
+        input: Input?,
+        choices: Choices?,
+        button: String,
+        draft: FormDraft,
+    ): Answer? {
+        if (button !in buttons) return null
+        if (button == cancelId) return Answer(null)
+        input?.let { f ->
+            val t = draft.text
+            if (t.toByteArray().size > MAX_TEXT_BYTES || hasForbiddenControls(t, f.multiline)) return null
+            return Answer(button, text = t)
+        }
+        choices?.let { list ->
+            val t = draft.otherText
+            if (t != null && (list.other == null || isBlank(t) || t.toByteArray().size > MAX_TEXT_BYTES || hasForbiddenControls(t, false))) return null
+            val sel = draft.selected
+            val picks = sel.size + (if (t == null) 0 else 1)
+            if (!list.multiple && picks != 1) return null
+            return Answer(button, text = t, selected = sel)
+        }
+        return Answer(button)
     }
 }
 
@@ -99,21 +147,5 @@ data class FormDraft(
 }
 
 /** Ответ кнопкой [button] по черновику; null — хост такой ответ не примет (кнопка неактивна). */
-fun Presentation.Ask.answer(button: String, draft: FormDraft): AskForm.Answer? {
-    if (buttons.none { it.id == button }) return null
-    if (button == cancelId) return AskForm.Answer(null)
-    input?.let { f ->
-        val t = draft.text
-        if (t.toByteArray().size > AskForm.MAX_TEXT_BYTES || AskForm.hasForbiddenControls(t, f.multiline)) return null
-        return AskForm.Answer(button, text = t)
-    }
-    choices?.let { list ->
-        val t = draft.otherText
-        if (t != null && (list.other == null || AskForm.isBlank(t) || t.toByteArray().size > AskForm.MAX_TEXT_BYTES || AskForm.hasForbiddenControls(t, false))) return null
-        val sel = draft.selected
-        val picks = sel.size + (if (t == null) 0 else 1)
-        if (!list.multiple && picks != 1) return null
-        return AskForm.Answer(button, text = t, selected = sel)
-    }
-    return AskForm.Answer(button)
-}
+fun Presentation.Ask.answer(button: String, draft: FormDraft): AskForm.Answer? =
+    AskForm.validate(buttons.map { it.id }, cancelId, input, choices, button, draft)

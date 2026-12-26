@@ -27,71 +27,46 @@ data class PresentationAsk(
     val offer: Int? = null,
     val remaining: Double? = null,
 ) {
+    val formInput: AskForm.Input? get() = input?.let { AskForm.Input(it.mode == "multiline", it.value, it.placeholder) }
+    val formChoices: AskForm.Choices? get() = choices?.let { c ->
+        AskForm.Choices(c.choices.map { AskForm.Choice(it.id, it.label, it.subtitle) }, c.multiple, c.checked, c.other)
+    }
+
+    fun draft(): FormDraft = FormDraft.of(formInput, formChoices)
+
+    /**
+     * Сборка `PresentationAskAnswer` для `question answer` (docs/protocol/02 §3.3, §2.7; iOS `QuestionSheet.press`).
+     * В отличие от `ask.resolve`, кнопка обязательна: при отмене ставится `cancelID` без `text` и `selected`.
+     * Возвращает null, если ответ не подходит по правилам формы или срок вопроса [expires] уже истёк.
+     */
+    fun answer(button: String, draft: FormDraft, expires: Double? = null, nowMs: Long = 0L): JsonObject? {
+        if (isQuestionExpired(expires, nowMs)) return null
+        val ans = AskForm.validate(buttons.map { it.id }, cancelID, formInput, formChoices, button, draft) ?: return null
+        val resolvedButton = ans.button ?: cancelID ?: return null
+        return buildJsonObject {
+            put("id", id)
+            put("owner", owner)
+            offer?.let { put("offer", it) }
+            put("button", resolvedButton)
+            if (ans.button == null) return@buildJsonObject
+            ans.selected?.let { sel -> putJsonArray("selected") { sel.forEach { add(JsonPrimitive(it)) } } }
+            ans.text?.let { put("text", it) }
+        }
+    }
+
     companion object {
         fun of(json: JsonObject): PresentationAsk? = runCatching { catalogJson.decodeFromJsonElement<PresentationAsk>(json) }.getOrNull()
     }
 }
 
+/** Истёк ли абсолютный срок вопроса [expires] (unix-секунды) к моменту [nowMs]. */
+fun isQuestionExpired(expires: Double?, nowMs: Long): Boolean =
+    expires != null && expires.isFinite() && nowMs.toDouble() >= expires * 1000.0
+
 @Serializable data class AskButton(val id: String, val label: String, val hotkey: String? = null)
 @Serializable data class AskChoice(val id: String, val label: String, val subtitle: String? = null)
 @Serializable data class AskChoices(val choices: List<AskChoice> = emptyList(), val multiple: Boolean = false, val checked: List<String> = emptyList(), val other: String? = null)
 @Serializable data class AskInput(val mode: String = "line", val value: String = "", val placeholder: String? = null)
-
-/**
- * Черновик ответа на карточку и сборка `PresentationAskAnswer` для `question answer` (docs/protocol/02 §3.3, §2.7).
- * Для удержанного вопроса кнопка обязательна всегда: «В Claude» (cancelID) уходит как обычная кнопка.
- */
-class AskDraft(val ask: PresentationAsk) {
-    val selected = linkedSetOf<String>().apply { addAll(ask.choices?.checked.orEmpty()) }
-    var otherOn = false
-    var text = ask.input?.value ?: ""
-
-    fun toggle(id: String) {
-        val c = ask.choices ?: return
-        if (c.multiple) { if (!selected.remove(id)) selected += id }
-        else { selected.clear(); selected += id; otherOn = false }
-    }
-
-    fun toggleOther() {
-        val c = ask.choices ?: return
-        if (c.other == null) return
-        if (c.multiple) otherOn = !otherOn else { selected.clear(); otherOn = true }
-    }
-
-    /** Почему кнопку нельзя нажать; null — можно. Кнопка отмены доступна всегда. */
-    fun problem(button: String): UiText? {
-        if (button == ask.cancelID) return null
-        val c = ask.choices
-        if (c != null) {
-            val picked = selected.size + (if (otherOn) 1 else 0)
-            if (otherOn && text.isBlank()) return UiText.of(R.string.ask_type_own)
-            if (picked == 0) return UiText.of(if (c.multiple) R.string.ask_pick_some else R.string.ask_pick_one)
-            if (!c.multiple && picked != 1) return UiText.of(R.string.ask_only_one)
-        }
-        val i = ask.input
-        if (i != null && i.mode == "line" && text.any { it.isISOControl() }) return UiText.of(R.string.ask_no_newlines)
-        if (i != null && text.toByteArray().size > 65536) return UiText.of(R.string.ask_too_long)
-        return null
-    }
-
-    /** JSON ответа; null, если ответ не годится ([problem]). */
-    fun answer(button: String): JsonObject? {
-        if (problem(button) != null) return null
-        return buildJsonObject {
-            put("id", ask.id)
-            put("owner", ask.owner)
-            ask.offer?.let { put("offer", it) }
-            put("button", button)
-            if (button == ask.cancelID) return@buildJsonObject
-            ask.choices?.let { c ->
-                // id в порядке хоста, не в порядке нажатий
-                putJsonArray("selected") { c.choices.filter { it.id in selected }.forEach { add(JsonPrimitive(it.id)) } }
-                if (otherOn && text.isNotBlank()) put("text", text)
-            }
-            if (ask.input != null) put("text", text)
-        }
-    }
-}
 
 /** Итог `agtermctl question answer` (последняя строка stdout, docs/protocol/02 §3.3 п.4). */
 sealed interface AnswerOutcome {

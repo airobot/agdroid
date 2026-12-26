@@ -133,14 +133,7 @@
     <string name="question_cannot_show">The phone cannot show this question; answer it in the terminal.</string>
     <string name="open_session">Open session</string>
     <string name="time_left">%1$s left</string>
-    <string name="own_option">Your own option</string>
     <string name="sending">Sending…</string>
-    <string name="ask_type_own">Type your own option</string>
-    <string name="ask_pick_some">Pick at least one option</string>
-    <string name="ask_pick_one">Pick an option</string>
-    <string name="ask_only_one">Only one option</string>
-    <string name="ask_no_newlines">No line breaks in this field</string>
-    <string name="ask_too_long">The text is too long</string>
     <string name="phase_opening">Opening…</string>
     <string name="phase_taken_back">The Mac is driving this session: you can watch but not type</string>
     <string name="phase_reconnecting">Reconnecting: %1$s</string>

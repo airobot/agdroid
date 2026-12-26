@@ -132,14 +132,7 @@
     <string name="question_cannot_show">Этот вопрос телефон показать не может, ответьте в терминале.</string>
     <string name="open_session">Открыть сессию</string>
     <string name="time_left">осталось %1$s</string>
-    <string name="own_option">Свой вариант</string>
     <string name="sending">Отправляю…</string>
-    <string name="ask_type_own">Впишите свой вариант</string>
-    <string name="ask_pick_some">Выберите хотя бы один вариант</string>
-    <string name="ask_pick_one">Выберите вариант</string>
-    <string name="ask_only_one">Нужен один вариант</string>
-    <string name="ask_no_newlines">В строке не должно быть переводов строки</string>
-    <string name="ask_too_long">Слишком длинный текст</string>
     <string name="phase_opening">Открываю…</string>
     <string name="phase_taken_back">Сессию ведёт мак: смотрите, печатать нельзя</string>
     <string name="phase_reconnecting">Переподключаюсь: %1$s</string>

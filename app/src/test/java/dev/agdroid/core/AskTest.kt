@@ -1,17 +1,15 @@
 package dev.agdroid.core
 
-import dev.agdroid.R
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Карточка вопроса и ответ на неё (docs/protocol/02 §2.7, §3.3), примеры — из спеки. */
+/** Карточка удержанного вопроса и ответ на неё (docs/protocol/02 §2.7, §3.3), правила общие с `FormDraft`. */
 class AskTest {
-    // [проверено] в спеке: вопрос в стиле Claude-карточки
     private val claudeStep = catalogJson.parseToJsonElement(
         """{"align":"right","buttons":[{"id":"agent","label":"In Claude"},{"id":"next","label":"Next"}],"cancelID":"agent","choices":{"checked":[],"choices":[{"id":"0","label":"Postgres","subtitle":"Relational"},{"id":"1","label":"SQLite"}],"multiple":false,"other":"Other"},"defaultID":"next","id":"A1B2","message":"Claude Code · 1 of 2","offer":5,"owner":2,"pane":"11111111-1111-1111-1111-111111111111","remaining":120,"style":"terminal","title":"Which database?"}"""
     ) as JsonObject
@@ -29,45 +27,100 @@ class AskTest {
         assertNull(PresentationAsk.of(JsonObject(emptyMap())))
     }
 
-    @Test fun radioAnswerMatchesSpec() {
-        val d = AskDraft(PresentationAsk.of(claudeStep)!!)
-        assertEquals(UiText.of(R.string.ask_pick_one), d.problem("next"))
-        assertNull(d.answer("next"))
-        d.toggle("1"); d.toggle("0") // радио: остаётся последний
-        assertEquals("""{"id":"A1B2","owner":2,"offer":5,"button":"next","selected":["0"]}""", d.answer("next").toString())
+    @Test fun radioPreselectsFirstAndSwitchesPick() {
+        val a = PresentationAsk.of(claudeStep)!!
+        var d = a.draft()
+        assertEquals("""{"id":"A1B2","owner":2,"offer":5,"button":"next","selected":["0"]}""", a.answer("next", d).toString())
+        d = d.toggle(1)
+        assertEquals("""{"id":"A1B2","owner":2,"offer":5,"button":"next","selected":["1"]}""", a.answer("next", d).toString())
     }
 
-    @Test fun otherReplacesRadioChoiceAndNeedsText() {
-        val d = AskDraft(PresentationAsk.of(claudeStep)!!)
-        d.toggle("0"); d.toggleOther()
-        assertEquals(UiText.of(R.string.ask_type_own), d.problem("next"))
-        d.text = "MySQL"
-        assertEquals("""{"id":"A1B2","owner":2,"offer":5,"button":"next","selected":[],"text":"MySQL"}""", d.answer("next").toString())
+    @Test fun radioOtherAutoSelectsAndRestoresPreviousPick() {
+        val a = PresentationAsk.of(claudeStep)!!
+        var d = a.draft().toggle(1)
+        assertEquals(d, d.toggle(2)) // пустая строка «Другое» не выбирается кликом по отметке
+        d = d.withText("MySQL")
+        assertTrue(d.otherSelected)
+        assertEquals("""{"id":"A1B2","owner":2,"offer":5,"button":"next","selected":[],"text":"MySQL"}""", a.answer("next", d).toString())
+        d = d.withText("   ") // очистка возвращает прежний выбор радио
+        assertFalse(d.otherSelected)
+        assertEquals("""{"id":"A1B2","owner":2,"offer":5,"button":"next","selected":["1"]}""", a.answer("next", d).toString())
     }
 
-    @Test fun multiKeepsHostOrderAndAddsOther() {
-        val d = AskDraft(PresentationAsk.of(multi)!!)
-        assertEquals(UiText.of(R.string.ask_pick_some), d.problem("send"))
-        d.toggle("2"); d.toggle("0"); d.toggleOther(); d.text = "it's \"mine\""
-        assertEquals("""{"id":"q1","owner":0,"button":"send","selected":["0","2"],"text":"it's \"mine\""}""", d.answer("send").toString())
-        d.toggle("2") // повторное нажатие снимает
-        assertEquals("""["0"]""", d.answer("send")!!["selected"].toString())
+    @Test fun multiAllowsEmptySelectionKeepsHostOrderAndAddsOther() {
+        val a = PresentationAsk.of(multi)!!
+        var d = a.draft()
+        // пустой выбор в multiple разрешён и уходит явным "selected":[]
+        assertEquals("""{"id":"q1","owner":0,"button":"send","selected":[]}""", a.answer("send", d).toString())
+        d = d.toggle(2).toggle(0).withText("it's \"mine\"")
+        assertEquals("""{"id":"q1","owner":0,"button":"send","selected":["0","2"],"text":"it's \"mine\""}""", a.answer("send", d).toString())
+        d = d.toggle(3) // снятие отметки «Другое» убирает text, не стирая поле
+        assertEquals("""{"id":"q1","owner":0,"button":"send","selected":["0","2"]}""", a.answer("send", d).toString())
+        d = d.toggle(2)
+        assertEquals("""["0"]""", a.answer("send", d)!!["selected"].toString())
     }
 
-    @Test fun inClaudeAlwaysAllowedAndCarriesButton() {
-        // для question answer кнопка обязательна: «В Claude» уходит id кнопки отмены, без выбора
-        val d = AskDraft(PresentationAsk.of(claudeStep)!!)
-        assertNull(d.problem("agent"))
-        assertEquals("""{"id":"A1B2","owner":2,"offer":5,"button":"agent"}""", d.answer("agent").toString())
+    @Test fun cancelCarriesCancelIdWithoutTextOrSelected() {
+        // для question answer кнопка обязательна: уходит cancelID, без text/selected, даже если черновик невалиден
+        val a = PresentationAsk.of(claudeStep)!!
+        val bad = a.draft().withText("bad\u0007")
+        assertNull(a.answer("next", bad))
+        assertEquals("""{"id":"A1B2","owner":2,"offer":5,"button":"agent"}""", a.answer("agent", bad).toString())
+
+        val m = PresentationAsk.of(multi)!!
+        val picked = m.draft().toggle(0).withText("extra")
+        assertEquals("""{"id":"q1","owner":0,"button":"agent"}""", m.answer("agent", picked).toString())
     }
 
-    @Test fun inputForm() {
-        val ask = PresentationAsk("C3", "Name?", buttons = listOf(AskButton("cancel", "Cancel"), AskButton("ok", "OK")), cancelID = "cancel", input = AskInput("line", "", "name"))
-        val d = AskDraft(ask)
-        d.text = "a\nb"
-        assertNotNull(d.problem("ok"))
-        d.text = "agdroid"
-        assertEquals("""{"id":"C3","owner":0,"button":"ok","text":"agdroid"}""", d.answer("ok").toString())
+    @Test fun inputAndOtherEnforceControlsAndMultibyteByteLimit() {
+        val line = PresentationAsk("C3", "Name?", buttons = listOf(AskButton("cancel", "Cancel"), AskButton("ok", "OK")), cancelID = "cancel", input = AskInput("line", "", "name"))
+        assertNull(line.answer("ok", line.draft().withText("a\nb")))
+        assertNull(line.answer("ok", line.draft().withText("a\tb")))
+        assertNull(line.answer("ok", line.draft().withText("a\u007fb")))
+        assertEquals("""{"id":"C3","owner":0,"button":"ok","text":"agdroid"}""", line.answer("ok", line.draft().withText("agdroid")).toString())
+
+        val multiLine = line.copy(input = AskInput("multiline", "", null))
+        assertEquals("a\nb\tc", (multiLine.answer("ok", multiLine.draft().withText("a\nb\tc"))!!["text"] as JsonPrimitive).content)
+        assertNull(multiLine.answer("ok", multiLine.draft().withText("a\rb")))
+        assertNull(multiLine.answer("ok", multiLine.draft().withText("a\u0007b")))
+        assertNull(multiLine.answer("ok", multiLine.draft().withText("a\u007fb")))
+
+        val choices = PresentationAsk.of(claudeStep)!!
+        assertNull(choices.answer("next", choices.draft().withText("x\ny")))
+        assertNull(choices.answer("next", choices.draft().withText("x\u007fy")))
+
+        // граница 65 536 байт UTF-8 на многобайтных символах и суррогатной паре
+        val cyr = multiLine.draft().withText("я".repeat(40_000))
+        assertEquals(32_768, cyr.text.length)
+        assertEquals(AskForm.MAX_TEXT_BYTES, cyr.text.toByteArray().size)
+
+        val emojiOverflow = choices.draft().withText("a".repeat(65_534) + "😀")
+        assertEquals("a".repeat(65_534), emojiOverflow.text)
+        assertEquals(65_534, emojiOverflow.text.toByteArray().size)
+
+        val emojiExact = choices.draft().withText("a".repeat(65_532) + "😀")
+        assertEquals(65_536, emojiExact.text.toByteArray().size)
+        assertTrue(emojiExact.text.endsWith("😀"))
+
+        // комбинированный символ (графема) обрезается целиком, не оставляя голую «e»
+        val combiningOverflow = choices.draft().withText("a".repeat(65_535) + "e\u0301")
+        assertEquals("a".repeat(65_535), combiningOverflow.text)
+        assertEquals(65_535, combiningOverflow.text.toByteArray().size)
+
+        val combiningExact = choices.draft().withText("a".repeat(65_533) + "e\u0301")
+        assertEquals(65_536, combiningExact.text.toByteArray().size)
+        assertTrue(combiningExact.text.endsWith("e\u0301"))
+    }
+
+    @Test fun expiresRefusesSubmitAndCancelLocally() {
+        val a = PresentationAsk.of(claudeStep)!!
+        val d = a.draft()
+        assertFalse(isQuestionExpired(100.0, 99_999L))
+        assertTrue(isQuestionExpired(100.0, 100_000L))
+        assertFalse(isQuestionExpired(null, Long.MAX_VALUE))
+        assertEquals("""{"id":"A1B2","owner":2,"offer":5,"button":"next","selected":["0"]}""", a.answer("next", d, expires = 100.0, nowMs = 99_999L).toString())
+        assertNull(a.answer("next", d, expires = 100.0, nowMs = 100_000L))
+        assertNull(a.answer("agent", d, expires = 100.0, nowMs = 100_000L))
     }
 
     @Test fun answerOutcomes() {
