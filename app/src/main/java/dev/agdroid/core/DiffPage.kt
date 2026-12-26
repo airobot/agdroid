@@ -24,6 +24,23 @@ object DiffPage {
         }
     }
 
+    /** Есть ли в патче унифицированный ханк (иначе рендерим как обычный текст/diff-грамматику). */
+    fun hasHunk(kinds: CharArray): Boolean = kinds.any { it != 'h' }
+
+    /** Языки файлов патча по строкам `--- `/`+++ ` (как `TextPage.diffLanguages` в agtermCore). */
+    fun languages(text: String): Map<String, String> {
+        val found = LinkedHashMap<String, String>()
+        for (raw in text.replace("\r\n", "\n").replace('\r', '\n').split('\n')) {
+            val row = AnsiText.stripEscapes(raw)
+            if (!row.startsWith("--- ") && !row.startsWith("+++ ")) continue
+            val path = row.substring(4).substringBefore('\t')
+            val file = if (path.length > 1 && path.startsWith("\"") && path.endsWith("\"")) path.substring(1, path.length - 1) else path
+            val lang = TextPage.grammar(file)
+            if (lang != null) found[path] = lang
+        }
+        return found
+    }
+
     /** Блоки изменений: первая и последняя строка (с 0). «No newline» блок не рвёт. */
     fun blocks(kinds: CharArray): List<IntArray> {
         val out = mutableListOf<IntArray>()
@@ -128,8 +145,7 @@ object DiffPage {
         return bytes.toString(Charsets.UTF_8.name()) to q.length
     }
 
-    private val ESC = Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]")
-    fun stripEscapes(s: String) = s.replace(ESC, "")
+    fun stripEscapes(s: String) = AnsiText.stripEscapes(s)
 }
 
 /**

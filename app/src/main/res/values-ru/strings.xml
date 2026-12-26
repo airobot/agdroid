@@ -217,11 +217,14 @@
     <string name="text_next">Следующее совпадение</string>
     <string name="text_search_close">Закрыть поиск</string>
     <string name="log_lines">строк: %1$d</string>
+    <string name="log_clipped">первая строка обрезана</string>
     <string name="log_waiting">Жду файл</string>
     <string name="log_unreadable">Не текстовый файл</string>
     <string name="log_following">Следить за концом</string>
     <string name="log_paused">На паузе</string>
     <string name="text_expand">Развернуть записи</string>
+    <string name="text_files_filter">Фильтр файлов</string>
+    <string name="text_files_empty">Нет подходящих файлов</string>
     <string name="text_change_prev">Предыдущее изменение</string>
     <string name="text_change_next">Следующее изменение</string>
     <string name="text_change_of">%1$d из %2$d</string>

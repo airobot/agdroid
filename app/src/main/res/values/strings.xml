@@ -218,11 +218,14 @@
     <string name="text_next">Next match</string>
     <string name="text_search_close">Close search</string>
     <string name="log_lines">%1$d lines</string>
+    <string name="log_clipped">first line clipped</string>
     <string name="log_waiting">Waiting for the file</string>
     <string name="log_unreadable">Not a text file</string>
     <string name="log_following">Following the end</string>
     <string name="log_paused">Paused</string>
     <string name="text_expand">Expand records</string>
+    <string name="text_files_filter">Filter files</string>
+    <string name="text_files_empty">No matching files</string>
     <string name="text_change_prev">Previous change</string>
     <string name="text_change_next">Next change</string>
     <string name="text_change_of">%1$d of %2$d</string>

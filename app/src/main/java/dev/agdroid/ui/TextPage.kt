@@ -13,26 +13,23 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.WrapText
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.UnfoldLess
-import androidx.compose.material.icons.filled.UnfoldMore
-import androidx.compose.material.icons.filled.ViewColumn
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.TextButton
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.UnfoldLess
+import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.filled.VerticalAlignBottom
+import androidx.compose.material.icons.filled.ViewColumn
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,45 +37,68 @@ import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.agdroid.R
+import dev.agdroid.core.AnsiText
+import dev.agdroid.core.DelimitedText
 import dev.agdroid.core.DiffPage
 import dev.agdroid.core.JsonLines
+import dev.agdroid.core.LineMap
 import dev.agdroid.core.LogReport
-import dev.agdroid.core.LogTail
+import dev.agdroid.core.LogTracker
 import dev.agdroid.core.PageSource
 import dev.agdroid.core.PresentationPage
 import dev.agdroid.core.TextPage
+import dev.agdroid.core.TextSeed
 import dev.agdroid.core.TextState
 import dev.agdroid.ssh.PageServeClient
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.coroutineContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import java.util.UUID
 import kotlin.coroutines.resume
 
 /**
@@ -86,7 +106,7 @@ import kotlin.coroutines.resume
  * Те же действия приходят с мака (`agtermctl session overlay search|wrap|follow`) и отвечаются `page.result` (§3.3.7).
  * Все вызовы — с главного потока.
  */
-class TextController(log: Boolean, follow: Boolean, seed: dev.agdroid.core.TextSeed? = null, path: String = "") {
+class TextController(log: Boolean, follow: Boolean, seed: TextSeed? = null, private val path: String = "") {
     /** diff — шаги по изменениям и файлам; JSON Lines — раскладка записей. Только у статичной страницы, лог всегда как есть. */
     val isDiff = !log && TextPage.isDiff(path)
     val isJsonLines = !log && TextPage.isJsonLines(path)
@@ -99,9 +119,83 @@ class TextController(log: Boolean, follow: Boolean, seed: dev.agdroid.core.TextS
         .let { seed?.state(it) ?: it })
     val state: StateFlow<TextState> = _state
     val isLog = log
+    internal val logTracker = LogTracker()
     private var raw: String? = null
+    private var records: List<Int>? = null
+    private var shownLines: Int = 0
+    private var targetLine: Int = 0
+    internal var desiredExpand: Boolean = _state.value.expand == true
+        private set
+    private var expandGen: Int = 0
+    private data class ExpandWaiter(val source: Int, val gen: Int, val expected: Boolean, val done: CompletableDeferred<Boolean>)
+    private val expandWaiters = mutableListOf<ExpandWaiter>()
+    private var sourceSeq: Int = 0
+    private var renderSeq: Int = 0
+    private var renderInstanceSeq: Int = 0
+    private var activeRenderId: Int = 0
+    private var activeRenderSource: Int? = null
+    private var timedOutIdleRenderId: Int? = null
+    private var renderScope: CoroutineScope? = null
+    private var fallbackScope: CoroutineScope? = null
+    private var idleRenderJob: Job? = null
+
+    internal fun attachRenderScope(scope: CoroutineScope) {
+        renderScope = scope
+    }
+
+    internal fun detachRenderScope(scope: CoroutineScope) {
+        if (renderScope === scope) renderScope = null
+        activeRenderId = ++renderInstanceSeq
+        activeRenderSource = null
+        timedOutIdleRenderId = null
+        idleRenderJob?.cancel()
+        idleRenderJob = null
+        failExpandWaitersUpTo(expandGen)
+    }
+
+    private fun failExpandWaitersUpTo(maxGen: Int) {
+        val it = expandWaiters.iterator()
+        while (it.hasNext()) {
+            val w = it.next()
+            if (w.gen <= maxGen) {
+                w.done.complete(false)
+                it.remove()
+            }
+        }
+    }
+
+    private fun failExpandWaitersForOldSources(currentSource: Int) {
+        var failedLatest = false
+        val it = expandWaiters.iterator()
+        while (it.hasNext()) {
+            val w = it.next()
+            if (w.source != currentSource) {
+                if (w.gen == expandGen) failedLatest = true
+                w.done.complete(false)
+                it.remove()
+            }
+        }
+        if (failedLatest) {
+            desiredExpand = _state.value.expand == true
+            expandGen += 1
+        }
+    }
+
+    private fun settleExpandWaiters(source: Int, appliedGen: Int, appliedExpand: Boolean) {
+        val it = expandWaiters.iterator()
+        while (it.hasNext()) {
+            val w = it.next()
+            if (w.source == source && w.gen <= appliedGen) {
+                w.done.complete(w.gen == appliedGen && appliedGen == expandGen && w.expected == appliedExpand)
+                it.remove()
+            }
+        }
+    }
     private var sections: List<DiffPage.Section> = emptyList()
     internal var web: WebView? = null
+    internal var evalJs: (suspend (String) -> String?)? = null
+    internal var beforeRenderResult: (suspend () -> Unit)? = null
+    internal var prepareHook: (suspend () -> Unit)? = null
     internal var ready = CompletableDeferred<Unit>()
     /** Пользователь или мак сменил состояние — экран сообщает маку `page.state`. */
     var onChange: (TextState) -> Unit = {}
@@ -111,21 +205,31 @@ class TextController(log: Boolean, follow: Boolean, seed: dev.agdroid.core.TextS
     private fun set(f: (TextState) -> TextState) { val n = f(_state.value); if (n != _state.value) { _state.value = n; onChange(n) } }
 
     internal suspend fun js(expr: String): String? {
+        evalJs?.let { return it(expr) }
         ready.await()
         val w = web ?: return null
-        return suspendCancellableCoroutine { c -> w.evaluateJavascript(expr) { c.resume(it) } }
+        return suspendCancellableCoroutine { c -> w.evaluateJavascript(expr) { if (c.isActive) c.resume(it) } }
     }
 
-    private fun pair(r: String?): Pair<Int, Int> {
-        val a = r?.let { runCatching { Json.parseToJsonElement(it) as JsonArray }.getOrNull() }
-        return ((a?.getOrNull(0) as? JsonPrimitive)?.intOrNull ?: 0) to ((a?.getOrNull(1) as? JsonPrimitive)?.intOrNull ?: 0)
+    private fun parsePair(r: String?): Pair<Int, Int>? {
+        val a = r?.let { runCatching { Json.parseToJsonElement(it) as? JsonArray }.getOrNull() } ?: return null
+        if (a.size != 2) return null
+        val p0 = a[0] as? JsonPrimitive ?: return null
+        val p1 = a[1] as? JsonPrimitive ?: return null
+        if (p0.isString || p1.isString) return null
+        val cur = p0.intOrNull ?: return null
+        val total = p1.intOrNull ?: return null
+        val valid = (total == 0 && cur == 0) || (total > 0 && cur in 1..total)
+        return if (valid) cur to total else null
     }
+
+    private fun pair(r: String?): Pair<Int, Int> = parsePair(r) ?: (0 to 0)
 
     suspend fun search(query: String) {
         val q = query.take(TextState.MAX_QUERY)
         if (q.isEmpty()) { closeSearch(); return }
         searchOpen.value = true
-        val (cur, n) = pair(js("agSearch(${Json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(q))})"))
+        val (cur, n) = pair(js("agSearch(${str(q)})"))
         set { it.copy(query = q, revision = if (it.query == q) it.revision else it.revision + 1, matches = n, current = cur.takeIf { n > 0 }) }
     }
 
@@ -135,11 +239,13 @@ class TextController(log: Boolean, follow: Boolean, seed: dev.agdroid.core.TextS
         set { if (it.query == null) it else it.copy(query = null, revision = it.revision + 1, matches = null, current = null) }
     }
 
-    /** Следующее/предыдущее совпадение; null — запроса нет. */
+    /** Следующее/предыдущее совпадение; null — запроса нет. Ставит лог на паузу только при найденном шаге. */
     suspend fun step(forward: Boolean): Pair<Int, Int>? {
         if (_state.value.query == null) return null
         val (cur, n) = pair(js("agStep($forward)"))
-        set { it.copy(matches = n, current = cur.takeIf { n > 0 }) }
+        val pause = isLog && n > 0 && _state.value.following == true
+        if (pause) logTracker.invalidateInFlight()
+        set { it.copy(following = if (pause) false else it.following, matches = n, current = cur.takeIf { n > 0 }) }
         return cur to n
     }
 
@@ -147,43 +253,320 @@ class TextController(log: Boolean, follow: Boolean, seed: dev.agdroid.core.TextS
 
     suspend fun setFollowing(value: Boolean) {
         if (!isLog) return
+        if (!value) logTracker.invalidateInFlight()
         set { it.copy(following = value) }
         js("agFollow($value)")
     }
 
-    internal fun scrolled(atBottom: Boolean) { if (isLog && _state.value.following != atBottom) set { it.copy(following = atBottom) } }
+    internal suspend fun setTheme(css: String) { js("agTheme(${str(css)})") }
+
+    internal fun scrolled(atBottom: Boolean) {
+        if (!isLog || _state.value.following == atBottom) return
+        if (!atBottom) logTracker.invalidateInFlight()
+        set { it.copy(following = atBottom) }
+    }
+
+    internal fun fileChanged(n: Int) {
+        if (!isDiff) return
+        val f = fileState(n) ?: return
+        if (_state.value.files != f) set { it.copy(files = f) }
+    }
+
     internal fun report(r: LogReport) = set { it.copy(log = r) }
 
-    /** Текст после замены (новый хвост): совпадения пересчитаны страницей. */
-    internal suspend fun show(text: String) {
-        raw = text
-        var shown = text
-        val laid = _state.value.expand == true
-        if (isJsonLines && laid) shown = JsonLines.format(text, TextPage.MAX_BYTES).text
-        if (isTable && laid) shown = dev.agdroid.core.DelimitedText.format(text, tsv, TextPage.MAX_TABLE_BYTES).text
-        if (isTable) js("agTable($laid)")
-        if (isDiff) {
-            shown = shown.replace("\r\n", "\n").replace('\r', '\n')
-            val lines = shown.split('\n')
-            val kinds = DiffPage.kinds(lines)
-            val blocks = DiffPage.blocks(kinds)
-            sections = DiffPage.sections(shown)
-            js("agDiff(${str(String(kinds))},${Json.encodeToString(blocks.map { listOf(it[0], it[1]) })},${Json.encodeToString(sections.map { it.line })})")
-            set { st -> st.copy(changes = TextState.Changes(blocks.size, 0),
-                files = sections.firstOrNull()?.let { TextState.Files(sections.size, 1, it.path) }) }
+    private class PreparedRender(
+        val payloadJson: String,
+        val records: List<Int>?,
+        val shownLines: Int,
+        val sections: List<DiffPage.Section>,
+        val diffBlocksCount: Int,
+    )
+
+    private fun prepare(
+        text: String,
+        laid: Boolean,
+        shift: LogTracker.Shift?,
+        fromLogKey: String?,
+        toLogKey: String?,
+        logMeta: kotlinx.serialization.json.JsonObject?,
+        topFileLine: Int?,
+        jumpLine: Int,
+    ): PreparedRender {
+        val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
+        var shown = normalized
+        var rec: List<Int>? = null
+        if (isJsonLines && laid) {
+            val f = JsonLines.format(normalized, TextPage.MAX_BYTES)
+            shown = f.text; rec = f.starts
+        } else if (isTable && laid) {
+            val f = DelimitedText.format(normalized, tsv, TextPage.MAX_TABLE_BYTES)
+            shown = f.text; rec = f.starts
         }
-        val (cur, n) = pair(js("agUpdate(${str(shown)})"))
-        if (_state.value.query != null) set { it.copy(matches = n, current = cur.takeIf { n > 0 }) }
+
+        val parsed = AnsiText.parse(shown)
+        val plain = parsed.plain
+        val highlight = TextPage.shouldHighlight(plain)
+        val lineCount = countShownLines(plain)
+
+        var diffHasHunk = false
+        var diffKinds: CharArray? = null
+        var diffBlocks: List<IntArray> = emptyList()
+        var diffFiles: Map<String, String> = emptyMap()
+        var diffSections: List<DiffPage.Section> = emptyList()
+        if (isDiff) {
+            val lines = plain.split('\n').let { if (it.size > 1 && plain.endsWith('\n')) it.dropLast(1) else it }
+            val kinds = DiffPage.kinds(lines)
+            diffHasHunk = DiffPage.hasHunk(kinds)
+            diffKinds = kinds
+            diffBlocks = if (diffHasHunk) DiffPage.blocks(kinds) else emptyList()
+            diffSections = DiffPage.sections(plain)
+            if (diffHasHunk && highlight) diffFiles = DiffPage.languages(plain)
+        }
+
+        val ansiHtml = if (parsed.styled && !diffHasHunk) AnsiText.toHtml(parsed.runs!!) else null
+        val lang = if (!diffHasHunk && !parsed.styled && highlight) TextPage.grammar(path) else null
+        val tableHeader = isTable && laid && (rec?.lastOrNull() ?: 0) > 1
+        val topShown = topFileLine?.let { LineMap.shownLine(rec, it) }
+        val targetRange = if (jumpLine > 0 && !isLog) LineMap.shownRange(rec, jumpLine, lineCount) else null
+
+        val payload = buildJsonObject {
+            put("text", plain)
+            if (ansiHtml != null) put("ansiHtml", ansiHtml)
+            if (lang != null) put("lang", lang)
+            if (rec != null) putJsonArray("records") { rec.forEach { add(JsonPrimitive(it)) } }
+            put("tableHeader", tableHeader)
+            if (isDiff && (diffHasHunk || diffSections.isNotEmpty())) {
+                putJsonObject("diff") {
+                    put("hasHunk", diffHasHunk)
+                    put("kinds", String(diffKinds ?: CharArray(0)))
+                    putJsonArray("blocks") {
+                        diffBlocks.forEach { b -> add(buildJsonArray { add(JsonPrimitive(b[0])); add(JsonPrimitive(b[1])) }) }
+                    }
+                    putJsonArray("sections") { diffSections.forEach { add(JsonPrimitive(it.line)) } }
+                    if (diffFiles.isNotEmpty()) putJsonObject("files") { diffFiles.forEach { (k, v) -> put(k, v) } }
+                }
+            }
+            if (shift != null) {
+                putJsonObject("shift") {
+                    put("dropped", shift.dropped); put("cut", shift.cut); put("replaced", shift.replaced)
+                }
+            }
+            if (toLogKey != null) {
+                put("logKey", toLogKey)
+                put("fromLogKey", fromLogKey ?: "")
+            }
+            if (logMeta != null) put("logMeta", logMeta)
+            if (topShown != null) put("topShown", topShown)
+            if (targetRange != null) putJsonArray("targetRange") { add(JsonPrimitive(targetRange.first)); add(JsonPrimitive(targetRange.last)) }
+            else if (jumpLine == 0) put("clearTarget", true)
+            put("preserveScroll", topShown == null && shift != null)
+        }
+        return PreparedRender(payload.toString(), rec, lineCount, diffSections, diffBlocks.size)
+    }
+
+    private fun countShownLines(plain: String): Int {
+        var count = 1
+        var i = plain.indexOf('\n')
+        while (i >= 0) { count += 1; i = plain.indexOf('\n', i + 1) }
+        return if (count > 1 && plain.endsWith('\n')) count - 1 else count
+    }
+
+    /** Начало новой загрузки/перезагрузки: сбрасывает устаревший `raw`, чтобы Expand не перерисовал старый файл. */
+    internal fun beginSourceLoad() {
+        sourceSeq += 1
+        raw = null
+        activeRenderId = ++renderInstanceSeq
+        activeRenderSource = null
+        timedOutIdleRenderId = null
+        idleRenderJob?.cancel()
+        idleRenderJob = null
+        failExpandWaitersForOldSources(sourceSeq)
+    }
+
+    /**
+     * Отрисовка текста (статического, diff, JSONL/CSV или очередного хвоста лога):
+     * тяжёлый разбор/ANSI/JSONL/diff готовится вне главного потока, требует валидный ответ `agRender`,
+     * и коммитит состояние/карту строк только после подтверждения рендера.
+     */
+    internal suspend fun show(
+        text: String,
+        shift: LogTracker.Shift? = null,
+        fromLogKey: String? = null,
+        toLogKey: String? = null,
+        logMeta: kotlinx.serialization.json.JsonObject? = null,
+        topFileLine: Int? = null,
+        stillCurrent: () -> Boolean = { true },
+    ): Boolean {
+        val mySource = ++sourceSeq
+        raw = text
+        val myRenderId = ++renderInstanceSeq
+        activeRenderId = myRenderId
+        activeRenderSource = mySource
+        timedOutIdleRenderId = null
+        idleRenderJob?.cancel()
+        idleRenderJob = null
+        failExpandWaitersForOldSources(mySource)
+        return renderSource(mySource, text, shift, fromLogKey, toLogKey, logMeta, topFileLine, myRenderId, stillCurrent)
+    }
+
+    private suspend fun renderSource(
+        mySource: Int,
+        text: String,
+        shift: LogTracker.Shift?,
+        fromLogKey: String?,
+        toLogKey: String?,
+        logMeta: kotlinx.serialization.json.JsonObject?,
+        initialTopFileLine: Int?,
+        myRenderId: Int,
+        stillCurrent: () -> Boolean,
+    ): Boolean {
+        var topFile = initialTopFileLine
+        try {
+            while (true) {
+                val mine = ++renderSeq
+                val laid = desiredExpand
+                val gen = expandGen
+                val jumpLine = targetLine
+                val hook = prepareHook
+                val prepared = withContext(Dispatchers.Default) {
+                    hook?.invoke()
+                    prepare(text, laid, shift, fromLogKey, toLogKey, logMeta, topFile, jumpLine)
+                }
+                if (activeRenderId != myRenderId) return false
+                if (mySource != sourceSeq || !stillCurrent()) {
+                    failExpandWaitersUpTo(gen)
+                    return false
+                }
+                if (expandable && (desiredExpand != laid || expandGen != gen)) {
+                    failExpandWaitersUpTo(gen)
+                    continue
+                }
+                if (mine != renderSeq) {
+                    failExpandWaitersUpTo(gen)
+                    return false
+                }
+
+                val rawJs = js("agRender(${prepared.payloadJson})")
+                beforeRenderResult?.invoke()
+                if (activeRenderId != myRenderId) return false
+                if (mySource != sourceSeq || !stillCurrent()) {
+                    failExpandWaitersUpTo(gen)
+                    return false
+                }
+                val parsed = parsePair(rawJs)
+                if (parsed == null) {
+                    if (expandable && expandGen == gen) desiredExpand = _state.value.expand == true
+                    failExpandWaitersUpTo(gen)
+                    return false
+                }
+                if (expandable && (desiredExpand != laid || expandGen != gen)) {
+                    failExpandWaitersUpTo(gen)
+                    topFile = js("agTopShown()")?.trim()?.toIntOrNull()?.let { LineMap.fileLine(prepared.records, it) }
+                    continue
+                }
+                if (mine != renderSeq) {
+                    failExpandWaitersUpTo(gen)
+                    return false
+                }
+
+                records = prepared.records
+                shownLines = prepared.shownLines
+                if (isDiff) sections = prepared.sections
+                set { st ->
+                    st.copy(
+                        expand = if (expandable) laid else st.expand,
+                        changes = if (isDiff) TextState.Changes(prepared.diffBlocksCount, 0) else st.changes,
+                        files = if (isDiff) sections.firstOrNull()?.let { TextState.Files(sections.size, 1, it.path) } else st.files,
+                        matches = if (st.query != null) parsed.second else st.matches,
+                        current = if (st.query != null) parsed.first.takeIf { parsed.second > 0 } else st.current,
+                    )
+                }
+                settleExpandWaiters(mySource, gen, laid)
+                return true
+            }
+        } finally {
+            if (activeRenderId == myRenderId) {
+                if (activeRenderSource == mySource) activeRenderSource = null
+                if (timedOutIdleRenderId == myRenderId) timedOutIdleRenderId = null
+                failExpandWaitersUpTo(expandGen)
+            }
+        }
     }
 
     private fun str(v: String) = Json.encodeToString(JsonPrimitive.serializer(), JsonPrimitive(v))
 
-    /** Разложить или собрать записи JSON Lines: страница перерисовывается, поиск пересчитывается. */
-    suspend fun setExpand(value: Boolean) {
-        if (!expandable) return
-        set { it.copy(expand = value) }
-        raw?.let { show(it) }
-        _state.value.query?.let { search(it) }
+    /** Перейти к исходной строке файла [line] (с 1), используя `LineMap` для разложенных записей. */
+    suspend fun goLine(line: Int) {
+        targetLine = line
+        if (isLog) return
+        val range = LineMap.shownRange(records, line, shownLines) ?: return
+        js("agLineRange(${range.first},${range.last})")
+    }
+
+    /**
+     * Разложить или собрать записи JSON Lines / CSV-TSV с сохранением исходной строки через `LineMap`.
+     * Один общий дедлайн [timeoutMs] (< 5 с на `page.result` мака) ограничивает ожидание ответа,
+     * а сам рендер живёт в скоупе страницы — если таймаут наступил уже после отправки `agRender`,
+     * цикл рендера сам вернёт DOM к подтверждённому режиму, а повторный запрос может заменить зависший
+     * холостой рендер без порчи состояния.
+     */
+    suspend fun setExpand(value: Boolean, timeoutMs: Long = 4_000L): Boolean {
+        if (!expandable) return false
+        val capturedSource = sourceSeq
+        val stalledIdle = idleRenderJob?.isActive == true && timedOutIdleRenderId != null && timedOutIdleRenderId == activeRenderId
+        val active = activeRenderSource == capturedSource && !stalledIdle
+        val currentRaw = raw
+        if (!active && currentRaw == null) return false
+
+        val gen = ++expandGen
+        desiredExpand = value
+        failExpandWaitersUpTo(gen - 1)
+
+        val done = CompletableDeferred<Boolean>()
+        expandWaiters += ExpandWaiter(capturedSource, gen, value, done)
+
+        if (!active) {
+            val launcher = renderScope ?: fallbackScope
+                ?: CoroutineScope(coroutineContext.minusKey(Job) + SupervisorJob()).also { fallbackScope = it }
+            val claimedRenderId = ++renderInstanceSeq
+            activeRenderId = claimedRenderId
+            activeRenderSource = capturedSource
+            timedOutIdleRenderId = null
+            idleRenderJob?.cancel()
+            idleRenderJob = launcher.launch {
+                try {
+                    val topShown = js("agTopShown()")?.trim()?.toIntOrNull()
+                    if (activeRenderId != claimedRenderId) return@launch
+                    if (sourceSeq != capturedSource || expandGen != gen) {
+                        failExpandWaitersUpTo(gen)
+                        return@launch
+                    }
+                    val origFileLine = topShown?.let { LineMap.fileLine(records, it) }
+                    renderSource(capturedSource, currentRaw!!, null, null, null, null, origFileLine, claimedRenderId) { true }
+                } finally {
+                    if (activeRenderId == claimedRenderId) {
+                        if (activeRenderSource == capturedSource) activeRenderSource = null
+                        if (timedOutIdleRenderId == claimedRenderId) timedOutIdleRenderId = null
+                        failExpandWaitersUpTo(expandGen)
+                    }
+                }
+            }
+        }
+
+        var ok = false
+        try {
+            ok = withTimeoutOrNull(timeoutMs) { done.await() } == true
+        } finally {
+            expandWaiters.removeAll { it.done === done }
+            if (!ok && expandGen == gen) {
+                desiredExpand = _state.value.expand == true
+                expandGen += 1
+                if (idleRenderJob?.isActive == true && activeRenderSource == capturedSource) {
+                    timedOutIdleRenderId = activeRenderId
+                }
+            }
+        }
+        return ok && _state.value.expand == value
     }
 
     /** Следующее/предыдущее изменение diff: (текущее с 1, всего); null — изменений нет. */
@@ -204,9 +587,13 @@ class TextController(log: Boolean, follow: Boolean, seed: dev.agdroid.core.TextS
         val index = if (target.isNotEmpty() && target.all { it.isDigit() }) target.toIntOrNull()?.minus(1) ?: -1
             else sections.indexOfFirst { it.path == target }
         if (index !in sections.indices) return null
-        js("agFile($index)")
+        val r = js("agFile($index)")
+        val curChange = r?.let { runCatching { (Json.parseToJsonElement(it) as? JsonArray)?.getOrNull(0) as? JsonPrimitive }.getOrNull()?.intOrNull }
         val f = fileState(index + 1)
-        set { it.copy(files = f) }
+        set { st ->
+            val ch = if (curChange != null && st.changes != null) st.changes.copy(current = curChange) else st.changes
+            st.copy(files = f, changes = ch)
+        }
         return f
     }
 
@@ -214,57 +601,34 @@ class TextController(log: Boolean, follow: Boolean, seed: dev.agdroid.core.TextS
     val fileList: List<String> get() = sections.map { it.path }
 }
 
-/** HTML текстовой страницы: строки — span#L<n>, поиск подсвечивает mark, перенос — класс на body. */
-fun textPageHtml(css: String): String = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<style id="agterm-theme">$css</style><style>
-html{background-color:var(--agterm-background)}body{margin:0;padding:8px 10px 24px}
-pre{margin:0;font:12px/1.45 ui-monospace,monospace;white-space:pre}
-body.wrap pre{white-space:pre-wrap;overflow-wrap:anywhere}
-mark{background:color-mix(in srgb, var(--agterm-color-3) 45%, transparent);color:inherit;border-radius:2px}
-mark.cur{background:var(--agterm-color-3);color:var(--agterm-background)}
-.jump{background:color-mix(in srgb, var(--agterm-color-3) 30%, transparent)}
-.empty{opacity:.6;font:13px sans-serif}
-.da{color:var(--agterm-color-2)}.dd{color:var(--agterm-color-1)}.dh{color:var(--agterm-color-4)}
-.chg{background:color-mix(in srgb, var(--agterm-color-3) 22%, transparent)}
-body.table #L1{font-weight:bold;position:sticky;top:0;display:inline-block;min-width:100%;background:var(--agterm-background);border-bottom:1px solid color-mix(in srgb, currentColor 25%, transparent)}
-</style></head><body><pre id="t"></pre><script>
-var T='',Q='',cur=0,n=0,follow=false,touch=0,K='',B=[],S=[],bc=-1;
-var CLS={'+':'da','-':'dd','h':'dh'};
-function cls(i){var c=CLS[K.charAt(i)]||'';if(bc>=0&&i>=B[bc][0]&&i<=B[bc][1])c+=(c?' ':'')+'chg';return c?' class="'+c+'"':''}
-function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
-function rx(q){return new RegExp(q.replace(/[.*+?^${'$'}{}()|[\]\\]/g,'\\${'$'}&'),'gi')}
-function render(){var lines=T.split('\n');if(T.endsWith('\n'))lines.pop();var r=Q?rx(Q):null;n=0;
- document.getElementById('t').innerHTML=lines.map(function(l,i){var h;if(r){var o='',p=0,m;r.lastIndex=0;
-  while((m=r.exec(l))){if(!m[0].length){r.lastIndex++;continue}o+=esc(l.slice(p,m.index))+'<mark id="m'+(++n)+'">'+esc(m[0])+'</mark>';p=m.index+m[0].length}
-  h=o+esc(l.slice(p))}else h=esc(l);return '<span id="L'+(i+1)+'"'+cls(i)+'>'+h+'</span>'}).join('\n');
- if(cur>n)cur=n;if(n&&!cur)cur=1;mark(false)}
-function mark(scroll){var o=document.querySelector('mark.cur');if(o)o.className='';if(!cur)return;var e=document.getElementById('m'+cur);if(!e)return;e.className='cur';
- if(scroll)e.scrollIntoView({block:'center',inline:'center'})}
-function bottom(){window.scrollTo(0,document.documentElement.scrollHeight)}
-function agUpdate(t){var y=window.scrollY;T=t;render();if(follow)bottom();else window.scrollTo(window.scrollX,y);return [cur,n]}
-function agSearch(q){Q=q;cur=q?1:0;render();if(n){follow=false;mark(true)}return [cur,n]}
-function agStep(f){if(!n)return [0,0];cur=f?cur%n+1:(cur-2+n)%n+1;follow=false;mark(true);return [cur,n]}
-function agWrap(w){document.body.classList.toggle('wrap',w);if(follow)bottom()}
-function agFollow(f){follow=f;if(f)bottom()}
-function agTable(t){document.body.classList.toggle('table',t)}
-function agDiff(k,b,s){K=k;B=b;S=s;bc=-1}
-function top0(i){var e=document.getElementById('L'+(i+1));return e?e.getBoundingClientRect().top+scrollY:0}
-function shown(b){var t=top0(b[0]),e=top0(b[1])+20;return e>scrollY&&t<scrollY+innerHeight}
-function fileOf(i){var f=0;for(var j=0;j<S.length;j++)if(S[j]<=i)f=j+1;return f}
-function paint(){for(var i=0;i<B.length;i++)for(var l=B[i][0];l<=B[i][1];l++){var e=document.getElementById('L'+(l+1));if(!e)continue;
- var c=(CLS[K.charAt(l)]||'')+(i===bc?' chg':'');e.className=c.trim()}}
-function agChange(f){var c=B.length;if(!c)return [0,0];
- if(bc>=0&&shown(B[bc]))bc=(bc+(f?1:c-1))%c;else{var below=-1;for(var i=0;i<c;i++)if(top0(B[i][0])>=scrollY){below=i;break}
-  if(f)bc=below<0?0:below;else{bc=(below<0?c:below)-1;if(bc<0)bc=c-1}}
- paint();follow=false;var t=top0(B[bc][0]);if(t<scrollY||t+20>scrollY+innerHeight)window.scrollTo(scrollX,t-innerHeight/3);
- return [bc+1,fileOf(B[bc][0])]}
-function agFile(i){var t=top0(S[i]);follow=false;window.scrollTo(0,t-4)}
-function agLine(l){var e=document.getElementById('L'+l);if(e){e.className='jump';e.scrollIntoView({block:'center'})}}
-addEventListener('touchstart',function(){touch=Date.now()+1e9},{passive:true});
-addEventListener('touchend',function(){touch=Date.now()+700},{passive:true});
-addEventListener('scroll',function(){if(Date.now()>touch)return;var at=innerHeight+scrollY>=document.documentElement.scrollHeight-4;
- if(at!==follow){follow=at;Agdroid.scrolled(at)}},{passive:true});
-</script></body></html>"""
+/** HTML текстовой страницы: политика без сети и посторонних скриптов, highlight.js и рендерер с nonce. */
+fun textPageHtml(
+    css: String,
+    highlightJs: String = "",
+    textCss: String = "",
+    textJs: String = "",
+    nonce: String = "",
+    isLog: Boolean = false,
+    wrap: Boolean = false,
+    follow: Boolean = false,
+): String {
+    val n = nonce.ifEmpty { UUID.randomUUID().toString().replace("-", "") }
+    val classes = buildList {
+        if (isLog) add("agterm-log")
+        if (wrap) add("agterm-wrapped")
+    }.joinToString(" ")
+    val bodyClass = if (classes.isNotEmpty()) " class=\"$classes\"" else ""
+    val bodyData = " data-log=\"$isLog\" data-wrap=\"$wrap\" data-follow=\"$follow\""
+    val scripts = buildString {
+        if (highlightJs.isNotEmpty()) append("<script nonce=\"$n\">$highlightJs</script>")
+        if (textJs.isNotEmpty()) append("<script nonce=\"$n\">$textJs</script>")
+    }
+    return "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-$n'\">" +
+        "<style id=\"agterm-theme\">$css</style><style>$textCss</style></head>" +
+        "<body$bodyClass$bodyData><main id=\"agterm-page\"><div id=\"agterm-gutter\" class=\"agterm-gutter\" aria-hidden=\"true\"></div>" +
+        "<pre id=\"agterm-pre\"><code id=\"agterm-code\"></code></pre></main>$scripts</body></html>"
+}
 
 /**
  * Текстовая страница: файл целиком или, у лога, хвост раз в секунду, пока страница следит за концом и видна ([active]).
@@ -282,12 +646,19 @@ fun TextPageView(
     onLoad: (WebLoad, String?) -> Unit = { _, _ -> },
 ) {
     val src = page.source as PageSource.Text
+    val ctx = LocalContext.current
+    val assets = remember(ctx) { { name: String -> ctx.assets.open(name).bufferedReader().use { it.readText() } } }
     val colors = pageColors()
     val state by controller.state.collectAsState()
     val searchOpen by controller.searchOpen.collectAsState()
     val scope = rememberCoroutineScope()
     var loadedOnce by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(controller, scope) {
+        controller.attachRenderScope(scope)
+        onDispose { controller.detachRenderScope(scope) }
+    }
 
     Column(modifier.fillMaxSize()) {
         TextTools(controller, state, searchOpen, onSearch = { scope.launch { controller.search(it) } },
@@ -304,62 +675,128 @@ fun TextPageView(
                     val main = Handler(Looper.getMainLooper())
                     addJavascriptInterface(object {
                         @JavascriptInterface fun scrolled(at: Boolean) { main.post { controller.scrolled(at) } }
+                        @JavascriptInterface fun fileChanged(n: Int) { main.post { controller.fileChanged(n) } }
                     }, "Agdroid")
                     webViewClient = object : WebViewClient() {
                         override fun onPageFinished(view: WebView, url: String?) { controller.ready.complete(Unit) }
                     }
                     controller.ready = CompletableDeferred()
                     controller.web = this
-                    loadDataWithBaseURL("https://text.agterm-page.invalid/", textPageHtml(colors.css(styled = true)), "text/html", "utf-8", null)
+                    val html = textPageHtml(
+                        css = colors.css(styled = true),
+                        highlightJs = assets("markdown/highlight-11.11.1.min.js"),
+                        textCss = assets("text/page.css"),
+                        textJs = assets("text/page.js"),
+                        isLog = controller.isLog,
+                        wrap = state.wrap,
+                        follow = state.following == true,
+                    )
+                    loadDataWithBaseURL("https://text.agterm-page.invalid/", html, "text/html", "utf-8", null)
                 }
             }, onRelease = { controller.web = null; it.destroy() })
             error?.let { Text(it, Modifier.align(Alignment.Center).padding(24.dp), color = MaterialTheme.colorScheme.error) }
         }
     }
 
-    // начальные перенос и слежение
+    // Реакция на смену темы без перезагрузки страницы
+    LaunchedEffect(controller, colors) {
+        controller.web?.setBackgroundColor(android.graphics.Color.parseColor(colors.background))
+        controller.setTheme(colors.css(styled = true))
+    }
+
+    // Начальные режим, перенос и слежение
     LaunchedEffect(controller) {
+        controller.js("agConfig(${controller.isLog})")
         controller.js("agWrap(${state.wrap})")
         if (controller.isLog) controller.js("agFollow(${state.following == true})")
     }
-    // после перезагрузки страница новая: вернуть поиск
+    // После перезагрузки страница новая: вернуть поиск
     LaunchedEffect(controller, loadedOnce) { state.query?.let { if (loadedOnce || tail == null) controller.search(it) } }
 
     if (tail == null) LaunchedEffect(page.page) {
+        controller.beginSourceLoad()
         try {
             val body = withContext(Dispatchers.IO) { fetch(src.path).body }
             require(body.size <= TextPage.MAX_BYTES) { "text is over 4 MiB" }
-            controller.show(body.toString(Charsets.UTF_8))
-            src.line?.let { controller.js("agLine($it)") }
+            val text = TextPage.validate(body) ?: throw IllegalArgumentException(ctx.getString(R.string.log_unreadable))
+            if (!controller.show(text)) {
+                error = ctx.getString(R.string.page_load_failed)
+                onLoad(WebLoad("failed", error = error), src.path)
+                return@LaunchedEffect
+            }
+            error = null
+            src.line?.let { controller.goLine(it) }
             onLoad(WebLoad("loaded", title = null), src.path)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
             error = e.message ?: e.toString(); onLoad(WebLoad("failed", error = error), src.path)
         }
     } else {
         val following = state.following == true
+        val live = following && active
+        val isLive = rememberUpdatedState(live)
         val maxLines = page.textLog?.tail ?: TextPage.DEFAULT_TAIL
-        LaunchedEffect(page.page, following && active) {
-            var stamp: kotlinx.serialization.json.JsonObject? = null
-            var report = state.log ?: LogReport()
-            // первый раз читаем всегда; дальше — раз в секунду, пока следим и страница видна
-            if (loadedOnce && !(following && active)) return@LaunchedEffect
+        // Синхронно закрыть чтения в полёте, когда страница уходит на паузу, скрывается или пересоздаётся
+        DisposableEffect(controller, live) {
+            onDispose { if (live) controller.logTracker.invalidateInFlight() }
+        }
+        LaunchedEffect(page.page, live) {
+            if (loadedOnce && !live) return@LaunchedEffect
             while (true) {
+                val initial = !loadedOnce
+                val ticket = controller.logTracker.beginRead(initial = initial)
                 try {
-                    val read = withContext(Dispatchers.IO) { tail(stamp) }
-                    if (read != null) {
-                        stamp = read.stamp
-                        val snap = LogTail.snapshot(read.bytes, read.offset, maxLines)
-                        report = if (snap == null) report.copy(unreadable = true, waiting = false)
-                        else { controller.show(snap.text); LogReport(snap.lines, snap.clipped) }
-                        controller.report(report)
+                    val read = withContext(Dispatchers.IO) { tail(ticket.stamp) }
+                    if (!initial && !isLive.value) break
+                    val staged = controller.logTracker.stageRead(
+                        ticket = ticket,
+                        stamp = read?.stamp,
+                        offset = read?.offset ?: 0L,
+                        bytes = read?.bytes,
+                        maxLines = maxLines,
+                        initial = initial,
+                    )
+                    if (staged != null) {
+                        val meta = staged.snapshot?.let { snap ->
+                            staged.stamp?.let { st ->
+                                val dev = (st["device"] as? JsonPrimitive)?.content
+                                val ino = (st["inode"] as? JsonPrimitive)?.content
+                                val sz = (st["size"] as? JsonPrimitive)?.content?.toLongOrNull()
+                                if (dev != null && ino != null && sz != null) buildJsonObject {
+                                    put("device", dev); put("inode", ino); put("size", sz); put("startOffset", snap.startOffset)
+                                    putJsonArray("lineBytes") { LogTracker.rawLineBytes(snap.text).forEach { add(JsonPrimitive(it)) } }
+                                } else null
+                            }
+                        }
+                        val rendered = if (staged.snapshot != null) {
+                            controller.show(
+                                text = staged.snapshot.text,
+                                shift = staged.shift,
+                                fromLogKey = staged.fromKey,
+                                toLogKey = staged.toKey,
+                                logMeta = meta,
+                            ) {
+                                controller.logTracker.isCurrent(staged.ticket, staged.initial) && (staged.initial || isLive.value)
+                            }
+                        } else true
+                        if (rendered && (staged.initial || isLive.value)) {
+                            error = null
+                            controller.logTracker.commitRead(staged)?.let { controller.report(it) }
+                            if (!loadedOnce) { loadedOnce = true; onLoad(WebLoad("loaded", title = null), src.path) }
+                        } else if (!live && !loadedOnce) {
+                            error = ctx.getString(R.string.page_load_failed)
+                            onLoad(WebLoad("failed", error = error), src.path)
+                        }
+                    } else if (!loadedOnce) {
+                        loadedOnce = true; onLoad(WebLoad("loaded", title = null), src.path)
                     }
-                    if (!loadedOnce) { loadedOnce = true; onLoad(WebLoad("loaded", title = null), src.path) }
-                } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {
-                    stamp = null
-                    report = report.copy(waiting = true, unreadable = false); controller.report(report)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    val outcome = controller.logTracker.applyFailure(ticket, initial = initial)
+                    if (outcome != null) controller.report(outcome.report)
                     if (!loadedOnce) { loadedOnce = true; onLoad(WebLoad("loaded", title = null), src.path) }
                 }
-                if (!(following && active)) break
+                if (!live) break
                 delay(1000)
             }
         }
@@ -403,23 +840,54 @@ internal fun TextTools(c: TextController, s: TextState, searchOpen: Boolean, onS
                     log == null -> ""
                     log.unreadable -> stringResource(R.string.log_unreadable)
                     log.waiting -> stringResource(R.string.log_waiting)
+                    log.clipped -> stringResource(R.string.log_lines, log.lines) + " · " + stringResource(R.string.log_clipped)
                     else -> stringResource(R.string.log_lines, log.lines)
                 },
-                Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Modifier.weight(1f).padding(start = 4.dp).testTag("log-status"),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             val files = s.files
             if (c.isDiff && files != null && files.count > 1) {
                 var menu by remember { mutableStateOf(false) }
+                var filter by remember { mutableStateOf("") }
                 Box {
-                    TextButton(onClick = { menu = true }, Modifier.widthIn(max = 280.dp).testTag("text-files")) {
+                    TextButton(onClick = { filter = ""; menu = true }, Modifier.widthIn(max = 280.dp).testTag("text-files")) {
                         Icon(Icons.Filled.Description, null, Modifier.size(18.dp))
                         Text(" ${files.current}/${files.count} " + files.path.substringAfterLast('/'), maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                     }
-                    DropdownMenu(menu, { menu = false }) {
-                        c.fileList.forEachIndexed { i, path ->
-                            DropdownMenuItem(text = { Text("${i + 1}. $path", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                fontWeight = if (i + 1 == files.current) androidx.compose.ui.text.font.FontWeight.Bold else null) },
-                                onClick = { menu = false; scope.launch { c.goFile("${i + 1}") } })
+                    DropdownMenu(menu, { menu = false; filter = "" }) {
+                        OutlinedTextField(
+                            value = filter,
+                            onValueChange = { filter = it },
+                            modifier = Modifier.widthIn(min = 240.dp, max = 320.dp).padding(horizontal = 8.dp, vertical = 4.dp).testTag("text-files-filter"),
+                            singleLine = true,
+                            placeholder = { Text(stringResource(R.string.text_files_filter)) },
+                            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                        )
+                        val q = filter.trim()
+                        val shown = c.fileList.mapIndexedNotNull { i, path ->
+                            if (q.isEmpty() || path.contains(q, ignoreCase = true)) i to path else null
+                        }
+                        if (shown.isEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.text_files_empty), color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                onClick = {},
+                                enabled = false,
+                            )
+                        } else {
+                            shown.forEach { (i, path) ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text("${i + 1}. $path", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                            fontWeight = if (i + 1 == files.current) FontWeight.Bold else null)
+                                    },
+                                    onClick = { menu = false; filter = ""; scope.launch { c.goFile("${i + 1}") } },
+                                )
+                            }
                         }
                     }
                 }
@@ -472,7 +940,10 @@ suspend fun TextController?.run(c: dev.agdroid.core.Presentation.PageCommand, is
         "expand" -> when {
             t.isLog -> fail("log page: expand works on a static page")
             !t.expandable -> fail("no JSON Lines page")
-            else -> { val v = TextPage.desired(c.toggle, t.state.value.expand == true); t.setExpand(v); Triple(true, if (v) "expanded" else "collapsed", null) }
+            else -> {
+                val v = TextPage.desired(c.toggle, t.desiredExpand)
+                if (t.setExpand(v)) Triple(true, if (v) "expanded" else "collapsed", null) else fail("render failed")
+            }
         }
         "changes" -> when {
             !t.isDiff -> fail("no diff page")
@@ -485,4 +956,3 @@ suspend fun TextController?.run(c: dev.agdroid.core.Presentation.PageCommand, is
         else -> fail("no diff page")
     }
 }
-
