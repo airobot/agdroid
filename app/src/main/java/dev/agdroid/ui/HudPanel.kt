@@ -81,33 +81,37 @@ fun HudPanel(hud: Hud, terminalBackground: Color, terminalForeground: Color, fon
         // в пределах, что мак отводит панели (80% терминала, у sticky у края — весь)
         val most = paneW * (if (spec.sticky && spec.position != HudPosition.CENTER) 100 else HudLayout.MAX_SIZE_PERCENT) / 100
         val padding = cell.width * HudLayout.HORIZONTAL_PADDING * 2
-        val inner = remember(layout, style, foreground) {
+        val maxText = (most - padding - gutter).coerceAtLeast(0.0)
+        val inner = remember(layout, style, foreground, maxText, gutter) {
             val drawn = layout.rows.maxOfOrNull { measurer.measure(text(it, foreground), style).size.width } ?: 0
-            maxOf(cell.width * layout.textColumns, drawn).toDouble().coerceAtMost(most - padding - gutter) + gutter
+            maxOf(cell.width * layout.textColumns, drawn).toDouble().coerceAtMost(maxText) + gutter
         }
-        val outer = maxOf(paneW * layout.widthPercent / 100, inner + padding).coerceAtMost(maxOf(most, inner))
+        val outer = maxOf(paneW * layout.widthPercent / 100, inner + padding).coerceAtMost(maxOf(most, inner + padding))
         val corner = if (spec.frame) 8.dp else 0.dp
         val shape = RoundedCornerShape(corner)
+        val leading = spec.markdown || spec.alignLeading
         Box(Modifier.fillMaxSize().padding(horizontal = horizontal, vertical = vertical), contentAlignment = alignment(spec.position)) {
             Column(
                 Modifier.width(with(density) { outer.toFloat().toDp() })
                     .background(background, shape)
                     .then(if (spec.frame) Modifier.border(1.dp, Color.White.copy(alpha = 0.30f), shape) else Modifier)
-                    .padding(vertical = if (spec.frame) with(density) { cell.height.toDp() } else 0.dp)
+                    .padding(
+                        horizontal = with(density) { (cell.width * HudLayout.HORIZONTAL_PADDING).toDp() },
+                        vertical = if (spec.frame) with(density) { cell.height.toDp() } else 0.dp,
+                    )
                     .semantics { contentDescription = (listOf(spec.message) + listOfNotNull(spec.detail)).joinToString("\n") },
-                horizontalAlignment = Alignment.CenterHorizontally,
+                horizontalAlignment = if (spec.alignLeading) Alignment.Start else Alignment.CenterHorizontally,
             ) {
-                // как hud.sh: простой текст — каждая строка по центру; markdown — блоком по самой широкой строке
+                // как HudPanelContent: простой текст — по центру; markdown и alignLeading — от левого края (с отступом под спиннер)
                 Column(
-                    Modifier.width(with(density) { inner.toFloat().toDp() }),
-                    horizontalAlignment = if (spec.markdown) Alignment.Start else Alignment.CenterHorizontally,
+                    horizontalAlignment = if (leading) Alignment.Start else Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Top,
                 ) {
                     layout.rows.forEachIndexed { index, row ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             val spinner = spec.spinner
                             if (index == 0 && spinner != null) Spinner(spinner, style, foreground, with(density) { gutter.toDp() })
-                            else if (spec.markdown && gutter > 0) Box(Modifier.width(with(density) { gutter.toDp() }))
+                            else if (leading && gutter > 0) Box(Modifier.width(with(density) { gutter.toDp() }))
                             Text(text(row, foreground), style = style, color = foreground, maxLines = 1, softWrap = false)
                         }
                     }
