@@ -280,6 +280,7 @@ fun TextPageView(
     modifier: Modifier = Modifier,
     active: Boolean = true,
     onLoad: (WebLoad, String?) -> Unit = { _, _ -> },
+    onRetry: (() -> Unit)? = null,
 ) {
     val src = page.source as PageSource.Text
     val colors = pageColors()
@@ -289,9 +290,13 @@ fun TextPageView(
     var loadedOnce by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(active) {
+        if (!active) controller.web?.clearFocus()
+    }
+
     Column(modifier.fillMaxSize()) {
-        TextTools(controller, state, searchOpen, onSearch = { scope.launch { controller.search(it) } },
-            onOpenSearch = { controller.searchOpen.value = true })
+        TextTools(controller, state, searchOpen, active = active, onSearch = { scope.launch { controller.search(it) } },
+            onOpenSearch = { if (active) controller.searchOpen.value = true })
         Box(Modifier.weight(1f).fillMaxWidth().background(Color(android.graphics.Color.parseColor(colors.background)))) {
             AndroidView(modifier = Modifier.fillMaxSize().testTag("page-text"), factory = { c ->
                 WebView(c).apply {
@@ -313,7 +318,19 @@ fun TextPageView(
                     loadDataWithBaseURL("https://text.agterm-page.invalid/", textPageHtml(colors.css(styled = true)), "text/html", "utf-8", null)
                 }
             }, onRelease = { controller.web = null; it.destroy() })
-            error?.let { Text(it, Modifier.align(Alignment.Center).padding(24.dp), color = MaterialTheme.colorScheme.error) }
+            error?.let {
+                Column(
+                    Modifier.align(Alignment.Center).padding(24.dp).testTag("page-error"),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                    if (onRetry != null) {
+                        androidx.compose.material3.Button(onClick = { if (active) onRetry() }, Modifier.padding(top = 16.dp), enabled = active) {
+                            Text(stringResource(R.string.page_reload))
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -367,7 +384,14 @@ fun TextPageView(
 }
 
 @Composable
-internal fun TextTools(c: TextController, s: TextState, searchOpen: Boolean, onSearch: (String) -> Unit, onOpenSearch: () -> Unit) {
+internal fun TextTools(
+    c: TextController,
+    s: TextState,
+    searchOpen: Boolean,
+    onSearch: (String) -> Unit,
+    onOpenSearch: () -> Unit,
+    active: Boolean = true,
+) {
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf(s.query.orEmpty()) }
     // эхо своих же запросов приходит с опозданием и затирало бы набранное: из состояния берём только чужой запрос (мака)
@@ -375,13 +399,13 @@ internal fun TextTools(c: TextController, s: TextState, searchOpen: Boolean, onS
     LaunchedEffect(s.query) { val q = s.query; if (q != null && q != query && q !in sent) query = q }
     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onOpenSearch, Modifier.testTag("text-search")) { Icon(Icons.Filled.Search, stringResource(R.string.text_search)) }
-            IconToggleButton(s.wrap, { v -> scope.launch { c.setWrap(v) } }, Modifier.testTag("text-wrap")) {
+            IconButton(onClick = { if (active) onOpenSearch() }, Modifier.testTag("text-search"), enabled = active) { Icon(Icons.Filled.Search, stringResource(R.string.text_search)) }
+            IconToggleButton(s.wrap, { v -> if (active) scope.launch { c.setWrap(v) } }, Modifier.testTag("text-wrap"), enabled = active) {
                 Icon(Icons.AutoMirrored.Filled.WrapText, stringResource(R.string.text_wrap),
                     tint = if (s.wrap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (c.expandable) {
-                IconToggleButton(s.expand == true, { v -> scope.launch { c.setExpand(v) } }, Modifier.testTag("text-expand")) {
+                IconToggleButton(s.expand == true, { v -> if (active) scope.launch { c.setExpand(v) } }, Modifier.testTag("text-expand"), enabled = active) {
                     Icon(when { c.isTable -> Icons.Filled.ViewColumn; s.expand == true -> Icons.Filled.UnfoldLess; else -> Icons.Filled.UnfoldMore },
                         stringResource(if (c.isTable) R.string.text_columns else R.string.text_expand),
                         tint = if (s.expand == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -389,9 +413,9 @@ internal fun TextTools(c: TextController, s: TextState, searchOpen: Boolean, onS
             }
             val ch = s.changes
             if (c.isDiff && ch != null && ch.count > 0) {
-                IconButton(onClick = { scope.launch { c.stepChange(false) } }, Modifier.testTag("text-change-prev")) {
+                IconButton(onClick = { if (active) scope.launch { c.stepChange(false) } }, Modifier.testTag("text-change-prev"), enabled = active) {
                     Icon(Icons.Filled.KeyboardArrowUp, stringResource(R.string.text_change_prev)) }
-                IconButton(onClick = { scope.launch { c.stepChange(true) } }, Modifier.testTag("text-change-next")) {
+                IconButton(onClick = { if (active) scope.launch { c.stepChange(true) } }, Modifier.testTag("text-change-next"), enabled = active) {
                     Icon(Icons.Filled.KeyboardArrowDown, stringResource(R.string.text_change_next)) }
                 Text(if (ch.current == 0) pluralStringResource(R.plurals.text_changes, ch.count, ch.count)
                     else stringResource(R.string.text_change_of, ch.current, ch.count),
@@ -409,23 +433,24 @@ internal fun TextTools(c: TextController, s: TextState, searchOpen: Boolean, onS
             val files = s.files
             if (c.isDiff && files != null && files.count > 1) {
                 var menu by remember { mutableStateOf(false) }
+                LaunchedEffect(active) { if (!active) menu = false }
                 Box {
-                    TextButton(onClick = { menu = true }, Modifier.widthIn(max = 280.dp).testTag("text-files")) {
+                    TextButton(onClick = { if (active) menu = true }, Modifier.widthIn(max = 280.dp).testTag("text-files"), enabled = active) {
                         Icon(Icons.Filled.Description, null, Modifier.size(18.dp))
                         Text(" ${files.current}/${files.count} " + files.path.substringAfterLast('/'), maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                     }
-                    DropdownMenu(menu, { menu = false }) {
+                    DropdownMenu(menu && active, { menu = false }) {
                         c.fileList.forEachIndexed { i, path ->
                             DropdownMenuItem(text = { Text("${i + 1}. $path", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                 fontWeight = if (i + 1 == files.current) androidx.compose.ui.text.font.FontWeight.Bold else null) },
-                                onClick = { menu = false; scope.launch { c.goFile("${i + 1}") } })
+                                onClick = { menu = false; if (active) scope.launch { c.goFile("${i + 1}") } })
                         }
                     }
                 }
             }
             if (c.isLog) {
-                FilledTonalIconToggleButton(s.following == true, { v -> scope.launch { c.setFollowing(v) } }, Modifier.testTag("text-follow")) {
+                FilledTonalIconToggleButton(s.following == true, { v -> if (active) scope.launch { c.setFollowing(v) } }, Modifier.testTag("text-follow"), enabled = active) {
                     Icon(Icons.Filled.VerticalAlignBottom, stringResource(if (s.following == true) R.string.log_following else R.string.log_paused))
                 }
             }
@@ -434,16 +459,17 @@ internal fun TextTools(c: TextController, s: TextState, searchOpen: Boolean, onS
         // открыли поиск — ввод сразу в поле, а не в терминал под страницей
         // поиск, пришедший с переноса страницы, клавиатуру не поднимает: только открытый сейчас
         val openedAtStart = remember { searchOpen }
-        LaunchedEffect(searchOpen) { if (searchOpen && !openedAtStart) runCatching { focus.requestFocus() } }
+        LaunchedEffect(searchOpen, active) { if (searchOpen && active && !openedAtStart) runCatching { focus.requestFocus() } }
         if (searchOpen) Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(query, { query = it; sent += it; onSearch(it) }, Modifier.weight(1f).focusRequester(focus).testTag("text-query"), singleLine = true,
+            OutlinedTextField(query, { if (active) { query = it; sent += it; onSearch(it) } }, Modifier.weight(1f).focusRequester(focus).testTag("text-query"),
+                enabled = active, singleLine = true,
                 placeholder = { Text(stringResource(R.string.text_search)) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, autoCorrectEnabled = false),
-                keyboardActions = KeyboardActions(onSearch = { scope.launch { c.step(true) } }),
+                keyboardActions = KeyboardActions(onSearch = { if (active) scope.launch { c.step(true) } }),
                 suffix = { s.matches?.let { m -> Text(if (m == 0) "0" else "${s.current ?: 0}/$m", Modifier.testTag("text-matches")) } })
-            IconButton(onClick = { scope.launch { c.step(false) } }, enabled = (s.matches ?: 0) > 0) { Icon(Icons.Filled.KeyboardArrowUp, stringResource(R.string.text_prev)) }
-            IconButton(onClick = { scope.launch { c.step(true) } }, enabled = (s.matches ?: 0) > 0) { Icon(Icons.Filled.KeyboardArrowDown, stringResource(R.string.text_next)) }
-            IconButton(onClick = { query = ""; scope.launch { c.closeSearch() } }) { Icon(Icons.Filled.Close, stringResource(R.string.text_search_close)) }
+            IconButton(onClick = { if (active) scope.launch { c.step(false) } }, enabled = active && (s.matches ?: 0) > 0) { Icon(Icons.Filled.KeyboardArrowUp, stringResource(R.string.text_prev)) }
+            IconButton(onClick = { if (active) scope.launch { c.step(true) } }, enabled = active && (s.matches ?: 0) > 0) { Icon(Icons.Filled.KeyboardArrowDown, stringResource(R.string.text_next)) }
+            IconButton(onClick = { if (active) { query = ""; scope.launch { c.closeSearch() } } }, enabled = active) { Icon(Icons.Filled.Close, stringResource(R.string.text_search_close)) }
         }
     }
 }

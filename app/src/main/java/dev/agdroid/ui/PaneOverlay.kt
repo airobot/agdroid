@@ -37,9 +37,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.agdroid.R
@@ -53,14 +56,31 @@ import dev.agdroid.ssh.PanePages
 import dev.agdroid.ssh.PresentStream
 import kotlinx.coroutines.delay
 
+internal fun applyWebLoad(state: Presentation.PageState, load: WebLoad, address: String?): Presentation.PageState =
+    state.copy(
+        load = load.load,
+        title = load.title,
+        error = load.error,
+        address = address ?: state.address,
+        canGoBack = load.canGoBack,
+        canGoForward = load.canGoForward,
+    )
+
+internal fun applyWebUpdate(state: Presentation.PageState, update: WebPageUpdate, address: String?): Presentation.PageState =
+    state.copy(
+        title = if (update.hasTitle) update.title else state.title,
+        address = address ?: state.address,
+        canGoBack = update.canGoBack,
+        canGoForward = update.canGoForward,
+    )
+
 /**
  * Страницы панели поверх терминала (04 §3.5): последняя сверху, у каждой полоска «× · терминал · ← → ⟳».
  * Скрытая страница живёт дальше (WebView не пересоздаётся), а поверх терминала остаётся кнопка «показать».
  */
 @Composable
-fun BoxScope.PaneOverlay(pages: PanePages, bars: PageBars = remember { PageBars() }) {
+fun BoxScope.PaneOverlay(pages: PanePages, bars: PageBars = remember { PageBars() }, askShown: Boolean = false) {
     val shown by pages.shown.collectAsState()
-    val hidden = remember { mutableStateMapOf<String, Boolean>() }
     val controls = remember { mutableMapOf<String, PageControl>() }
 
     val texts = remember { mutableMapOf<String, TextController>() }
@@ -77,103 +97,184 @@ fun BoxScope.PaneOverlay(pages: PanePages, bars: PageBars = remember { PageBars(
             }
             val ctl = controls[c.page]
             when (c.action) {
-                "hide" -> hidden[c.page] = true
-                "show" -> hidden[c.page] = false
                 "reloadOriginal" -> ctl?.reloadOriginal()
                 "reloadCurrent" -> ctl?.reload()
                 "back" -> ctl?.back()
                 "forward" -> ctl?.forward()
                 else -> {} // resize — у телефона всё во весь экран; browser — только по кнопке человека
             }
-            pages.report(c.page) { it.copy(hidden = hidden[c.page] == true) }
-            pages.applied(c.page, c.seq)
+            pages.report(c.page) {
+                it.copy(
+                    hidden = when (c.action) { "hide" -> true; "show" -> false; else -> it.hidden },
+                    appliedSeq = maxOf(it.appliedSeq, c.seq),
+                )
+            }
         }
     }
 
+    LaunchedEffect(shown) {
+        val openIds = shown.mapTo(HashSet()) { it.page.page }
+        controls.keys.retainAll(openIds)
+        texts.keys.retainAll(openIds)
+        reloads.keys.retainAll(openIds)
+    }
+
+    val topVisible = shown.lastOrNull { !it.state.hidden }?.page?.page
     // видимая страница сменилась или все скрыты: панели снова на месте
-    val visible = shown.filter { hidden[it.page.page] != true }.map { it.page.page }
-    LaunchedEffect(visible) { bars.hidden = false }
+    LaunchedEffect(topVisible) { bars.hidden = false }
     shown.forEach { s ->
         key(s.page.page) {
-            val isHidden = hidden[s.page.page] == true
+            val isTop = s.page.page == topVisible
+            val active = isTop && !askShown
             val ctl = controls.getOrPut(s.page.page) { PageControl() }
-            // скрытая страница остаётся в композиции, но не видна и не ловит касания
-            Column(Modifier.fillMaxSize().alpha(if (isHidden) 0f else 1f).then(if (isHidden) Modifier.size(1.dp) else Modifier).testTag("pane-page")) {
-                if (!bars.hidden) {
-                    PageBar(s, ctl,
-                        onClose = { pages.closeByUser(s.page.page); controls.remove(s.page.page); texts.remove(s.page.page); hidden.remove(s.page.page) },
-                        onHide = { hidden[s.page.page] = true; pages.report(s.page.page) { it.copy(hidden = true) } })
-                }
-                val fw = s.forward
-                val onLoad = { l: WebLoad, raw: String? ->
-                    // маку — адрес его dev-сервера, а не порт телефона
-                    val address = if (fw != null && raw != null) fw.page.origin(raw, fw.port) else raw
-                    pages.report(s.page.page) {
-                        it.copy(load = l.load, title = l.title ?: it.title, error = l.error, address = address ?: it.address,
-                            canGoBack = l.canGoBack, canGoForward = l.canGoForward)
+            // Only the top visible overlay participates in semantics, focus, Back, hit-testing, and log polling;
+            // hidden or covered overlays stay mounted at 0dp so WebView state survives without blocking lower layers.
+            Box(
+                if (isTop) Modifier.fillMaxSize()
+                else Modifier.size(0.dp).alpha(0f).clearAndSetSemantics {}
+                    .focusProperties { canFocus = false }
+                    .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }
+            ) {
+                Column(Modifier.fillMaxSize().testTag("pane-page")) {
+                    if (!bars.hidden) {
+                        PageBar(
+                            s = s,
+                            ctl = ctl,
+                            interactive = active,
+                            onClose = { pages.closeByUser(s.page.page); controls.remove(s.page.page); texts.remove(s.page.page); reloads.remove(s.page.page) },
+                            onHide = { pages.hideAll() },
+                        )
                     }
-                }
-                if (s.page.source is PageSource.Text) {
-                    val t = texts.getOrPut(s.page.page) {
-                        TextController(s.page.textLog != null, s.page.textLog?.follow == true, s.page.textSeed, (s.page.source as PageSource.Text).path).also { t ->
-                            t.onChange = { st -> pages.report(s.page.page) { it.copy(text = st) } }
-                            pages.report(s.page.page) { it.copy(text = t.state.value) }
+                    val fw = s.forward
+                    val mapAddress = { raw: String? -> if (fw != null && raw != null) fw.page.origin(raw, fw.port) else raw }
+                    val onLoad = { l: WebLoad, raw: String? ->
+                        // маку — адрес его dev-сервера, а не порт телефона
+                        val address = mapAddress(raw)
+                        pages.report(s.page.page) { applyWebLoad(it, l, address) }
+                    }
+                    if (s.page.source is PageSource.Forwarded && fw == null) {
+                        ctl.reloadOriginal = { if (active) pages.retryLink(s.page.page) }
+                        val reason = if (s.state.error == PanePages.NO_FORWARD || s.state.error.isNullOrBlank())
+                            stringResource(R.string.link_no_forward) else s.state.error.orEmpty()
+                        Column(
+                            Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(24.dp).testTag("page-error"),
+                            verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(stringResource(R.string.page_load_failed), style = MaterialTheme.typography.titleMedium)
+                            Text(reason, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            androidx.compose.material3.Button(
+                                onClick = { if (active) pages.retryLink(s.page.page) },
+                                Modifier.padding(top = 16.dp),
+                                enabled = active,
+                            ) { Text(stringResource(R.string.page_reload)) }
                         }
+                    } else if (s.page.source is PageSource.Text) {
+                        val t = texts.getOrPut(s.page.page) {
+                            TextController(s.page.textLog != null, s.page.textLog?.follow == true, s.page.textSeed, (s.page.source as PageSource.Text).path).also { t ->
+                                t.onChange = { st -> pages.report(s.page.page) { it.copy(text = st) } }
+                                pages.report(s.page.page) { it.copy(text = t.state.value) }
+                            }
+                        }
+                        ctl.reloadOriginal = { reloads[s.page.page] = (reloads[s.page.page] ?: 0) + 1 }
+                        key(reloads[s.page.page]) {
+                            TextPageView(
+                                s.page,
+                                { path -> pages.fetch(s.page.page, path) },
+                                s.page.textLog?.let { { stamp -> pages.tail(s.page.page, stamp) } },
+                                t,
+                                Modifier.weight(1f),
+                                active = active,
+                                onLoad = onLoad,
+                                onRetry = { ctl.reloadOriginal() },
+                            )
+                        }
+                    } else {
+                        // проброс: WebView видит ту же ссылку с портом телефона
+                        val shownPage = if (fw != null) s.page.copy(source = PageSource.Url(fw.url)) else s.page
+                        PageWeb(
+                            shownPage,
+                            { path -> pages.fetch(s.page.page, path) },
+                            Modifier.weight(1f),
+                            showNavigation = false,
+                            control = ctl,
+                            onLoad = onLoad,
+                            bridge = { request -> pages.bridge(s.page.page, request) },
+                            stillOpen = { pages.shown.value.any { it.page.page == s.page.page } },
+                            onBars = { if (isTop) bars.hidden = it },
+                            takesBack = active,
+                            active = active,
+                            onPageUpdate = { u ->
+                                val address = mapAddress(u.address)
+                                pages.report(s.page.page) { applyWebUpdate(it, u, address) }
+                            },
+                        )
                     }
-                    ctl.reloadOriginal = { reloads[s.page.page] = (reloads[s.page.page] ?: 0) + 1 }
-                    key(reloads[s.page.page]) { TextPageView(s.page, { path -> pages.fetch(s.page.page, path) },
-                        s.page.textLog?.let { { stamp -> pages.tail(s.page.page, stamp) } }, t, Modifier.weight(1f), active = !isHidden, onLoad = onLoad) }
-                } else {
-                    // проброс: WebView видит ту же ссылку с портом телефона
-                    val shownPage = if (fw != null) s.page.copy(source = PageSource.Url(fw.url)) else s.page
-                    PageWeb(shownPage, { path -> pages.fetch(s.page.page, path) }, Modifier.weight(1f), showNavigation = false, control = ctl, onLoad = onLoad,
-                        bridge = { request -> pages.bridge(s.page.page, request) },
-                        stillOpen = { pages.shown.value.any { it.page.page == s.page.page } }, onBars = { bars.hidden = it }, takesBack = !isHidden)
                 }
             }
         }
     }
     // все страницы скрыты — кнопка вернуть верхнюю; две скрытые — меню, иначе нижняя осталась бы недоступна (iOS PageLayer `pageButton`)
-    val top = shown.lastOrNull()?.takeIf { shown.all { s -> hidden[s.page.page] == true } }
+    val top = shown.lastOrNull()?.takeIf { topVisible == null }
     if (top != null) {
         var pick by remember { mutableStateOf(false) }
-        fun show(s: PanePages.Shown) { hidden[s.page.page] = false; pages.report(s.page.page) { it.copy(hidden = false) } }
+        LaunchedEffect(askShown) { if (askShown) pick = false }
+        fun show(s: PanePages.Shown) { if (!askShown) pages.setHidden(s.page.page, false) }
         Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
-        Surface(Modifier.testTag("page-show").clickable { if (shown.size > 1) pick = true else show(top) },
-            shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Web, null, Modifier.size(18.dp))
-                Text(top.page.identity, Modifier.padding(start = 8.dp).width(160.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.labelLarge)
+            Surface(Modifier.testTag("page-show").clickable(enabled = !askShown) { if (!askShown) { if (shown.size > 1) pick = true else show(top) } },
+                shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Web, null, Modifier.size(18.dp))
+                    Text(top.page.displayIdentity(top.state.address), Modifier.padding(start = 8.dp).width(160.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelLarge)
+                }
             }
-        }
-        androidx.compose.material3.DropdownMenu(pick, { pick = false }) {
-            shown.reversed().forEach { s ->
-                // у двух страниц может быть одно имя: каждая говорит, какое место занимает
-                androidx.compose.material3.DropdownMenuItem(
-                    text = { Text(stringResource(when (s.slot) { "session" -> R.string.page_slot_session; dev.agdroid.ssh.PanePages.LINK -> R.string.page_slot_link; else -> R.string.page_slot_pane }, s.page.identity),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    onClick = { pick = false; show(s) }, modifier = Modifier.testTag("page-show:${s.slot}"))
+            androidx.compose.material3.DropdownMenu(pick && !askShown, { pick = false }) {
+                shown.reversed().forEach { s ->
+                    // у двух страниц может быть одно имя: каждая говорит, какое место занимает
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(stringResource(when (s.slot) { "session" -> R.string.page_slot_session; dev.agdroid.ssh.PanePages.LINK -> R.string.page_slot_link; else -> R.string.page_slot_pane }, s.page.displayIdentity(s.state.address)),
+                            maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        onClick = { pick = false; show(s) }, modifier = Modifier.testTag("page-show:${s.slot}"))
+                }
             }
-        }
         }
     }
 }
 
 @Composable
-private fun PageBar(s: PanePages.Shown, ctl: PageControl, onClose: () -> Unit, onHide: () -> Unit) {
+private fun PageBar(s: PanePages.Shown, ctl: PageControl, interactive: Boolean, onClose: () -> Unit, onHide: () -> Unit) {
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 4.dp).testTag("page-bar"),
         verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onClose, Modifier.testTag("page-close")) { Icon(Icons.Filled.Close, stringResource(R.string.page_close)) }
-        IconButton(onClick = onHide) { Icon(Icons.Outlined.Terminal, stringResource(R.string.page_hide)) }
-        Text(s.state.title?.takeIf { it.isNotBlank() } ?: s.page.identity, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            style = MaterialTheme.typography.titleSmall)
-        val web = s.page.source is PageSource.Url || s.page.source is PageSource.File || s.page.source is PageSource.Forwarded || s.page.markdownLinks != null
-        if (web && s.page.navigation) {
-            IconButton(onClick = { ctl.back() }, enabled = s.state.canGoBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.page_back)) }
-            IconButton(onClick = { ctl.forward() }, enabled = s.state.canGoForward) { Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.page_forward)) }
+        IconButton(onClick = { if (interactive) onClose() }, Modifier.testTag("page-close"), enabled = interactive) { Icon(Icons.Filled.Close, stringResource(R.string.page_close)) }
+        IconButton(onClick = { if (interactive) onHide() }, Modifier.testTag("page-hide"), enabled = interactive) { Icon(Icons.Outlined.Terminal, stringResource(R.string.page_hide)) }
+        Column(Modifier.weight(1f)) {
+            Text(
+                s.page.displayIdentity(s.state.address),
+                Modifier.testTag("page-identity"),
+                maxLines = 1,
+                overflow = TextOverflow.MiddleEllipsis,
+                style = MaterialTheme.typography.titleSmall,
+            )
+            s.state.title?.takeIf { it.isNotBlank() }?.let { title ->
+                Text(
+                    title,
+                    Modifier.testTag("page-title"),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
-        IconButton(onClick = { ctl.reload() }) { Icon(Icons.Filled.Refresh, stringResource(R.string.page_reload)) }
+        if (s.page.navigation) {
+            val web = s.page.source is PageSource.Url || s.page.source is PageSource.File || s.page.source is PageSource.Forwarded || s.page.markdownLinks != null
+            if (web) {
+                IconButton(onClick = { if (interactive) ctl.back() }, enabled = interactive && s.state.canGoBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.page_back)) }
+                IconButton(onClick = { if (interactive) ctl.forward() }, enabled = interactive && s.state.canGoForward) { Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.page_forward)) }
+            }
+            IconButton(onClick = { if (interactive) ctl.reload() }, enabled = interactive) { Icon(Icons.Filled.Refresh, stringResource(R.string.page_reload)) }
+        }
     }
 }
 

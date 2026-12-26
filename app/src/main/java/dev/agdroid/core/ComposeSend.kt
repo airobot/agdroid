@@ -13,6 +13,8 @@ class ComposeSend(
     private val later: (delayMs: Long, action: () -> Unit) -> () -> Unit,
 ) {
     private var pending: (() -> Unit)? = null
+    private var onDrop: (() -> Unit)? = null
+    private var isEligible: (() -> Boolean)? = null
 
     val sending get() = pending != null
 
@@ -20,16 +22,44 @@ class ComposeSend(
     fun send(text: String): Boolean {
         if (pending != null) return false
         paste(text)
+        return scheduleEnter()
+    }
+
+    /** Отложить Enter после уже подтверждённой записи вставки; [onSettled] вызывается при отправке или отмене. */
+    fun scheduleEnter(
+        enterAction: () -> Unit = enter,
+        onSettled: () -> Unit = {},
+        eligible: () -> Boolean = { true },
+    ): Boolean {
+        if (pending != null) return false
+        onDrop = onSettled
+        isEligible = eligible
         pending = later(GAP_MS) {
             pending = null
-            enter()
+            onDrop = null
+            isEligible = null
+            try {
+                enterAction()
+            } finally {
+                onSettled()
+            }
         }
         return true
     }
 
+    /** Отменяет ожидающий Enter только если [eligible] уже неверен: свежая отправка новой эпохи остаётся в силе. */
+    fun dropIfInvalid() {
+        if (pending != null && isEligible?.invoke() == false) drop()
+    }
+
     fun drop() {
-        pending?.invoke()
+        val cancel = pending
+        val settled = onDrop
         pending = null
+        onDrop = null
+        isEligible = null
+        cancel?.invoke()
+        settled?.invoke()
     }
 
     companion object {

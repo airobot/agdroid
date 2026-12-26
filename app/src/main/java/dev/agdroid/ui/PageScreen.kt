@@ -212,6 +212,27 @@ private fun Message(text: String, action: String, onAction: () -> Unit) =
 /** Что WebView сообщает о загрузке: маку уходит в `page.state` страницы панели. */
 data class WebLoad(val load: String, val title: String? = null, val error: String? = null, val canGoBack: Boolean = false, val canGoForward: Boolean = false)
 
+/** Обновление истории (pushState) или заголовка страницы без нового события загрузки. */
+data class WebPageUpdate(val title: String? = null, val hasTitle: Boolean = false, val address: String? = null, val canGoBack: Boolean, val canGoForward: Boolean)
+
+internal fun cleanWebTitle(raw: String?, url: String?, origin: String, linkedMarkdown: Boolean, mappedAddress: String?): String? =
+    raw?.takeIf {
+        it.isNotBlank() &&
+            it != "about:blank" &&
+            !isUrlFallbackTitle(it, url) &&
+            !it.startsWith("https://$origin") &&
+            !it.startsWith(origin)
+    } ?: if (linkedMarkdown) mappedAddress?.substringAfterLast('/') else null
+
+private fun isUrlFallbackTitle(raw: String, url: String?): Boolean {
+    if (url == null) return false
+    val trimmedRaw = raw.trimEnd('/')
+    val trimmedUrl = url.trimEnd('/')
+    if (trimmedRaw == trimmedUrl) return true
+    val withoutScheme = trimmedUrl.removePrefix("https://").removePrefix("http://")
+    return trimmedRaw == withoutScheme
+}
+
 /** Управление WebView снаружи (команды мака для страницы панели). */
 class PageControl {
     internal var web: WebView? = null
@@ -276,11 +297,15 @@ fun PageWeb(
     barsHidden: Boolean = false,
     /** Системное «назад» сначала листает историю страницы (iOS #1399); у страницы панели и скрытой — нет: список и терминал над ней. */
     takesBack: Boolean = true,
+    /** Страница сейчас верхняя и интерактивна: иначе закрывает диалоги, сбрасывает фокус и не ловит «назад». */
+    active: Boolean = true,
+    /** Обновление истории (pushState) и динамического `<title>` после загрузки без фиктивного `loaded`. */
+    onPageUpdate: ((WebPageUpdate) -> Unit)? = null,
 ) {
     if (page.source is PageSource.Pdf) return PdfPages(page.source.path, fetch, modifier, onLoad)
     if (page.source is PageSource.Text) {
         val t = remember(page.page) { TextController(log = false, follow = false, path = page.source.path) }
-        return TextPageView(page, fetch, null, t, modifier, onLoad = onLoad)
+        return TextPageView(page, fetch, null, t, modifier, active = active, onLoad = onLoad)
     }
     val ctx = LocalContext.current
     val colors = pageColors()
@@ -290,10 +315,18 @@ fun PageWeb(
     var outside by remember { mutableStateOf<Uri?>(null) }
     var canBack by remember { mutableStateOf(false) }
     var canForward by remember { mutableStateOf(false) }
+    val isActive = rememberUpdatedState(active)
+    val pageUpdate = rememberUpdatedState(onPageUpdate)
+    LaunchedEffect(active, web) {
+        if (!active) {
+            outside = null
+            web?.clearFocus()
+        }
+    }
     // включён только пока есть куда листать: иначе predictive back показал бы уход со страницы, а не случилось бы ничего
-    androidx.activity.compose.BackHandler(enabled = takesBack && canBack) { web?.goBack() }
+    androidx.activity.compose.BackHandler(enabled = active && takesBack && canBack) { web?.goBack() }
     val origin = PageOrigin.host(page.page)
-    val firstHost = (page.source as? PageSource.Url)?.let { Uri.parse(it.url).host }
+    val firstOrigin = (page.source as? PageSource.Url)?.let { PresentationPage.webOrigin(it.url) }
     val assets = remember { { name: String -> ctx.assets.open(name).bufferedReader().use { it.readText() } } }
     val document = page.source is PageSource.Document
     val links = page.markdownLinks?.takeIf { page.source is PageSource.Markdown }
@@ -403,8 +436,10 @@ fun PageWeb(
                             }
                             if (u.host == origin && !document) return false
                             val isWeb = u.scheme == "http" || u.scheme == "https"
-                            if (page.source is PageSource.Url && isWeb && (page.browse || u.host == firstHost)) return false
-                            if (isWeb) outside = u
+                            if (page.source is PageSource.Url && isWeb &&
+                                (page.browse || (firstOrigin != null && PresentationPage.webOrigin(u.toString()) == firstOrigin))
+                            ) return false
+                            if (isWeb && isActive.value) outside = u
                             return true
                         }
 
@@ -415,15 +450,13 @@ fun PageWeb(
                         // и pushState одностраничного приложения: страница со списком и карточкой не перезагружается
                         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
                             canBack = view.canGoBack(); canForward = view.canGoForward()
+                            pageUpdate.value?.invoke(WebPageUpdate(address = address(url), canGoBack = canBack, canGoForward = canForward))
                         }
                         override fun onPageFinished(view: WebView, url: String?) {
                             loading = false; canBack = view.canGoBack(); canForward = view.canGoForward()
-                            // у документа из loadData WebView подставляет в заголовок адрес («about:blank»): это не заголовок
-                            // без <title> WebView отдаёт адрес (у своего хоста — без схемы): это не заголовок.
-                            // Markdown со ссылками называем текущим файлом, как строку в полосе.
-                            val title = view.title?.takeIf { it.isNotBlank() && it != "about:blank" && it != url && !it.startsWith("https://$origin") && !it.startsWith(origin) }
-                                ?: if (links != null) address(url)?.substringAfterLast('/') else null
-                            if (error == null) onLoad(WebLoad("loaded", title, canGoBack = canBack, canGoForward = canForward), address(url))
+                            val mapped = address(url)
+                            val title = cleanWebTitle(view.title, url, origin, links != null, mapped)
+                            if (error == null) onLoad(WebLoad("loaded", title, canGoBack = canBack, canGoForward = canForward), mapped)
                         }
                         override fun onReceivedError(view: WebView, request: WebResourceRequest, e: WebResourceError) {
                             if (request.isForMainFrame) {
@@ -464,8 +497,30 @@ fun PageWeb(
                             }
                         }
                     }
-                    if (onClose != null) webChromeClient = object : android.webkit.WebChromeClient() {
-                        override fun onCloseWindow(window: WebView?) { onClose() }
+                    webChromeClient = object : android.webkit.WebChromeClient() {
+                        override fun onCloseWindow(window: WebView?) { onClose?.invoke() }
+                        // Suppress native JS modal dialogs (matching HtmlPageWebView.swift:723-729) so a mounted
+                        // or hidden page can never block script execution or steal Back/window focus.
+                        override fun onJsAlert(view: WebView?, url: String?, message: String?, result: android.webkit.JsResult?): Boolean {
+                            result?.confirm(); return true
+                        }
+                        override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: android.webkit.JsResult?): Boolean {
+                            result?.cancel(); return true
+                        }
+                        override fun onJsPrompt(view: WebView?, url: String?, message: String?, defaultValue: String?, result: android.webkit.JsPromptResult?): Boolean {
+                            result?.cancel(); return true
+                        }
+                        override fun onJsBeforeUnload(view: WebView?, url: String?, message: String?, result: android.webkit.JsResult?): Boolean {
+                            result?.confirm(); return true
+                        }
+                        override fun onReceivedTitle(view: WebView?, title: String?) {
+                            val v = view ?: return
+                            canBack = v.canGoBack(); canForward = v.canGoForward()
+                            val url = v.url
+                            val mapped = address(url)
+                            val clean = cleanWebTitle(title, url, origin, links != null, mapped)
+                            pageUpdate.value?.invoke(WebPageUpdate(title = clean, hasTitle = true, address = mapped, canGoBack = canBack, canGoForward = canForward))
+                        }
                     }
                     web = this
                     control.web = this
@@ -476,7 +531,7 @@ fun PageWeb(
                     verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(stringResource(R.string.page_load_failed), style = MaterialTheme.typography.titleMedium)
                     Text(error.orEmpty(), Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button(onClick = { error = null; control.reloadOriginal() }, Modifier.padding(top = 16.dp)) { Text(stringResource(R.string.page_reload)) }
+                    Button(onClick = { if (isActive.value) { error = null; control.reloadOriginal() } }, Modifier.padding(top = 16.dp), enabled = active) { Text(stringResource(R.string.page_reload)) }
                 }
             } else if (loading) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center).testTag("page-loading"))
@@ -543,10 +598,10 @@ fun PageWeb(
         }
     }
 
-    outside?.let { u ->
+    outside?.takeIf { active }?.let { u ->
         AlertDialog(onDismissRequest = { outside = null },
             title = { Text(stringResource(R.string.page_open_browser)) }, text = { Text(u.toString()) },
-            confirmButton = { TextButton(onClick = { outside = null; runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, u)) } }) { Text(stringResource(R.string.open)) } },
+            confirmButton = { TextButton(onClick = { outside = null; if (isActive.value) runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, u)) } }) { Text(stringResource(R.string.open)) } },
             dismissButton = { TextButton(onClick = { outside = null }) { Text(stringResource(android.R.string.cancel)) } })
     }
 }

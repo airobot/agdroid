@@ -72,7 +72,79 @@ data class PresentationPage(
     /** Markdown-страница со ссылками на соседние `.md` внутри [MarkdownLinks.root] (только с `page.links`). */
     val markdownLinks: MarkdownLinks? = null,
 ) {
+    /**
+     * Verified identity from the loaded source or current document address, never `<title>`
+     * (agtermCore `HtmlOverlay.identity`):
+     * - `file` / `markdown`: basename of current [address] when present, else source basename.
+     * - `image` / `text` / `document` / `pdf`: source basename.
+     * - `url` / `forwarded`: origin of current [address] when committed (or `about:blank` / safe host fallback
+     *   without credentials, path or query), else origin of the source URL.
+     */
+    fun currentIdentity(address: String? = null): String {
+        val cur = address?.takeIf { it.isNotBlank() }
+        return when (val s = source) {
+            is PageSource.File -> basename(cur ?: s.path)
+            is PageSource.Markdown -> basename(cur ?: s.path)
+            is PageSource.Image -> basename(s.path)
+            is PageSource.Text -> basename(s.path)
+            is PageSource.Document -> basename(s.path)
+            is PageSource.Pdf -> basename(s.path)
+            is PageSource.Url -> {
+                val shown = cur?.let { safeWebIdentity(it) }
+                shown ?: safeWebIdentity(s.url) ?: identity.ifEmpty { "about:blank" }
+            }
+            is PageSource.Forwarded -> {
+                val shown = cur?.let { safeWebIdentity(it) }
+                shown ?: safeWebIdentity(s.url) ?: identity.ifEmpty { "about:blank" }
+            }
+            is PageSource.Other -> identity.ifEmpty { s.kind }
+        }
+    }
+
+    /** Verified identity for narrow bars: drop https://, keep http:// as plain-HTTP warning (iOS PageLayer.title). */
+    fun displayIdentity(address: String? = null): String =
+        currentIdentity(address).let { id -> id.replaceFirst(HTTPS_PREFIX, "").ifEmpty { id } }
+
+    val displayIdentity: String
+        get() = displayIdentity(null)
+
     companion object {
+        private val HTTPS_PREFIX = Regex("^https://", RegexOption.IGNORE_CASE)
+
+        /** HTTP(S) origin with lowercase scheme/host and non-default port, stripping credentials/path/query/fragment. */
+        fun webOrigin(url: String): String? {
+            val u = runCatching { java.net.URI(url) }.getOrNull() ?: return null
+            val scheme = u.scheme?.lowercase() ?: return null
+            if (scheme != "http" && scheme != "https") return null
+            val rawHost = u.host?.lowercase()?.removePrefix("[")?.removeSuffix("]")?.takeIf { it.isNotEmpty() } ?: return null
+            val defaultPort = if (scheme == "https") 443 else 80
+            val port = if (u.port != -1) u.port else defaultPort
+            if (port !in 1..65535) return null
+            val host = if (':' in rawHost) "[$rawHost]" else rawHost
+            return if (port == defaultPort) "$scheme://$host" else "$scheme://$host:$port"
+        }
+
+        /** Safe identity for a URL address: parsed origin, `about:blank`, or authority-only fallback without credentials/path/query. */
+        private fun safeWebIdentity(url: String): String? {
+            webOrigin(url)?.let { return it }
+            if (url.equals("about:blank", ignoreCase = true)) return "about:blank"
+            val lower = url.lowercase()
+            val scheme = when {
+                lower.startsWith("https://") -> "https://"
+                lower.startsWith("http://") -> "http://"
+                else -> return url
+            }
+            val rest = url.substring(scheme.length)
+            val authority = rest.substringBefore('/').substringBefore('?').substringBefore('#')
+            val hostPort = authority.substringAfterLast('@').trim().lowercase()
+            return if (hostPort.isNotEmpty()) "$scheme$hostPort" else null
+        }
+
+        private fun basename(path: String): String {
+            val clean = path.trimEnd('/')
+            return clean.substringAfterLast('/').ifEmpty { path }
+        }
+
         fun of(o: JsonObject): PresentationPage? {
             fun s(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull
             fun b(k: String) = (o[k] as? JsonPrimitive)?.booleanOrNull ?: false

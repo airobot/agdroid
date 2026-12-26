@@ -1,6 +1,7 @@
 /*
  * Modified by the agdroid authors (2026) from Termux terminal-emulator v0.118.3 (Apache License 2.0):
- * kitty graphics commands in APC go to KittyImages, whose placeholder cells (U+10EEEE) the renderer draws as images.
+ * kitty graphics commands in APC go to KittyImages, whose placeholder cells (U+10EEEE) the renderer draws as images;
+ * paste() writes the bracketed-paste frame as a single write so coverage gating cannot split the markers.
  */
 package com.termux.terminal;
 
@@ -2590,18 +2591,20 @@ public final class TerminalEmulator {
         }
     }
 
-    /** If DECSET 2004 is set, prefix paste with "\033[200~" and suffix with "\033[201~". */
-    public void paste(String text) {
+    /** Sanitize paste text and wrap it in DECSET 2004 markers as one payload when bracketed paste is active. */
+    public String formatPaste(String text) {
         // First: Always remove escape key and C1 control characters [0x80,0x9F]:
         text = text.replaceAll("(\u001B|[\u0080-\u009F])", "");
         // Second: Replace all newlines (\n) or CRLF (\r\n) with carriage returns (\r).
         text = text.replaceAll("\r?\n", "\r");
 
-        // Then: Implement bracketed paste mode if enabled:
-        boolean bracketed = isDecsetInternalBitSet(DECSET_BIT_BRACKETED_PASTE_MODE);
-        if (bracketed) mSession.write("\033[200~");
-        mSession.write(text);
-        if (bracketed) mSession.write("\033[201~");
+        // Then: Implement bracketed paste mode if enabled as a single framed payload:
+        return isDecsetInternalBitSet(DECSET_BIT_BRACKETED_PASTE_MODE) ? "\033[200~" + text + "\033[201~" : text;
+    }
+
+    /** If DECSET 2004 is set, prefix paste with "\033[200~" and suffix with "\033[201~" in one write. */
+    public void paste(String text) {
+        mSession.write(formatPaste(text));
     }
 
     /** http://www.vt100.net/docs/vt510-rm/DECSC */

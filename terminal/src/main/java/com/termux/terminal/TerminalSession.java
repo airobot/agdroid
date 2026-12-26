@@ -1,6 +1,7 @@
 /*
  * Modified by the agdroid authors (2026) from Termux terminal-emulator v0.118.3 (Apache License 2.0):
- * no local process through JNI; bytes go through RemotePty (an ssh channel with a pty), and zmx role
+ * no local process through JNI; bytes go through RemotePty (an ssh channel with a pty), emulator VT replies
+ * go through RemotePty.writeReply so user input can be gated separately, and zmx role
  * reports (OSC 2 zmx-role;...) go to a RoleListener instead of the title; a grid the pty asks to keep (RemotePty.Sink.onGrid)
  * reaches the view through a GridListener before the bytes that follow it.
  */
@@ -55,6 +56,7 @@ public final class TerminalSession extends TerminalOutput {
     private final RemotePty mPty;
     private final Integer mTranscriptRows;
     private volatile boolean mRunning = true;
+    private boolean mHandlingOutput = false;
     private volatile int mExitStatus;
     private RoleListener mRoleListener;
     private String mVisibleTitle;
@@ -115,7 +117,9 @@ public final class TerminalSession extends TerminalOutput {
 
     @Override
     public void write(byte[] data, int offset, int count) {
-        if (mRunning) mPty.write(data, offset, count);
+        if (!mRunning) return;
+        if (mHandlingOutput) mPty.writeReply(data, offset, count);
+        else mPty.write(data, offset, count);
     }
 
     public void writeCodePoint(boolean prependEscape, int codePoint) {
@@ -237,7 +241,12 @@ public final class TerminalSession extends TerminalOutput {
             }
             int bytesRead;
             while ((bytesRead = mProcessToTerminalIOQueue.read(mReceiveBuffer, false)) > 0) {
-                mEmulator.append(mReceiveBuffer, bytesRead);
+                mHandlingOutput = true;
+                try {
+                    mEmulator.append(mReceiveBuffer, bytesRead);
+                } finally {
+                    mHandlingOutput = false;
+                }
             }
             notifyScreenUpdate();
             if (msg.what == MSG_PROCESS_EXITED && mRunning) {
