@@ -6,6 +6,10 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Fixed
+
+- A brief hiccup while renewing a terminal's presence lease no longer disconnects the live terminal; keys pressed until the Mac acknowledges the lease again are ignored instead of buffered, a draft in Text is kept if its paste is discarded or fails (with a warning when delivery could not be confirmed), and typing resumes without reconnecting.
+
 ## [0.13.0] - 2026-12-25
 
 ### Changed

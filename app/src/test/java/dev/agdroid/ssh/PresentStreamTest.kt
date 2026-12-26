@@ -193,6 +193,54 @@ class PresentStreamTest {
         dev.close()
     }
 
+    @Test fun stalePageServeDialCannotAdoptOrDropReplacementPageWithSameUuid() {
+        val dialEntered = java.util.concurrent.CountDownLatch(1)
+        val releaseDial = java.util.concurrent.CountDownLatch(1)
+        val dialCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val s = PresentStream(
+            connect = {
+                val n = dialCalls.incrementAndGet()
+                // Первый вызов — сам поток презентации; второй — page-serve для первой страницы (задерживаем dial)
+                if (n == 2) {
+                    dialEntered.countDown()
+                    releaseDial.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                connect()
+            },
+            session = "SESSION-1",
+            pane = pane,
+            backoffMs = { 50 },
+        ).also { stream = it; it.start() }
+        live(s)
+        s.setLeading(true)
+        mac.awaitPresent { it.contains("lead.report") && it.contains(pane) }
+
+        mac.pageTokens += "TOK-OLD"
+        mac.pageTokens += "TOK-NEW"
+        mac.pageFiles["/n/r.md"] = "text/markdown" to "# ok".toByteArray()
+
+        try {
+            // Открываем первую страницу (токен TOK-OLD): её page-serve застревает на dial
+            pageRequest("TOK-OLD", """{"markdown":{"path":"/n/r.md"}}""")
+            assertTrue("первый page-serve вошёл в dial", dialEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+
+            // Закрываем первую страницу и открываем замену с ТЕМ ЖЕ pageId и новым токеном TOK-NEW
+            send("page.close", """"page":{"page":"$pageId","reason":"replaced"}""")
+            mac.awaitPresent { it.contains("page.closed") && it.contains("replaced") }
+            val replacementOffer = 12
+            send("page.request", """"page":{"page":"$pageId","offer":$replacementOffer,"token":"TOK-NEW","identity":"r.md","javascript":false,"navigation":false,"browse":false,"persistent":false,"pane":"$pane","source":{"markdown":{"path":"/n/r.md"}}}""")
+            mac.awaitPresent { it.contains("page.state") && it.contains("\"offer\":$replacementOffer") }
+
+            // Отпускаем старый dial: он не должен ни привязаться к замене, ни закрыть замену по её UUID
+            releaseDial.countDown()
+            val resp = s.pages.fetch(pageId, "/n/r.md", timeoutMs = 5_000)
+            assertEquals("# ok", resp.body.toString(Charsets.UTF_8))
+            assertEquals(replacementOffer, s.pages.shown.value.single().offer)
+        } finally {
+            releaseDial.countDown()
+        }
+    }
+
     @Test fun aLinkToTheMacsLoopbackOpensThroughSshAndTheMacNeverHearsOfIt() {
         // a phone browser would look for localhost on the phone; a page the Mac never offered must not be reported to it
         val s = leading()

@@ -1,17 +1,63 @@
 package dev.agdroid.ssh
 
-import dev.agdroid.core.UiText
-import dev.agdroid.R
 import com.termux.terminal.RemotePty
 import com.trilead.ssh2.ChannelCondition
-import com.trilead.ssh2.Session
+import dev.agdroid.R
 import dev.agdroid.core.CatalogPane
 import dev.agdroid.core.LeadTracker
 import dev.agdroid.core.Remote
+import dev.agdroid.core.UiText
 import dev.agdroid.core.ZmxLead
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.io.IOException
+import java.io.InputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.thread
+import kotlin.concurrent.withLock
+
+/** Открытый канал attach: вывод, ввод, смена размера, код выхода и закрытие. */
+interface PaneChannel : AutoCloseable {
+    val stdout: InputStream
+    fun write(bytes: ByteArray)
+    fun resize(columns: Int, rows: Int)
+    fun awaitExit(timeoutMs: Long): Int?
+}
+
+/** Соединение панели с хостом: в приложении — [HostConnection], в device-тестах — управляемый транспорт. */
+interface PaneLink : AutoCloseable {
+    fun openAttach(command: String, pty: HostConnection.Pty): PaneChannel
+    fun questionPresence(paneId: String, viewer: String, close: Boolean = false): Boolean
+    fun run(command: String, stdin: String? = null, timeoutMs: Long = 15_000): HostConnection.Result
+}
+
+private class SshPaneLink(private val conn: HostConnection) : PaneLink {
+    override fun openAttach(command: String, pty: HostConnection.Pty): PaneChannel {
+        val s = conn.open(command, pty)
+        return object : PaneChannel {
+            override val stdout: InputStream get() = s.stdout
+            override fun write(bytes: ByteArray) = synchronized(s) { s.stdin.write(bytes); s.stdin.flush() }
+            override fun resize(columns: Int, rows: Int) = s.resizePTY(columns, rows, 0, 0)
+            override fun awaitExit(timeoutMs: Long): Int? {
+                s.waitForCondition(ChannelCondition.EXIT_STATUS, timeoutMs)
+                return s.exitStatus
+            }
+            override fun close() = s.close()
+        }
+    }
+
+    override fun questionPresence(paneId: String, viewer: String, close: Boolean): Boolean =
+        conn.questionPresence(paneId, viewer, close)
+
+    override fun run(command: String, stdin: String?, timeoutMs: Long): HostConnection.Result =
+        conn.run(command, stdin, timeoutMs)
+
+    override fun close() = conn.close()
+}
 
 /**
  * Терминал одной панели zmx по ssh (docs/protocol/01 §3): attach с захватом лидерства, отчёты о роли,
@@ -20,17 +66,57 @@ import kotlin.concurrent.thread
  * Пока мак её не подтвердил, ввод не уходит: иначе Esc попал бы агенту, чей вопрос мак держит для списка.
  * Для эмулятора это [RemotePty]; состояние для экрана — [state].
  */
-class PaneController(
-    private val connect: () -> HostConnection,
+class PaneController private constructor(
+    private val openLink: () -> PaneLink,
     private val pane: CatalogPane,
     private val agent: Boolean,
-    private val openDeadlineMs: Long = 10_000,
-    private val redrawDelayMs: Long = 800,
-    private val presenceEveryMs: Long = 10_000,
-    private val backoffMs: (Int) -> Long = { n -> (1000L shl (n - 1).coerceIn(0, 5)).coerceAtMost(30_000) },
+    private val openDeadlineMs: Long,
+    private val redrawDelayMs: Long,
+    private val presenceEveryMs: Long,
+    private val backoffMs: (Int) -> Long,
     /** «Сохранять размер мака» (iOS `keepsHostSize`): читается перед каждым attach. */
-    private val keepHostSize: () -> Boolean = { false },
+    private val keepHostSize: () -> Boolean,
+    writerExecutor: Executor?,
+    @Suppress("UNUSED_PARAMETER") marker: Unit,
 ) : RemotePty {
+
+    constructor(
+        connect: () -> HostConnection,
+        pane: CatalogPane,
+        agent: Boolean,
+        openDeadlineMs: Long = 10_000,
+        redrawDelayMs: Long = 800,
+        presenceEveryMs: Long = 10_000,
+        backoffMs: (Int) -> Long = { n -> (1000L shl (n - 1).coerceIn(0, 5)).coerceAtMost(30_000) },
+        keepHostSize: () -> Boolean = { false },
+    ) : this({ SshPaneLink(connect()) }, pane, agent, openDeadlineMs, redrawDelayMs, presenceEveryMs, backoffMs, keepHostSize, null, Unit)
+
+    companion object {
+        fun withLink(
+            openLink: () -> PaneLink,
+            pane: CatalogPane,
+            agent: Boolean,
+            openDeadlineMs: Long = 10_000,
+            redrawDelayMs: Long = 800,
+            presenceEveryMs: Long = 10_000,
+            backoffMs: (Int) -> Long = { n -> (1000L shl (n - 1).coerceIn(0, 5)).coerceAtMost(30_000) },
+            keepHostSize: () -> Boolean = { false },
+            writer: Executor? = null,
+        ): PaneController = PaneController(openLink, pane, agent, openDeadlineMs, redrawDelayMs, presenceEveryMs, backoffMs, keepHostSize, writer, Unit)
+    }
+
+    /** Привязка пользовательского ввода к конкретному attach-каналу и поколению ввода. */
+    class InputToken internal constructor(
+        internal val channel: PaneChannel,
+        internal val generation: Long,
+    )
+
+    /** Итог поставленной в очередь записи после проверки на потоке записи и фактического write+flush. */
+    sealed interface WriteOutcome {
+        data class Written(val token: InputToken) : WriteOutcome
+        data object Discarded : WriteOutcome
+        data object Failed : WriteOutcome
+    }
 
     sealed interface Phase {
         data object Opening : Phase
@@ -48,9 +134,23 @@ class PaneController(
     private val _state = MutableStateFlow<Phase>(Phase.Opening)
     val state: StateFlow<Phase> = _state
 
-    private val lock = Object()
-    @Volatile private var conn: HostConnection? = null
-    @Volatile private var session: Session? = null
+    private val _presence = MutableStateFlow(false)
+    /** Подтвердил ли мак последнюю аренду `question presence` для этого зрителя (iOS `PaneSession.acknowledged`). */
+    val presence: StateFlow<Boolean> = _presence
+    val presenceOk: Boolean get() = _presence.value
+
+    private val lock = Any()
+    private val presenceLock = ReentrantLock()
+    private val presenceChanged = presenceLock.newCondition()
+    private var presenceWake = false
+    private var presenceLoopStarted = false
+    @Volatile private var presenceThread: Thread? = null
+    /** Растёт при закрытии и сбросе соединения: запоздавший ответ старого продления не может вернуть [presenceOk]. */
+    private var presenceGeneration = 0L
+    /** Растёт при любой потере права на ввод (потеря presence, смена роли, новый attach, retry, close). */
+    private var inputGeneration = 0L
+    @Volatile private var conn: PaneLink? = null
+    @Volatile private var session: PaneChannel? = null
     @Volatile private var tracker: LeadTracker? = null
     @Volatile private var closing = false
     @Volatile private var cols = 80
@@ -58,20 +158,42 @@ class PaneController(
     private var sink: RemotePty.Sink? = null
     private var attachSerial = 0
     private val viewer = java.util.UUID.randomUUID().toString()
-    @Volatile var presenceOk = false
-        private set
     /** Сетка хоста, которую держит терминал; null — терминал по размеру телефона. */
     @Volatile private var fixed: Pair<Int, Int>? = null
     @Volatile private var phoneSize = false
     @Volatile private var pending: Pair<Boolean, String?>? = null
 
+    /** Сеть только не из главного потока (Android запрещает): ввод идёт через свою очередь. */
+    private val writer: Executor = writerExecutor
+        ?: Executors.newSingleThreadExecutor { r -> Thread(r, "pane-writer").apply { isDaemon = true } }
+
+    private fun invalidateInputLocked() {
+        inputGeneration++
+    }
+
+    private fun isTokenCurrentLocked(token: InputToken): Boolean =
+        !closing &&
+            _state.value == Phase.Live &&
+            _presence.value &&
+            session === token.channel &&
+            inputGeneration == token.generation
+
     override fun start(columns: Int, rows: Int, sink: RemotePty.Sink) {
         cols = columns; this.rows = rows; this.sink = sink
         thread(name = "pane-open") {
+            runCatching { attachConnection() }
             renewPresence() // сначала аренда, потом attach
-            thread(name = "pane-presence", isDaemon = true) {
+            if (closing) return@thread
+            presenceLock.withLock { presenceLoopStarted = true }
+            presenceThread = thread(name = "pane-presence", isDaemon = true) {
                 while (!closing) {
-                    Thread.sleep(if (presenceOk) presenceEveryMs else minOf(2000, presenceEveryMs))
+                    val waitMs = (if (presenceOk) presenceEveryMs else minOf(2000L, presenceEveryMs)).coerceAtLeast(1L)
+                    presenceLock.withLock {
+                        if (!closing && !presenceWake) {
+                            runCatching { presenceChanged.await(waitMs, TimeUnit.MILLISECONDS) }
+                        }
+                        presenceWake = false
+                    }
                     if (!closing) renewPresence()
                 }
             }
@@ -83,23 +205,43 @@ class PaneController(
     fun onRoleReport(text: String) {
         val report = ZmxLead.parse(text) ?: return
         val t = tracker ?: return
-        when (t.accept(report) ?: return) {
-            ZmxLead.Role.LEADER -> {
-                _state.value = Phase.Live
-                thread(isDaemon = true) {
-                    Thread.sleep(redrawDelayMs)
-                    if (agentNow(conn)) { onRedraw?.invoke(); writeRaw(byteArrayOf(0x0c)) }
+        val accepted = synchronized(lock) {
+            val prevRole = t.role
+            val next = t.accept(report) ?: return
+            when (next) {
+                ZmxLead.Role.LEADER -> {
+                    // Возврат лидерства с большей generation (LEADER -> LEADER) аннулирует старые токены ввода;
+                    // повторяющийся отчёт той же generation выше уже отфильтрован LeadTracker.accept().
+                    if (prevRole == ZmxLead.Role.LEADER) invalidateInputLocked()
+                    _state.value = Phase.Live
+                    session
+                }
+                else -> {
+                    invalidateInputLocked()
+                    _state.value = Phase.TakenBack
+                    null
                 }
             }
-            else -> _state.value = Phase.TakenBack
+        }
+        if (accepted != null) {
+            thread(isDaemon = true) {
+                Thread.sleep(redrawDelayMs)
+                if (!closing && session === accepted && agentNow(conn)) {
+                    onRedraw?.invoke()
+                    writeRedraw(accepted, byteArrayOf(0x0c))
+                }
+            }
         }
     }
 
     /** «Забрать»: новый attach с захватом. */
     fun takeBack() {
-        val old = session
+        val old = synchronized(lock) {
+            attachSerial++
+            invalidateInputLocked()
+            session.also { session = null }
+        }
         thread(name = "pane-take") {
-            synchronized(lock) { attachSerial++ }
             runCatching { old?.close() }
             attach(claim = true, reclaim = null, failures = 0)
         }
@@ -112,22 +254,78 @@ class PaneController(
     @Volatile var onRedraw: (() -> Unit)? = null
 
     override fun write(data: ByteArray, offset: Int, count: Int) {
-        if (_state.value != Phase.Live) return // ввод не-лидера демон всё равно выбросит
-        if (!presenceOk) return
-        val bytes = data.copyOfRange(offset, offset + count)
-        writeRaw(bytes)
-        onTyped?.invoke(bytes)
+        writeUser(data, offset, count)
     }
 
-    /** Сеть только не из главного потока (Android запрещает): ввод идёт через свою очередь. */
-    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "pane-writer").apply { isDaemon = true } }
-
-    private fun writeRaw(bytes: ByteArray) {
-        val s = session ?: return
-        writer.execute {
-            runCatching { synchronized(s) { s.stdin.write(bytes); s.stdin.flush() } }
-                .onFailure { System.err.println("agdroid: ввод не ушёл: $it") } // без android.util.Log: класс гоняется в JVM-тестах
+    /**
+     * Поставить пользовательский ввод в очередь. Возвращает [InputToken], если запись принята в очередь
+     * (тогда [onComplete] гарантированно вызывается ровно один раз на потоке записи с итогом [WriteOutcome]),
+     * либо null при немедленном отказе (тогда в очередь ничего не ставится и [onComplete] не вызывается).
+     * [beforeWrite], если задан, проверяется и при постановке в очередь, и прямо перед I/O на потоке записи.
+     */
+    fun writeUser(
+        data: ByteArray,
+        offset: Int = 0,
+        count: Int = data.size,
+        expected: InputToken? = null,
+        beforeWrite: (() -> Boolean)? = null,
+        onComplete: ((WriteOutcome) -> Unit)? = null,
+    ): InputToken? {
+        if (count <= 0) return null
+        if (beforeWrite != null && !beforeWrite()) return null
+        val token = synchronized(lock) {
+            if (expected != null) {
+                if (!isTokenCurrentLocked(expected)) return null
+                expected
+            } else {
+                if (closing || _state.value != Phase.Live || !_presence.value) return null
+                val s = session ?: return null
+                InputToken(s, inputGeneration)
+            }
         }
+        val bytes = data.copyOfRange(offset, offset + count)
+        writer.execute {
+            // Повторная проверка прямо перед I/O: ввод из очереди не пересечёт потерю presence, смену поколения или перекрытие.
+            val ok = synchronized(lock) { isTokenCurrentLocked(token) } && (beforeWrite?.invoke() ?: true)
+            if (!ok) {
+                onComplete?.invoke(WriteOutcome.Discarded)
+                return@execute
+            }
+            val written = runCatching { token.channel.write(bytes); true }
+                .onFailure { System.err.println("agdroid: ввод не ушёл: $it") } // без android.util.Log: класс гоняется в JVM-тестах
+                .getOrDefault(false)
+            if (written) {
+                onTyped?.invoke(bytes)
+                onComplete?.invoke(WriteOutcome.Written(token))
+            } else {
+                onComplete?.invoke(WriteOutcome.Failed)
+            }
+        }
+        return token
+    }
+
+    /** Служебная перерисовка (Ctrl+L агенту): идёт отдельно от пользовательского ввода и не зовёт [onTyped]. */
+    private fun writeRedraw(channel: PaneChannel, bytes: ByteArray) {
+        if (closing) return
+        writer.execute {
+            if (closing || session !== channel) return@execute
+            runCatching { channel.write(bytes) }
+                .onFailure { System.err.println("agdroid: ввод не ушёл: $it") }
+        }
+    }
+
+    /** Дождаться завершения уже поставленных задач очереди записи (барьер вместо sleep в тестах). */
+    fun awaitWriterIdle(timeoutMs: Long = 5_000): Boolean {
+        val latch = CountDownLatch(1)
+        writer.execute { latch.countDown() }
+        return latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+    }
+
+    /** Дождаться выхода фонового цикла продления после [close] (барьер вместо sleep в тестах). */
+    fun awaitPresenceStopped(timeoutMs: Long = 5_000): Boolean {
+        val t = presenceThread ?: return true
+        t.join(timeoutMs)
+        return !t.isAlive
     }
 
     override fun resize(columns: Int, rows: Int) {
@@ -136,66 +334,153 @@ class PaneController(
         cols = columns; this.rows = rows
         if (_state.value != Phase.Live) return
         val s = session ?: return
-        writer.execute { runCatching { s.resizePTY(columns, rows, 0, 0) } }
+        writer.execute { runCatching { s.resize(columns, rows) } }
     }
 
     /** Отпустить сессию: мак вернёт себе размер; агенту на маке — Ctrl+L, чтобы перерисовался. */
     override fun close() {
-        if (closing) return
-        closing = true
-        val s = session
+        val s = synchronized(lock) {
+            if (closing) return
+            closing = true
+            presenceGeneration++
+            invalidateInputLocked()
+            _presence.value = false
+            session.also { session = null }
+        }
+        wakePresence()
         thread(name = "pane-close") {
             runCatching { s?.close() }
-            val c = conn
+            val c = synchronized(lock) { conn }
             if (c != null && pane.endpoint != null && agentNow(c)) {
                 Thread.sleep(1500)
                 runCatching { c.run(ZmxLead.typeCommand(pane), stdin = "\u000c", timeoutMs = 5000) }
             }
             // снять аренду и дождаться ответа до закрытия соединения (§4 п.4)
             runCatching { c?.questionPresence(pane.identity, viewer, close = true) }
+            synchronized(lock) { if (conn === c) conn = null }
             runCatching { c?.close() }
         }
     }
 
+    private fun wakePresence() {
+        presenceLock.withLock {
+            presenceWake = true
+            presenceChanged.signalAll()
+        }
+    }
+
     private fun renewPresence() {
-        // как iOS (QuestionPresence/PaneSession.acknowledged): ввод открыт, пока последний ответ мака держит метку
-        presenceOk = runCatching { connection().questionPresence(pane.identity, viewer) }.getOrDefault(false)
+        // Соединением владеет цикл attach: сбой продления никогда не закрывает и не подменяет живой attach.
+        val current: PaneLink
+        val generation: Long
+        val token: String
+        synchronized(lock) {
+            if (closing) return
+            val c = conn
+            if (c == null) {
+                invalidateInputLocked()
+                _presence.value = false
+                return
+            }
+            current = c
+            generation = presenceGeneration
+            token = viewer
+        }
+        val ok = runCatching { current.questionPresence(pane.identity, token) }.getOrDefault(false)
+        synchronized(lock) {
+            if (closing || generation != presenceGeneration || conn !== current || token != viewer) return
+            if (!ok) invalidateInputLocked()
+            _presence.value = ok
+        }
     }
 
     /** Агент в панели сейчас: подсказка из каталога или первая программа переднего плана на маке. */
-    private fun agentNow(c: HostConnection?): Boolean {
+    private fun agentNow(c: PaneLink?): Boolean {
         if (agent) return true
         c ?: return false
         val tree = runCatching { c.run(Remote.agtermctl("zmx tree --json"), timeoutMs = 5000).stdout }.getOrNull() ?: return false
         return ZmxLead.agentInForeground(tree, pane.daemon)
     }
 
-    private fun connection(): HostConnection = synchronized(lock) {
-        conn?.takeIf { it.isAlive() } ?: connect().also { runCatching { conn?.close() }; conn = it }
+    /** Владение соединением — только у attach: без `isAlive()` и закрытия чужого живого канала. */
+    private fun attachConnection(): PaneLink {
+        synchronized(lock) {
+            if (closing) throw IOException("pane closed")
+            conn?.let { return it }
+        }
+        val fresh = openLink()
+        var created = false
+        val chosen = synchronized(lock) {
+            if (closing) {
+                runCatching { fresh.close() }
+                throw IOException("pane closed")
+            }
+            val existing = conn
+            if (existing != null) {
+                runCatching { fresh.close() }
+                existing
+            } else {
+                conn = fresh
+                created = true
+                fresh
+            }
+        }
+        if (created && presenceLock.withLock { presenceLoopStarted }) wakePresence()
+        return chosen
+    }
+
+    /** Сбросить упавшее до-attach соединение (по ссылке), аннулировав аренду и ввод; закрыть вне блокировки. */
+    private fun retirePreAttachLink(failed: PaneLink) {
+        val retired = synchronized(lock) {
+            if (conn !== failed) return
+            presenceGeneration++
+            invalidateInputLocked()
+            _presence.value = false
+            conn = null
+            failed
+        }
+        runCatching { retired.close() }
     }
 
     private fun attach(claim: Boolean, reclaim: String?, failures: Int) {
         if (closing) return
-        val serial = synchronized(lock) { ++attachSerial }
+        val serial = synchronized(lock) {
+            invalidateInputLocked()
+            ++attachSerial
+        }
         val nonce = ZmxLead.newNonce()
         val t = LeadTracker(nonce)
         tracker = t
         if (_state.value !is Phase.Reconnecting) _state.value = Phase.Opening
         if (!grid(claim, reclaim)) return
         val s = try {
-            connection().open(ZmxLead.attachCommand(pane, nonce, claim, reclaim), HostConnection.Pty(cols, rows))
+            attachConnection().openAttach(ZmxLead.attachCommand(pane, nonce, claim, reclaim), HostConnection.Pty(cols, rows))
         } catch (e: Exception) {
             // attach даже не открылся: повторяем с теми же параметрами
             return retry(UiText.from(e), claim, reclaim, failures)
         }
-        session = s
+        val kept = synchronized(lock) {
+            if (closing) false else {
+                invalidateInputLocked()
+                session = s
+                true
+            }
+        }
+        if (!kept) {
+            runCatching { s.close() }
+            return
+        }
         // дедлайн открытия: без отчёта о роли за 10 с считаем, что не открылось
         thread(isDaemon = true) {
             Thread.sleep(openDeadlineMs)
-            if (t.role == null && session === s && !closing) {
-                _state.value = Phase.Failed(UiText.of(R.string.open_timeout))
-                runCatching { s.close() }
+            val timedOut = synchronized(lock) {
+                if (t.role == null && session === s && !closing) {
+                    invalidateInputLocked()
+                    _state.value = Phase.Failed(UiText.of(R.string.open_timeout))
+                    true
+                } else false
             }
+            if (timedOut) runCatching { s.close() }
         }
         val tail = StringBuilder()
         try {
@@ -209,8 +494,14 @@ class PaneController(
                 if (tail.length > 512) tail.delete(0, tail.length - 256)
             }
         } catch (_: Exception) {}
-        s.waitForCondition(ChannelCondition.EXIT_STATUS, 1000)
-        val exit = s.exitStatus
+        // EOF получен: закрываем ввод и отвязываем этот канал до ожидания exit-status (до 1 с).
+        synchronized(lock) {
+            if (session === s) {
+                invalidateInputLocked()
+                session = null
+            }
+        }
+        val exit = runCatching { s.awaitExit(1000) }.getOrNull()
         runCatching { s.close() }
         if (closing) { sink?.onExit(0); return }
         if (serial != synchronized(lock) { attachSerial }) return // этот attach заменили («Забрать»)
@@ -226,13 +517,29 @@ class PaneController(
     /**
      * Сетка этого attach (iOS PaneSession.startAttach): с «Сохранять размер мака» — размер панели на хосте, иначе
      * телефона. Не прочитался — [Phase.SizeUnread] с отложенным захватом, false.
+     * Сбой транспорта при чтении размера сбрасывает только упавшее до-attach соединение, чтобы «Повторить» открыло новое.
      */
     private fun grid(claim: Boolean, reclaim: String?): Boolean {
         if (!keepHostSize() || phoneSize || pane.endpoint == null) {
             if (fixed != null) { fixed = null; sink?.onGrid(0, 0) }
             return true
         }
-        val host = runCatching { ZmxLead.screenGrid(connection().run(ZmxLead.screenCommand(pane), timeoutMs = 5000).stdout) }.getOrNull()
+        val link = try {
+            attachConnection()
+        } catch (_: Exception) {
+            pending = claim to reclaim
+            _state.value = Phase.SizeUnread
+            return false
+        }
+        val stdout = try {
+            link.run(ZmxLead.screenCommand(pane), timeoutMs = 5000).stdout
+        } catch (_: Exception) {
+            retirePreAttachLink(link)
+            pending = claim to reclaim
+            _state.value = Phase.SizeUnread
+            return false
+        }
+        val host = ZmxLead.screenGrid(stdout)
         if (host == null) {
             pending = claim to reclaim
             _state.value = Phase.SizeUnread
@@ -261,14 +568,24 @@ class PaneController(
 
     private fun retry(reason: UiText, claim: Boolean, reclaim: String?, failures: Int) {
         if (closing) return
-        _state.value = Phase.Reconnecting(reason)
-        runCatching { conn?.close() }; conn = null
+        val old = synchronized(lock) {
+            if (closing) return
+            _state.value = Phase.Reconnecting(reason)
+            presenceGeneration++
+            invalidateInputLocked()
+            _presence.value = false
+            conn.also { conn = null }
+        }
+        runCatching { old?.close() }
         Thread.sleep(backoffMs(failures + 1))
         attach(claim = claim, reclaim = reclaim, failures = failures + 1)
     }
 
     private fun finish(phase: Phase) {
-        _state.value = phase
+        synchronized(lock) {
+            invalidateInputLocked()
+            _state.value = phase
+        }
         sink?.onExit(0)
     }
 }

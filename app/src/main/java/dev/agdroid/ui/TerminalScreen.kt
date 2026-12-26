@@ -142,6 +142,9 @@ fun phaseShort(p: PaneController.Phase): Int = when (p) {
     PaneController.Phase.SizeUnread -> R.string.short_size_unread
 }
 
+/** Итог отправки текста из панели «Текст»: очищать черновик можно только при [WRITTEN]. */
+enum class ComposeOutcome { WRITTEN, DISCARDED, FAILED }
+
 /** Шапка, карточка состояния и полоса клавиш без самого терминала: проверяется UI-тестами. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -154,7 +157,10 @@ fun TerminalChrome(
     onRetrySize: () -> Unit = {},
     onPhoneSize: () -> Unit = {},
     onCtrl: () -> Unit,
-    onCompose: (text: String, send: Boolean) -> Unit = { _, _ -> },
+    /** Вызывает `done` с итогом [ComposeOutcome] после записи+flush (или немедленного отказа). */
+    onCompose: (text: String, send: Boolean, done: (ComposeOutcome) -> Unit) -> Unit = { _, _, done -> done(ComposeOutcome.WRITTEN) },
+    /** Явное скрытие/закрытие панели «Текст» (Скрыть, Отмена, Back) или перекрытие: отменяет последующий Enter. */
+    onComposeDismiss: () -> Unit = {},
     subtitle: String? = null,
     /** Показанная половина, пока строка половин спрятана: «Левая ◆» перед хостом (iOS `PaneView.subtitle`). */
     side: String? = null,
@@ -170,17 +176,39 @@ fun TerminalChrome(
     composeSends: Boolean = true,
     composeColors: ComposeColors = ComposeColors(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.onSurface),
     covered: Boolean = false,
+    /** Живая проверка перекрытия (без задержки рекомпозиции) для кнопки открытия «Текста». */
+    isCoveredNow: () -> Boolean = { covered },
     /** Панель на связи, но её история ещё не пришла вся ([ReplayHold.opening]). */
     opening: Boolean = false,
     /** Страница поверх терминала раскрыта на весь экран поверх панелей (прокрутили вниз): размер терминала не меняется. */
     expandOverlay: Boolean = false,
+    /** Ввод открыт: телефон ведёт панель и мак подтвердил `question presence` (iOS `PaneSession.inputOpen`). */
+    inputOpen: Boolean = phase == PaneController.Phase.Live,
     terminal: @Composable (Modifier) -> Unit,
 ) {
     val live = phase == PaneController.Phase.Live
-    // страница поверх терминала: её кнопки — выход из неё, панель уступает и хранит черновик (iOS ComposeSlot.yield)
-    LaunchedEffect(covered) { if (covered) compose.open = false }
-    // системный «Назад» прячет панель, но не стирает набранное: «Отмена» — явная кнопка рядом
-    androidx.activity.compose.BackHandler(compose.open) { compose.open = false }
+    val storeDrafts by compose.storeFlow.collectAsState()
+    val storeDraft = storeDrafts[compose.storeKey]
+    LaunchedEffect(storeDraft) {
+        val wasPending = compose.submitting
+        val prevRev = compose.revision
+        compose.syncFromStore(storeDraft)
+        if (wasPending && storeDraft == null && prevRev != 0L) {
+            compose.open = false
+        }
+    }
+    // страница или вопрос поверх терминала: панель уступает, черновик хранится, последующий Enter отменяется
+    LaunchedEffect(covered) {
+        if (covered) {
+            compose.open = false
+            onComposeDismiss()
+        }
+    }
+    // системный «Назад» прячет панель и отменяет последующий Enter, не стирая набранное
+    androidx.activity.compose.BackHandler(compose.open) {
+        compose.open = false
+        onComposeDismiss()
+    }
     // место терминала на экране: там лежат страницы панели, пока их не раскрыли поверх панелей
     // место терминала читается при раскладке слоя: запомненный прямоугольник опаздывал (onGloballyPositioned не
     // приходил после отступов окна), и страница первые кадры закрывала весь экран
@@ -267,7 +295,7 @@ fun TerminalChrome(
                     Box(Modifier.onSizeChanged { keyBarHeight = it.height }.alpha(if (off) 0f else 1f)
                         .then(if (off) Modifier.clearAndSetSemantics {} else Modifier)) {
                         if (off) KeyBar(ctrl, {}, {}, onPaste = {}, onCompose = {}, onKeyboard = {})
-                        else KeyBar(ctrl, onKey, onCtrl, onPaste = onPaste, onCompose = { compose.open = true }, onKeyboard = onKeyboard,
+                        else KeyBar(ctrl, onKey, onCtrl, onPaste = onPaste, onCompose = { if (!covered && !isCoveredNow()) compose.open = true }, onKeyboard = onKeyboard,
                             draftWaiting = compose.text.isNotEmpty())
                     }
                 }
@@ -278,14 +306,38 @@ fun TerminalChrome(
                 if (compose.open) {
                     // касание терминала под панелью не должно ни печатать, ни прокручивать
                     Box(Modifier.matchParentSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } })
+                    val reason = when {
+                        !inputOpen -> stringResource(R.string.compose_paused)
+                        compose.submitting -> stringResource(R.string.compose_sending_hide)
+                        compose.uncertain -> stringResource(R.string.compose_delivery_uncertain)
+                        else -> null
+                    }
                     ComposePanel(
                         compose, colors = composeColors, sends = composeSends,
-                        reason = if (live) null else stringResource(R.string.compose_paused),
-                        enabled = live && compose.text.isNotEmpty(),
+                        reason = reason,
+                        enabled = inputOpen && !compose.submitting && compose.text.isNotEmpty(),
                         travel = { room -> maxOf(0, room - panelHeight) },
                         modifier = Modifier.align(if (compose.atBottom) Alignment.BottomCenter else Alignment.TopCenter)
                             .padding(8.dp).onSizeChanged { panelHeight = it.height },
-                        onSubmit = { onCompose(compose.text, composeSends); compose.text = ""; compose.open = false },
+                        onDismiss = {
+                            compose.open = false
+                            onComposeDismiss()
+                        },
+                        onSubmit = {
+                            val sub = compose.beginPending()
+                            if (sub != null) {
+                                val text = compose.text
+                                onCompose(text, composeSends) { outcome ->
+                                    // Повторно не меняет ComposeDrafts, если поток записи уже зафиксировал эту попытку.
+                                    compose.settleInStore(sub, outcome)
+                                    val latest = compose.currentStoreDraft()
+                                    compose.syncFromStore(latest)
+                                    if (outcome == ComposeOutcome.WRITTEN && latest == null) {
+                                        compose.open = false
+                                    }
+                                }
+                            }
+                        },
                     )
                 }
             }
@@ -319,11 +371,73 @@ fun TerminalChrome(
  */
 class ComposeState(atBottom: Boolean = false, private val drafts: dev.agdroid.core.ComposeDrafts? = null,
                    private val pane: String = "", private val session: String = "") {
+    private val store = drafts ?: dev.agdroid.core.ComposeDrafts()
+    internal val storeKey: String = if (drafts != null) pane else ""
+    internal val storeFlow: kotlinx.coroutines.flow.StateFlow<Map<String, dev.agdroid.core.ComposeDrafts.Draft>>
+        get() = store.drafts
+
     var open by mutableStateOf(false)
-    private var typed by mutableStateOf(drafts?.text(pane).orEmpty())
+    private var typed by mutableStateOf(store.draft(storeKey)?.text.orEmpty())
+    var revision by mutableStateOf(store.draft(storeKey)?.revision ?: 0L)
+        private set
+    var delivery by mutableStateOf(store.draft(storeKey)?.delivery ?: dev.agdroid.core.ComposeDrafts.Delivery.IDLE)
+        private set
+    val submitting: Boolean get() = delivery == dev.agdroid.core.ComposeDrafts.Delivery.PENDING
+    val uncertain: Boolean get() = delivery == dev.agdroid.core.ComposeDrafts.Delivery.UNCERTAIN
+    internal class Submission(
+        val revision: Long,
+        val previousDelivery: dev.agdroid.core.ComposeDrafts.Delivery,
+    ) {
+        private val settled = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun claimSettle(): Boolean = settled.compareAndSet(false, true)
+    }
+
+    @Volatile private var activeSubmission: Submission? = null
+
+    internal fun currentStoreDraft(): dev.agdroid.core.ComposeDrafts.Draft? = store.draft(storeKey)
+
+    internal fun syncFromStore(draft: dev.agdroid.core.ComposeDrafts.Draft?) {
+        if (draft == null) {
+            typed = ""
+            revision = 0L
+            delivery = dev.agdroid.core.ComposeDrafts.Delivery.IDLE
+        } else {
+            typed = draft.text
+            revision = draft.revision
+            delivery = draft.delivery
+        }
+    }
+
+    internal fun beginPending(): Submission? {
+        val claimed = store.beginPending(storeKey) ?: return null
+        syncFromStore(store.draft(storeKey))
+        return Submission(claimed.first, claimed.second).also { activeSubmission = it }
+    }
+
+    internal fun activePending(): Submission? = activeSubmission
+
+    /** Атомарно и ровно один раз фиксирует итог [submission] в общем [ComposeDrafts] (безопасно после dispose). */
+    internal fun settleInStore(submission: Submission, outcome: ComposeOutcome): Boolean {
+        if (!submission.claimSettle()) return false
+        return when (outcome) {
+            ComposeOutcome.WRITTEN -> store.dropIfRevision(storeKey, submission.revision)
+            ComposeOutcome.DISCARDED -> store.setDeliveryIf(storeKey, submission.revision, submission.previousDelivery)
+            ComposeOutcome.FAILED -> store.setDeliveryIf(storeKey, submission.revision, dev.agdroid.core.ComposeDrafts.Delivery.UNCERTAIN)
+        }
+    }
+
     var text: String
         get() = typed
-        set(value) { typed = value; drafts?.keep(pane, session, value) }
+        set(value) {
+            // Движение каретки/выделения не меняет текст: не создаём новую ревизию и не сбрасываем Delivery.
+            if (typed == value) return
+            // Во время отправки правки заблокированы, чтобы не потерять предупреждение о доставке.
+            if (submitting) return
+            typed = value
+            val updated = store.keep(storeKey, session, value)
+            revision = updated?.revision ?: 0L
+            delivery = updated?.delivery ?: dev.agdroid.core.ComposeDrafts.Delivery.IDLE
+        }
     var atBottom by mutableStateOf(atBottom)
 }
 
@@ -355,6 +469,7 @@ private fun ComposePanel(
     enabled: Boolean,
     travel: (room: Int) -> Int,
     modifier: Modifier,
+    onDismiss: () -> Unit,
     onSubmit: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -377,9 +492,21 @@ private fun ComposePanel(
                 val style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace, color = fg)
                 // вернувшийся черновик дописывают: каретка в конце, а не в начале
                 var value by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(state.text, androidx.compose.ui.text.TextRange(state.text.length))) }
+                // синхронизация с общим хранилищем (например, пересозданный экран после фонового завершения доставки)
+                LaunchedEffect(state.text, state.revision) {
+                    if (value.text != state.text) {
+                        value = androidx.compose.ui.text.input.TextFieldValue(state.text, androidx.compose.ui.text.TextRange(state.text.length))
+                    }
+                }
                 androidx.compose.foundation.text.BasicTextField(
                     // клавиатура может дописать подчёркнутое слово уже после «Отправить»: оно не должно вернуться черновиком
-                    value, { if (state.open) { value = it; state.text = it.text } },
+                    value, {
+                        if (state.open && !state.submitting) {
+                            value = it
+                            if (it.text != state.text) state.text = it.text
+                        }
+                    },
+                    readOnly = state.submitting,
                     textStyle = style,
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(fg),
                     // как клавиатура терминала: ни автозамены, ни заглавной буквы — shell прочитает ровно набранное
@@ -400,17 +527,24 @@ private fun ComposePanel(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val buttons = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = fg, disabledContentColor = fg.copy(alpha = 0.38f))
                     var asking by remember { mutableStateOf(false) }
+                    LaunchedEffect(state.submitting) { if (state.submitting) asking = false }
                     // с текстом «Отмена» спрашивает: стереть набранное одним касанием легко по ошибке (iOS #1332)
-                    if (asking) androidx.compose.material3.AlertDialog(
+                    if (asking && !state.submitting) androidx.compose.material3.AlertDialog(
                         onDismissRequest = { asking = false },
                         title = { Text(stringResource(R.string.draft_keep_title)) },
-                        dismissButton = { TextButton(onClick = { asking = false; state.text = ""; state.open = false },
+                        dismissButton = { TextButton(onClick = { asking = false; state.text = ""; onDismiss() },
                             modifier = Modifier.testTag("draft-delete")) { Text(stringResource(R.string.draft_delete)) } },
-                        confirmButton = { TextButton(onClick = { asking = false; state.open = false },
+                        confirmButton = { TextButton(onClick = { asking = false; onDismiss() },
                             modifier = Modifier.testTag("draft-keep")) { Text(stringResource(R.string.draft_keep)) } },
                     )
-                    TextButton(onClick = { if (state.text.isEmpty()) state.open = false else asking = true }, colors = buttons,
-                        modifier = Modifier.testTag("compose-cancel")) { Text(stringResource(R.string.cancel), fontFamily = FontFamily.Monospace) }
+                    if (state.submitting) {
+                        TextButton(onClick = onDismiss, colors = buttons, modifier = Modifier.testTag("compose-hide")) {
+                            Text(stringResource(R.string.compose_hide), fontFamily = FontFamily.Monospace)
+                        }
+                    } else {
+                        TextButton(onClick = { if (state.text.isEmpty()) onDismiss() else asking = true }, colors = buttons,
+                            modifier = Modifier.testTag("compose-cancel")) { Text(stringResource(R.string.cancel), fontFamily = FontFamily.Monospace) }
+                    }
                     // ручка заполняет промежуток между кнопками: перетаскивание не нажмёт ни одну из них
                     val label = stringResource(if (state.atBottom) R.string.compose_move_up else R.string.compose_move_down)
                     Box(Modifier.weight(1f).height(40.dp)
@@ -558,10 +692,13 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
                    /** Где хранить «Текст» этой панели: черновики хоста, имя панели и сессии. */
                    drafts: dev.agdroid.core.ComposeDrafts? = null, draftPane: String? = null, draftSession: String? = null,
                    /** Открыть оригинал картинки с мака по пути; ответ — открылся ли (иначе показываем превью). */
-                   openOriginal: ((String, (Boolean) -> Unit) -> Unit)? = null) {
+                   openOriginal: ((String, (Boolean) -> Unit) -> Unit)? = null,
+                   /** Дополнительный признак перекрытия терминала (страница/вопрос) для тестов. */
+                   coveredOverlay: Boolean = false) {
     val original = androidx.compose.runtime.rememberUpdatedState(openOriginal)
     val context = LocalContext.current
     val phase by controller.state.collectAsState()
+    val presenceOk by controller.presence.collectAsState()
     var ctrl by remember { mutableStateOf(false) }
     val holder = remember { arrayOfNulls<TerminalView>(1) }
     val hold = remember(controller) { ReplayHold { holder[0] } }
@@ -625,8 +762,18 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
     }
     DisposableEffect(Unit) { onDispose { TerminalLook.background = null } }
 
-    // страница поверх терминала: клавиатура не должна печатать в скрытую под ней строку
-    val covered = stream?.pages?.shown?.collectAsState()?.value?.isNotEmpty() == true
+    // видимая (не скрытая) страница или вопрос поверх терминала: клавиатура, открытие «Текста» и Return уступают
+    val visiblePages = stream?.pages?.shown?.collectAsState()?.value?.any { !it.state.hidden } == true
+    val covered = coveredOverlay || visiblePages || askShown
+    val inputOpen = phase == PaneController.Phase.Live && presenceOk && !covered
+    val coveredOverlayNow = androidx.compose.runtime.rememberUpdatedState(coveredOverlay)
+    // Один согласованный снимок `(covered, epoch)` без задержки рекомпозиции, включая проверки на потоке записи перед I/O.
+    fun liveCoverage(): dev.agdroid.ssh.PresentStream.Coverage {
+        val snap = stream?.coverage() ?: dev.agdroid.ssh.PresentStream.Coverage(false, 0L)
+        return if (coveredOverlayNow.value) snap.copy(covered = true) else snap
+    }
+    fun isCoveredLive(): Boolean = liveCoverage().covered
+
     LaunchedEffect(covered) {
         val view = holder[0] ?: return@LaunchedEffect
         if (covered && view.hasFocus()) {
@@ -638,15 +785,73 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
     val compose = remember(controller) { ComposeState(atBottom = ComposePrefs.atBottom(context), drafts, draftPane.orEmpty(), draftSession.orEmpty()) }
     val bars = remember(controller) { PageBars() }
     val scope = rememberCoroutineScope()
-    val sender = remember(session) {
-        dev.agdroid.core.ComposeSend(
-            paste = { session.emulator?.paste(it) }, // с bracketed paste, если программа его включила
-            enter = { session.write("\r".toByteArray(), 0, 1) },
+    val returnGen = remember(controller) { java.util.concurrent.atomic.AtomicLong(0L) }
+    data class SendToken(val input: PaneController.InputToken, val returnGen: Long, val coverEpoch: Long)
+
+    fun enqueueDraft(text: String, onSettled: (SendToken?, ComposeOutcome) -> Unit): Boolean {
+        val gen = returnGen.get()
+        val snap = liveCoverage()
+        if (snap.covered) return false
+        val formatted = session.emulator?.formatPaste(text)
+        if (formatted.isNullOrEmpty()) return false
+        val sub = compose.activePending()
+        return controller.writeUser(
+            formatted.toByteArray(Charsets.UTF_8),
+            beforeWrite = { !isCoveredLive() },
+        ) { outcome ->
+            val composeOutcome = when (outcome) {
+                is PaneController.WriteOutcome.Written -> ComposeOutcome.WRITTEN
+                PaneController.WriteOutcome.Discarded -> ComposeOutcome.DISCARDED
+                PaneController.WriteOutcome.Failed -> ComposeOutcome.FAILED
+            }
+            // Фиксируем итог в общем ComposeDrafts ровно один раз прямо на потоке записи: работает даже после dispose.
+            if (sub != null) compose.settleInStore(sub, composeOutcome)
+            scope.launch {
+                val token = (outcome as? PaneController.WriteOutcome.Written)?.token
+                if (token != null) hold.release()
+                val now = liveCoverage()
+                val sendToken = if (
+                    token != null &&
+                    returnGen.get() == gen &&
+                    !now.covered &&
+                    now.epoch == snap.epoch
+                ) SendToken(token, gen, snap.epoch) else null
+                onSettled(sendToken, composeOutcome)
+            }
+        } != null
+    }
+    val sender = remember(session, controller) {
+        dev.agdroid.core.ComposeSend<SendToken, ComposeOutcome>(
+            paste = ::enqueueDraft, // с bracketed paste одним куском; Return ставится только после write+flush
+            enter = { sendToken ->
+                // Один согласованный снимок `(covered, epoch)` перепроверяется при постановке и на dequeue перед I/O.
+                controller.writeUser(
+                    "\r".toByteArray(),
+                    expected = sendToken.input,
+                    beforeWrite = {
+                        val now = liveCoverage()
+                        returnGen.get() == sendToken.returnGen &&
+                            !now.covered &&
+                            now.epoch == sendToken.coverEpoch
+                    },
+                )
+            },
             later = { ms, action -> val job = scope.launch { delay(ms); action() }; { job.cancel() } },
         )
     }
-    // Enter после вставки уходит, только пока панель всё ещё ведёт телефон
-    LaunchedEffect(phase) { if (phase != PaneController.Phase.Live) sender.drop() }
+    fun cancelFollowUpReturn() {
+        returnGen.incrementAndGet()
+        sender.cancelReturn()
+    }
+    // Enter после вставки уходит, только пока панель ведёт телефон, аренда подтверждена и терминал не перекрыт
+    LaunchedEffect(phase, presenceOk) { if (phase != PaneController.Phase.Live || !presenceOk) { returnGen.incrementAndGet(); sender.drop() } }
+    LaunchedEffect(covered) { if (covered) cancelFollowUpReturn() }
+    LaunchedEffect(stream) {
+        if (stream != null) {
+            launch { stream.pages.shown.collect { pages -> if (pages.any { !it.state.hidden }) cancelFollowUpReturn() } }
+            launch { stream.ask.collect { ask -> if (ask != null) cancelFollowUpReturn() } }
+        }
+    }
     // курсор терминала прячется, пока каретка — в «Тексте» (iOS #1295)
     LaunchedEffect(compose.open) { holder[0]?.setCursorHidden(compose.open) }
     // схему Termux эффект выше обновит позже этой композиции: цвета мака берём из его темы напрямую
@@ -658,7 +863,8 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
 
     TerminalChrome(
         title = title, phase = phase, ctrl = ctrl, subtitle = subtitle, side = side, onBack = onBack, agentStatus = agentStatus,
-        compose = compose, composeSends = ComposePrefs.sends(context), covered = covered, opening = hold.opening, expandOverlay = covered && bars.hidden,
+        compose = compose, composeSends = ComposePrefs.sends(context), covered = covered, isCoveredNow = ::isCoveredLive, opening = hold.opening, expandOverlay = visiblePages && bars.hidden,
+        inputOpen = inputOpen,
         composeColors = ComposeColors(Color(background), Color(foreground)),
         overlay = {
             if (stream != null) {
@@ -679,7 +885,11 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
             if (shown) imm.hideSoftInputFromWindow(view.windowToken, 0) else { view.requestFocus(); imm.showSoftInput(view, 0) }
         },
         onCtrl = { ctrl = !ctrl },
-        onCompose = { text, send -> hold.release(); if (send) sender.send(text) else session.emulator?.paste(text) },
+        onCompose = { text, send, done ->
+            val accepted = if (send) sender.send(text, done) else enqueueDraft(text) { _, outcome -> done(outcome) }
+            if (!accepted) done(ComposeOutcome.DISCARDED)
+        },
+        onComposeDismiss = { cancelFollowUpReturn() },
         onKey = { key ->
             hold.release()
             val view = holder[0]

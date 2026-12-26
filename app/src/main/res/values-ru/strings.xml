@@ -162,6 +162,9 @@
     <string name="compose_hint">Наберите или надиктуйте</string>
     <string name="compose_insert">Вставить</string>
     <string name="compose_paused">Печать на этой панели приостановлена.</string>
+    <string name="compose_delivery_uncertain">Не удалось подтвердить доставку — текст сохранён. Проверьте терминал перед повторной отправкой.</string>
+    <string name="compose_hide">Скрыть</string>
+    <string name="compose_sending_hide">Отправляется… «Скрыть» закроет панель без дополнительного Enter; вставка ещё может дойти.</string>
     <string name="compose_move_down">Перенести панель текста вниз</string>
     <string name="compose_move_up">Перенести панель текста вверх</string>
     <string name="compose_sends">«Отправить» нажимает Enter</string>

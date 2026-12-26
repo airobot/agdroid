@@ -48,7 +48,7 @@ class TerminalChromeTest {
         rule.setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 TerminalChrome("agdroid-test", phase, ctrl, onTakeBack = { takes++ }, onKey = { keys += it }, onCtrl = { ctrlTaps++ },
-                    onCompose = { t, send -> composed += t to send }) { Box(it.testTag("term")) }
+                    onCompose = { t, send, done -> composed += t to send; done(ComposeOutcome.WRITTEN) }) { Box(it.testTag("term")) }
             }
         }
     }
@@ -106,7 +106,7 @@ class TerminalChromeTest {
         rule.setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 TerminalChrome("agdroid-test", PaneController.Phase.Live, false, onTakeBack = {}, onKey = { keys += it }, onCtrl = {},
-                    onCompose = { t, send -> composed += t to send }, composeSends = sends) { Box(it.testTag("term")) }
+                    onCompose = { t, send, done -> composed += t to send; done(ComposeOutcome.WRITTEN) }, composeSends = sends) { Box(it.testTag("term")) }
             }
         }
         rule.onNodeWithContentDescription("Текст").performClick()
@@ -133,7 +133,7 @@ class TerminalChromeTest {
             back = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
             MaterialTheme(colorScheme = darkColorScheme()) {
                 TerminalChrome("agdroid-test", phase, false, onTakeBack = {}, onKey = { keys += it }, onCtrl = {},
-                    onCompose = { t, send -> composed += t to send }, compose = compose, covered = covered) { Box(it.testTag("term")) }
+                    onCompose = { t, send, done -> composed += t to send; done(ComposeOutcome.WRITTEN) }, compose = compose, covered = covered) { Box(it.testTag("term")) }
             }
         }
         rule.onNodeWithContentDescription("Текст").performClick()
@@ -164,7 +164,7 @@ class TerminalChromeTest {
                 androidx.compose.runtime.key(screen) {
                     val compose = androidx.compose.runtime.remember { ComposeState(drafts = drafts, pane = "P", session = "S") }
                     TerminalChrome("agdroid-test", PaneController.Phase.Live, false, onTakeBack = {}, onKey = { keys += it }, onCtrl = {},
-                        onCompose = { t, send -> composed += t to send }, compose = compose) { Box(it.testTag("term")) }
+                        onCompose = { t, send, done -> composed += t to send; done(ComposeOutcome.WRITTEN) }, compose = compose) { Box(it.testTag("term")) }
                 }
             }
         }
@@ -218,7 +218,7 @@ class TerminalChromeTest {
         rule.setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 TerminalChrome("agdroid-test", PaneController.Phase.Live, false, onTakeBack = {}, onKey = { keys += it }, onCtrl = {},
-                    onCompose = { t, send -> composed += t to send }, compose = compose) { Box(it.testTag("term")) }
+                    onCompose = { t, send, done -> composed += t to send; done(ComposeOutcome.WRITTEN) }, compose = compose) { Box(it.testTag("term")) }
             }
         }
         rule.onNodeWithContentDescription("Текст").performClick()
