@@ -433,7 +433,7 @@ H→ page.request {page:P, token:T, source, offer:N}
    P: не может → P→ page.rejected {page:P, reason, offer:N}          (конец)
    P: может    → показать, P→ page.state {page:P, load:"loading", appliedSeq:0, offer:N}
                  если source.usesChannel: exec page-serve T  (≤30 с от request, иначе мак закроет страницу)
-                 если forwarded: слушатель на 127.0.0.1:<порт>, URL с этим портом
+                 если forwarded: слушатель на 127.0.0.1 и/или ::1:<порт> по хосту страницы, URL с этим портом
                  загрузка → P→ page.state {load:"loaded"|"failed", title, address, …}
 H→ page.command {page:P, seq:K, action} → применить → P→ page.state {appliedSeq:K}   (текстовые → page.result)
 закрытие:
