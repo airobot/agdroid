@@ -18,6 +18,8 @@ import kotlinx.serialization.json.put
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
+import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -30,8 +32,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -56,6 +60,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -79,12 +85,14 @@ import dev.agdroid.core.PresentationPage
 import dev.agdroid.ssh.PageLink
 import dev.agdroid.ssh.PageServeClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
 import androidx.compose.foundation.layout.aspectRatio
 import java.io.ByteArrayInputStream
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Цвета страницы из темы приложения (04 §5.1). */
 data class PageColors(val background: String, val foreground: String, val dark: Boolean) {
@@ -209,12 +217,22 @@ private fun Message(text: String, action: String, onAction: () -> Unit) =
         Button(onClick = onAction, Modifier.padding(top = 16.dp)) { Text(action) }
     }
 
+@Composable
+internal fun PageErrorOverlay(error: String, actionLabel: String = stringResource(R.string.page_reload), onAction: () -> Unit) =
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp).testTag("page-error"),
+        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(stringResource(R.string.page_load_failed), style = MaterialTheme.typography.titleMedium)
+        Text(error, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(16.dp))
+        Button(onClick = onAction, Modifier.testTag("page-retry")) { Text(actionLabel) }
+    }
+
 /** Что WebView сообщает о загрузке: маку уходит в `page.state` страницы панели. */
 data class WebLoad(val load: String, val title: String? = null, val error: String? = null, val canGoBack: Boolean = false, val canGoForward: Boolean = false)
 
 /** Управление WebView снаружи (команды мака для страницы панели). */
 class PageControl {
-    internal var web: WebView? = null
+    @Volatile internal var web: WebView? = null
     internal var reloadOriginal: (() -> Unit)? = null
     fun back() = web?.goBack()
     fun forward() = web?.goForward()
@@ -279,17 +297,31 @@ fun PageWeb(
 ) {
     if (page.source is PageSource.Pdf) return PdfPages(page.source.path, fetch, modifier, onLoad)
     if (page.source is PageSource.Text) {
-        val t = remember(page.page) { TextController(log = false, follow = false, path = page.source.path) }
+        val t = remember(page.page, page.source) { TextController(log = false, follow = false, path = page.source.path) }
         return TextPageView(page, fetch, null, t, modifier, onLoad = onLoad)
     }
     val ctx = LocalContext.current
     val colors = pageColors()
-    var web by remember { mutableStateOf<WebView?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var outside by remember { mutableStateOf<Uri?>(null) }
-    var canBack by remember { mutableStateOf(false) }
-    var canForward by remember { mutableStateOf(false) }
+    // токен меняется при переподключении канала и в ключ не входит: WebView переживает обрыв связи,
+    // но замена страницы или её политики безопасности создаёт свежий WebView и состояние восстановления
+    val webKey = listOf(page.page, page.source, page.javascript, page.persistent, page.browse, page.markdownLinks, bridge != null, ownSession != null, refusesText)
+    var web by remember(webKey) { mutableStateOf<WebView?>(null) }
+    var loading by remember(webKey) { mutableStateOf(true) }
+    var error by remember(webKey) { mutableStateOf<String?>(null) }
+    var outside by remember(webKey) { mutableStateOf<Uri?>(null) }
+    var canBack by remember(webKey) { mutableStateOf(false) }
+    var canForward by remember(webKey) { mutableStateOf(false) }
+    var rendererGone by remember(webKey) { mutableStateOf(false) }
+    var renderGeneration by remember(webKey) { mutableIntStateOf(0) }
+    val currentOnLoad = rememberUpdatedState(onLoad)
+    val currentOnRefused = rememberUpdatedState(onRefused)
+    val currentOnClose = rememberUpdatedState(onClose)
+    val currentBarsHidden = rememberUpdatedState(barsHidden)
+    val currentTakesBack = rememberUpdatedState(takesBack)
+    // профиль очищается только при закрытии или замене страницы, а не при пересоздании WebView после падения рендерера
+    DisposableEffect(page.page, page.persistent) {
+        onDispose { if (!page.persistent && !stillOpen()) PageProfiles.drop(page.page) }
+    }
     // включён только пока есть куда листать: иначе predictive back показал бы уход со страницы, а не случилось бы ничего
     androidx.activity.compose.BackHandler(enabled = takesBack && canBack) { web?.goBack() }
     val origin = PageOrigin.host(page.page)
@@ -299,8 +331,8 @@ fun PageWeb(
     val links = page.markdownLinks?.takeIf { page.source is PageSource.Markdown }
     val styled = colors.css(styled = true)
     val bridged = bridge != null && PageBridge.bridged(page.source) && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
-    val nonce = remember(page.page) { java.util.UUID.randomUUID().toString().replace("-", "") }
-    val bridgeScript = remember(page.page) { PageBridge.script(page.javascript) + if (refusesText) dev.agdroid.core.Panels.TEXT_GUARD else "" }
+    val nonce = remember(webKey) { java.util.UUID.randomUUID().toString().replace("-", "") }
+    val bridgeScript = remember(webKey) { PageBridge.script(page.javascript) + if (refusesText) dev.agdroid.core.Panels.TEXT_GUARD else "" }
     val noScript = bridged && !page.javascript
     /** Документ по ссылке markdown-страницы: только `.md` внутри `root`, собранный как первый; всё прочее — 404. */
     fun linkedMarkdown(path: String, mainFrame: Boolean): WebResourceResponse {
@@ -324,7 +356,9 @@ fun PageWeb(
     val bars = rememberUpdatedState(onBars)
     Column(modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth().background(Color(android.graphics.Color.parseColor(colors.background)))) {
-            AndroidView(modifier = Modifier.fillMaxSize().testTag("page-web"), factory = { c ->
+            if (!rendererGone) key(webKey, renderGeneration) {
+                val alive = remember { AtomicBoolean(true) }
+                AndroidView(modifier = Modifier.fillMaxSize().testTag("page-web"), factory = { c ->
                 WebView(c).apply {
                     PageProfiles.attach(this, page.page, page.persistent)
                     val scroll = dev.agdroid.core.ScrollBars((24 * c.resources.displayMetrics.density).toInt())
@@ -374,6 +408,7 @@ fun PageWeb(
                     }
                     webViewClient = object : WebViewClient() {
                         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                            if (!alive.get()) return null
                             if (document) return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
                             if (request.url.host != origin) return null
                             val path = request.url.path ?: return null
@@ -394,6 +429,7 @@ fun PageWeb(
                         }
 
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                            if (!alive.get()) return true
                             val u = request.url
                             if (u.host == origin && links != null) {
                                 // чужая или не-.md ссылка под своим хостом: не переходим вовсе
@@ -409,40 +445,68 @@ fun PageWeb(
                         }
 
                         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                            if (!alive.get() || view !== web) return
                             loading = true; error = null
-                            onLoad(WebLoad("loading", canGoBack = view.canGoBack(), canGoForward = view.canGoForward()), address(url))
+                            currentOnLoad.value(WebLoad("loading", canGoBack = view.canGoBack(), canGoForward = view.canGoForward()), address(url))
                         }
                         // и pushState одностраничного приложения: страница со списком и карточкой не перезагружается
                         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+                            if (!alive.get() || view !== web) return
                             canBack = view.canGoBack(); canForward = view.canGoForward()
                         }
                         override fun onPageFinished(view: WebView, url: String?) {
+                            if (!alive.get() || view !== web) return
                             loading = false; canBack = view.canGoBack(); canForward = view.canGoForward()
                             // у документа из loadData WebView подставляет в заголовок адрес («about:blank»): это не заголовок
                             // без <title> WebView отдаёт адрес (у своего хоста — без схемы): это не заголовок.
                             // Markdown со ссылками называем текущим файлом, как строку в полосе.
                             val title = view.title?.takeIf { it.isNotBlank() && it != "about:blank" && it != url && !it.startsWith("https://$origin") && !it.startsWith(origin) }
                                 ?: if (links != null) address(url)?.substringAfterLast('/') else null
-                            if (error == null) onLoad(WebLoad("loaded", title, canGoBack = canBack, canGoForward = canForward), address(url))
+                            if (error == null) currentOnLoad.value(WebLoad("loaded", title, canGoBack = canBack, canGoForward = canForward), address(url))
                         }
                         override fun onReceivedError(view: WebView, request: WebResourceRequest, e: WebResourceError) {
+                            if (!alive.get() || view !== web) return
                             if (request.isForMainFrame) {
                                 error = e.description?.toString(); loading = false
-                                onLoad(WebLoad("failed", error = error, canGoBack = view.canGoBack(), canGoForward = view.canGoForward()), address(request.url.toString()))
+                                currentOnLoad.value(WebLoad("failed", error = error, canGoBack = view.canGoBack(), canGoForward = view.canGoForward()), address(request.url.toString()))
                             }
                         }
                         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, r: WebResourceResponse) {
+                            if (!alive.get() || view !== web) return
                             if (request.isForMainFrame && request.url.host == origin) {
                                 error = "${r.statusCode} ${r.reasonPhrase}"; loading = false
-                                onLoad(WebLoad("failed", error = error), address(request.url.toString()))
+                                currentOnLoad.value(WebLoad("failed", error = error), address(request.url.toString()))
                             }
+                        }
+                        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                            if (!alive.compareAndSet(true, false)) return true
+                            if (web === view) web = null
+                            if (control.web === view) control.web = null
+                            (view.parent as? ViewGroup)?.removeView(view)
+                            runCatching { view.destroy() }
+                            rendererGone = true
+                            loading = false
+                            canBack = false
+                            canForward = false
+                            outside = null
+                            if (told || currentBarsHidden.value) {
+                                told = false
+                                if (currentTakesBack.value) bars.value?.invoke(false)
+                            }
+                            val msg = ctx.getString(R.string.page_renderer_gone)
+                            error = msg
+                            currentOnLoad.value(WebLoad("failed", error = msg), null)
+                            return true
                         }
                     }
                     if (bridged) WebViewCompat.addWebMessageListener(this, PageBridge.LISTENER, setOf("https://$origin")) { view, message, _, mainFrame, reply ->
+                        if (!alive.get() || view !== web) return@addWebMessageListener
                         val o = runCatching { Json.parseToJsonElement(message.data ?: "").jsonObject }.getOrNull() ?: return@addWebMessageListener
                         val id = (o["id"] as? JsonPrimitive)?.intOrNull ?: return@addWebMessageListener
                         // не view.post: у WebView вне окна (страница скрыта) он ждал бы, пока её покажут
-                        fun answer(result: JsonElement?, error: String?) = android.os.Handler(android.os.Looper.getMainLooper()).post { reply.postMessage(PageBridge.answer(id, result, error)) }
+                        fun answer(result: JsonElement?, error: String?) = android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            if (alive.get() && view === web) runCatching { reply.postMessage(PageBridge.answer(id, result, error)) }
+                        }
                         val body = o["body"] as? JsonObject
                         when {
                             !mainFrame -> answer(null, "requests from frames are refused")
@@ -456,7 +520,11 @@ fun PageWeb(
                                 val (result, error) = try { PageBridge.reply(bridge!!(body.toString())) }
                                     catch (e: PageServeClient.Failed) {
                                         val why = e.message ?: "request failed"
-                                        onRefused?.let { tell -> android.os.Handler(android.os.Looper.getMainLooper()).post { tell(why) } }
+                                        currentOnRefused.value?.let {
+                                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                                if (alive.get() && view === web) currentOnRefused.value?.invoke(why)
+                                            }
+                                        }
                                         null to why
                                     }
                                     catch (e: Exception) { null to (e.message ?: "request failed") }
@@ -465,19 +533,22 @@ fun PageWeb(
                         }
                     }
                     if (onClose != null) webChromeClient = object : android.webkit.WebChromeClient() {
-                        override fun onCloseWindow(window: WebView?) { onClose() }
+                        override fun onCloseWindow(window: WebView?) { if (alive.get() && window === web) currentOnClose.value?.invoke() }
                     }
                     web = this
                     control.web = this
                 }
-            }, onRelease = { it.destroy(); if (!page.persistent && !stillOpen()) PageProfiles.drop(page.page) })
-            if (error != null) {
-                Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp).testTag("page-error"),
-                    verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(stringResource(R.string.page_load_failed), style = MaterialTheme.typography.titleMedium)
-                    Text(error.orEmpty(), Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button(onClick = { error = null; control.reloadOriginal() }, Modifier.padding(top = 16.dp)) { Text(stringResource(R.string.page_reload)) }
+            }, onRelease = {
+                if (web === it) web = null
+                if (control.web === it) control.web = null
+                if (alive.compareAndSet(true, false)) {
+                    (it.parent as? ViewGroup)?.removeView(it)
+                    runCatching { it.destroy() }
                 }
+            })
+            }
+            if (error != null) {
+                PageErrorOverlay(error.orEmpty()) { error = null; control.reloadOriginal() }
             } else if (loading) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center).testTag("page-loading"))
             }
@@ -486,17 +557,26 @@ fun PageWeb(
             BottomAppBar(Modifier.testTag("page-nav")) {
                 IconButton(onClick = { web?.goBack() }, enabled = canBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.page_back)) }
                 IconButton(onClick = { web?.goForward() }, enabled = canForward) { Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.page_forward)) }
-                IconButton(onClick = { web?.reload() }) { Icon(Icons.Filled.Refresh, stringResource(R.string.page_reload)) }
+                IconButton(onClick = { control.reload() }) { Icon(Icons.Filled.Refresh, stringResource(R.string.page_reload)) }
             }
         }
     }
 
     // Загрузка: заново только при смене страницы или темы. WebView — только из главного потока:
     // после IO корутина не обязана на него вернуться (E2E это поймал).
-    var generation by remember { mutableStateOf(0) }
-    control.reloadOriginal = { error = null; generation++ }
+    var generation by remember(webKey) { mutableIntStateOf(0) }
+    control.reloadOriginal = {
+        error = null
+        if (rendererGone) {
+            loading = true
+            rendererGone = false
+            renderGeneration++
+        }
+        generation++
+    }
     LaunchedEffect(web, page.source, colors, generation) {
         val w = web ?: return@LaunchedEffect
+        val gen = generation
         val base = "https://$origin/"
         try {
             when (val s = page.source) {
@@ -538,8 +618,10 @@ fun PageWeb(
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e // экран ушёл или загрузка перезапущена: не ошибка страницы
         } catch (e: Exception) {
+            // запоздалая ошибка IO от прерванной загрузки не затирает уже восстановившийся WebView
+            if (!isActive || web !== w || generation != gen || rendererGone) return@LaunchedEffect
             error = e.message ?: e.toString(); loading = false
-            onLoad(WebLoad("failed", error = error), null)
+            currentOnLoad.value(WebLoad("failed", error = error), null)
         }
     }
 
