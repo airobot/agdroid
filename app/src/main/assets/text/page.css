@@ -1,0 +1,125 @@
+:root {
+  --fg: var(--agterm-foreground, CanvasText);
+  --bg: var(--agterm-background, Canvas);
+  --muted: color-mix(in srgb, var(--fg) 55%, transparent);
+  --rule: color-mix(in srgb, var(--fg) 13%, transparent);
+  --mono: ui-monospace, "JetBrains Mono", Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html { background-color: var(--bg); color: var(--fg); }
+body { margin: 0; padding: 0; background: transparent; color: var(--fg); }
+
+#agterm-page {
+  display: flex;
+  position: relative;
+  min-width: max-content;
+  margin: 0;
+  padding: 0;
+}
+body.agterm-wrapped #agterm-page { min-width: 0; width: 100%; }
+body.agterm-wrapped #agterm-pre { min-width: 0; }
+
+.agterm-gutter,
+#agterm-pre {
+  margin: 0;
+  padding: 10px 12px 24px;
+  font: 13px/20px var(--mono);
+  white-space: pre;
+  background: none;
+}
+.agterm-gutter {
+  flex: none;
+  text-align: right;
+  color: var(--muted);
+  border-right: 1px solid var(--rule);
+  user-select: none;
+  -webkit-user-select: none;
+  padding-left: 10px;
+  padding-right: 10px;
+  position: relative;
+  z-index: 1;
+}
+body.agterm-log .agterm-gutter { display: none; }
+
+#agterm-pre {
+  flex: 1;
+  overflow: visible;
+  position: relative;
+  z-index: 1;
+}
+#agterm-code {
+  display: block;
+  font: inherit;
+  color: inherit;
+}
+.agterm-line,
+.agterm-chunk {
+  display: block;
+  min-height: 20px;
+  white-space: pre;
+}
+/* Keeps a trailing empty line inside a chunk block from collapsing without adding searchable text. */
+.agterm-chunk.agterm-end-empty::after {
+  content: "";
+  display: inline-block;
+  width: 0;
+  height: 1px;
+  vertical-align: baseline;
+}
+body.agterm-wrapped .agterm-line,
+body.agterm-wrapped .agterm-chunk {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+body.agterm-table .agterm-line:first-child { font-weight: bold; }
+.agterm-header-track { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.agterm-header {
+  position: sticky;
+  top: 0;
+  display: flex;
+  max-height: 33vh;
+  overflow: hidden;
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+  background: var(--bg);
+  border-bottom: 1px solid var(--rule);
+}
+.agterm-header > .agterm-gutter,
+.agterm-header > pre {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.agterm-header > pre { font-weight: bold; }
+
+.agterm-band {
+  position: absolute; left: 0; right: 0; pointer-events: none; z-index: 0;
+  background: color-mix(in srgb, var(--agterm-color-11, #d9b45a) 22%, transparent);
+}
+
+.agterm-added, .agterm-removed, .agterm-change {
+  position: absolute; left: 0; right: 0; pointer-events: none; z-index: 0;
+}
+.agterm-added { background: color-mix(in srgb, var(--agterm-color-2, #5fb36a) 16%, transparent); }
+.agterm-removed { background: color-mix(in srgb, var(--agterm-color-1, #c8463c) 16%, transparent); }
+.agterm-change {
+  background: color-mix(in srgb, var(--agterm-color-12, #6ca0dc) 6%, transparent);
+  box-shadow: inset 4px 0 0 var(--agterm-color-12, #6ca0dc);
+}
+.agterm-marker { font-size: 0; line-height: 0; }
+
+::highlight(agterm-match) { background-color: color-mix(in srgb, var(--agterm-color-11, #d9b45a) 35%, transparent); }
+::highlight(agterm-current) { background-color: var(--agterm-color-11, #d9b45a); color: var(--bg); }
+mark.agterm-m { background: color-mix(in srgb, var(--agterm-color-11, #d9b45a) 35%, transparent); color: inherit; border-radius: 2px; }
+mark.agterm-m.agterm-cur { background: var(--agterm-color-11, #d9b45a); color: var(--bg); }
+
+.hljs-keyword, .hljs-selector-tag, .hljs-doctag { color: var(--agterm-color-5, #b67ad8); }
+.hljs-string, .hljs-regexp, .hljs-addition, .hljs-symbol { color: var(--agterm-color-2, #5fb36a); }
+.hljs-number, .hljs-literal, .hljs-attr, .hljs-attribute, .hljs-property, .hljs-variable, .hljs-template-variable { color: var(--agterm-color-6, #3fb5c0); }
+.hljs-title, .hljs-section, .hljs-built_in { color: var(--agterm-color-4, #3d7fd9); }
+.hljs-type, .hljs-title.class_ { color: var(--agterm-color-11, #d9b45a); }
+.hljs-comment, .hljs-quote, .hljs-meta { color: var(--muted); font-style: italic; }
+.hljs-deletion { color: var(--agterm-color-1, #c8463c); }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 700; }

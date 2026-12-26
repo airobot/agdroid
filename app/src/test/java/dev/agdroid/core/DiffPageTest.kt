@@ -78,4 +78,13 @@ class DiffPageTest {
         assertEquals(true, seed.state(TextState(expand = false)).expand)
         assertEquals(null, seed.state(TextState()).expand)
     }
+
+    @Test fun diffLanguagesMapsPathsStripsEscapesAndDetectsHunks() {
+        val colored = "\u001B[1m--- a/app.kt\t2026-12-25\u001B[0m\n+++ \"b/sub/view.swift\"\n@@ -1 +1 @@\n-val a = 1\n+let a = 1\n"
+        val langs = DiffPage.languages(colored)
+        assertEquals("kotlin", langs["a/app.kt"])
+        assertEquals("swift", langs["\"b/sub/view.swift\""])
+        assertTrue(DiffPage.hasHunk(DiffPage.kinds(AnsiText.stripEscapes(colored).split('\n'))))
+        assertFalse(DiffPage.hasHunk(DiffPage.kinds(listOf(" file.kt | 2 +-", " 1 file changed"))))
+    }
 }

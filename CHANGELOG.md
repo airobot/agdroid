@@ -6,6 +6,16 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Added
+
+- Text and diff pages highlight syntax for supported languages up to 256 KiB (with per-file syntax in unified diffs), render ANSI terminal colors on text and log pages when escape sequences are present (unified diff hunks strip ANSI in favor of diff bands and syntax), and show line numbers on static pages aligned with wrapped lines and expanded records.
+- The diff file picker tracks the current file as you scroll and includes a filter field when a patch touches multiple files.
+
+### Fixed
+
+- Static text pages reject binary and invalid UTF-8 files instead of showing garbled characters.
+- Text pages follow app theme changes right away, preserve scroll position when expanding records, show when a log's first line is clipped, and keep log following, search anchors, and file stamps intact across pause, hide, and resume.
+
 ## [0.13.0] - 2026-12-25
 
 ### Changed
