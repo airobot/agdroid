@@ -6,6 +6,14 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Changed
+
+- PDF pages support pinch-to-zoom, double-tap zoom and panning while zoomed, hide the surrounding bars on scroll like other pages, and offer Retry when a PDF fails to load.
+
+### Fixed
+
+- Files fetched for pages stop transferring as soon as they pass the 64 MiB limit instead of buffering the whole file first, and PDF pages require a valid `%PDF-` header within that limit.
+
 ## [0.13.0] - 2026-12-25
 
 ### Changed

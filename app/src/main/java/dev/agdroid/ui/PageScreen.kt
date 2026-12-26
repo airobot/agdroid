@@ -78,13 +78,48 @@ import dev.agdroid.core.PageTheme
 import dev.agdroid.core.PresentationPage
 import dev.agdroid.ssh.PageLink
 import dev.agdroid.ssh.PageServeClient
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.withLock
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Velocity
+import dev.agdroid.core.PdfPage
 import java.io.ByteArrayInputStream
 import java.util.Base64
 import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** Цвета страницы из темы приложения (04 §5.1). */
 data class PageColors(val background: String, val foreground: String, val dark: Boolean) {
@@ -154,8 +189,8 @@ fun PageScreen(title: String, subtitle: String?, link: PageLink, onBack: () -> U
         is PageLink.Phase.Reconnecting -> p.page
         else -> null
     }
-    // прокрутили страницу вниз — панели уходят, вверх — возвращаются
-    var barsHidden by remember(page?.page) { mutableStateOf(false) }
+    // прокрутили страницу вниз — панели уходят, вверх — возвращаются; для удержанного PDF живёт по тому же пути
+    var barsHidden by remember((page?.source as? PageSource.Pdf) ?: page?.page) { mutableStateOf(false) }
     Scaffold(
         topBar = { if (!barsHidden || page == null) {
             TopAppBar(
@@ -277,7 +312,7 @@ fun PageWeb(
     /** Системное «назад» сначала листает историю страницы (iOS #1399); у страницы панели и скрытой — нет: список и терминал над ней. */
     takesBack: Boolean = true,
 ) {
-    if (page.source is PageSource.Pdf) return PdfPages(page.source.path, fetch, modifier, onLoad)
+    if (page.source is PageSource.Pdf) return PdfPages(page.source.path, "${page.page}:${page.token}", fetch, modifier, control, onLoad, onBars, barsHidden)
     if (page.source is PageSource.Text) {
         val t = remember(page.page) { TextController(log = false, follow = false, path = page.source.path) }
         return TextPageView(page, fetch, null, t, modifier, onLoad = onLoad)
@@ -551,66 +586,489 @@ fun PageWeb(
     }
 }
 
-/** Открытый PDF: рендерер не потокобезопасен и держит одну страницу — доступ под замком. */
-class PdfDoc(private val file: java.io.File) : AutoCloseable {
-    private val fd = android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
-    private val renderer = android.graphics.pdf.PdfRenderer(fd)
-    private val lock = kotlinx.coroutines.sync.Mutex()
-    val count get() = renderer.pageCount
+internal interface PdfBackend {
+    val count: Int
+    fun renderPage(index: Int, width: Int): android.graphics.Bitmap
+    fun close()
+}
 
-    /** Страница [i] шириной [width] пикселей, на белом листе. */
-    suspend fun render(i: Int, width: Int): android.graphics.Bitmap = lock.withLock {
-        withContext(Dispatchers.IO) {
-            renderer.openPage(i).use { p ->
-                val h = (p.height.toFloat() * width / p.width).toInt().coerceIn(1, 8192)
-                android.graphics.Bitmap.createBitmap(width, h, android.graphics.Bitmap.Config.ARGB_8888).also { b ->
-                    b.eraseColor(android.graphics.Color.WHITE)
-                    p.render(b, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                }
-            }
+private class AndroidPdfBackend(file: java.io.File) : PdfBackend {
+    private val fd: android.os.ParcelFileDescriptor
+    private val renderer: android.graphics.pdf.PdfRenderer
+    override val count: Int
+
+    init {
+        val openedFd = android.os.ParcelFileDescriptor.open(file, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+        try {
+            renderer = android.graphics.pdf.PdfRenderer(openedFd)
+            fd = openedFd
+            count = renderer.pageCount
+        } catch (t: Throwable) {
+            runCatching { openedFd.close() }
+            throw t
         }
     }
 
-    override fun close() { runCatching { renderer.close() }; runCatching { fd.close() }; file.delete() }
+    override fun renderPage(index: Int, width: Int): android.graphics.Bitmap =
+        renderer.openPage(index).use { p ->
+            val h = (p.height.toFloat() * width / p.width).toInt().coerceIn(1, 8192)
+            android.graphics.Bitmap.createBitmap(width, h, android.graphics.Bitmap.Config.ARGB_8888).also { b ->
+                b.eraseColor(android.graphics.Color.WHITE)
+                p.render(b, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            }
+        }
+
+    override fun close() {
+        runCatching { renderer.close() }
+        runCatching { fd.close() }
+    }
+}
+
+/** Открытый PDF: рендерер не потокобезопасен и держит одну страницу — рендер и закрытие сериализованы под замком в IO. */
+class PdfDoc internal constructor(
+    private val file: java.io.File,
+    private val backend: PdfBackend,
+) : AutoCloseable {
+    constructor(file: java.io.File) : this(file, AndroidPdfBackend(file))
+
+    private val lock = kotlinx.coroutines.sync.Mutex()
+    @Volatile private var closed = false
+    private var resourcesClosed = false
+    val count: Int = backend.count
+
+    /** Страница [i] шириной [width] пикселей, на белом листе. */
+    suspend fun render(i: Int, width: Int): android.graphics.Bitmap {
+        if (closed) throw kotlinx.coroutines.CancellationException("PDF document closed")
+        return lock.withLock {
+            if (closed) throw kotlinx.coroutines.CancellationException("PDF document closed")
+            withContext(Dispatchers.IO) { backend.renderPage(i, width) }
+        }
+    }
+
+    suspend fun closeAsync() {
+        closed = true
+        withContext(NonCancellable + Dispatchers.IO) {
+            lock.withLock { closeResources() }
+        }
+    }
+
+    fun closeInBackground() {
+        closed = true
+        CoroutineScope(Dispatchers.IO).launch {
+            lock.withLock { closeResources() }
+        }
+    }
+
+    override fun close() {
+        closed = true
+        runBlocking(Dispatchers.IO) {
+            lock.withLock { closeResources() }
+        }
+    }
+
+    private fun closeResources() {
+        if (resourcesClosed) return
+        resourcesClosed = true
+        runCatching { backend.close() }
+        file.delete()
+    }
+}
+
+private fun pdfErrorMessage(ctx: android.content.Context, error: Throwable): String = when (error) {
+    is PdfPage.Invalid -> when (error.reason) {
+        PdfPage.Check.TooLarge -> ctx.getString(R.string.pdf_too_large, PdfPage.MAX_BYTES / (1024 * 1024))
+        PdfPage.Check.NotPdf, PdfPage.Check.Ok -> ctx.getString(R.string.pdf_not_a_pdf)
+    }
+    is PageServeClient.Failed -> when (error.code) {
+        PageServeClient.FailureCode.TOO_LARGE -> ctx.getString(R.string.pdf_too_large, PdfPage.MAX_BYTES / (1024 * 1024))
+        PageServeClient.FailureCode.TIMEOUT -> ctx.getString(R.string.mac_no_answer)
+        PageServeClient.FailureCode.CHANNEL_CLOSED -> ctx.getString(R.string.link_dropped)
+        PageServeClient.FailureCode.REMOTE -> error.message?.takeIf { it.isNotBlank() } ?: ctx.getString(R.string.pdf_unreadable)
+        PageServeClient.FailureCode.REQUEST_TOO_LARGE, PageServeClient.FailureCode.CANCELLED -> ctx.getString(R.string.pdf_unreadable)
+    }
+    else -> ctx.getString(R.string.pdf_unreadable)
 }
 
 /** PDF без WebView (он PDF не показывает): байты по каналу → PdfRenderer; страницы рисуются по мере прокрутки. */
 @Composable
-private fun PdfPages(path: String, fetch: (String) -> PageServeClient.Response, modifier: Modifier, onLoad: (WebLoad, String?) -> Unit) {
+internal fun PdfPages(
+    path: String,
+    rejoinKey: String,
+    fetch: (String) -> PageServeClient.Response,
+    modifier: Modifier,
+    control: PageControl,
+    onLoad: (WebLoad, String?) -> Unit,
+    onBars: ((Boolean) -> Unit)?,
+    barsHidden: Boolean = false,
+    openDoc: (java.io.File) -> PdfDoc = ::PdfDoc,
+) {
     val ctx = LocalContext.current
-    var doc by remember { mutableStateOf<PdfDoc?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    DisposableEffect(path) { onDispose { doc?.close(); doc = null } }
-    LaunchedEffect(path) {
-        onLoad(WebLoad("loading"), path)
-        try {
-            doc = withContext(Dispatchers.IO) {
-                val bytes = fetch(path).body
-                require(bytes.size >= 4 && String(bytes, 0, 4, Charsets.ISO_8859_1) == "%PDF") { "not a PDF" }
-                PdfDoc(java.io.File.createTempFile("page", ".pdf", ctx.cacheDir).apply { writeBytes(bytes) })
-            }
-            onLoad(WebLoad("loaded", path.substringAfterLast('/')), path)
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            error = e.message ?: e.toString()
-            onLoad(WebLoad("failed", error = error), path)
+    var doc by remember(path) { mutableStateOf<PdfDoc?>(null) }
+    var error by remember(path) { mutableStateOf<String?>(null) }
+    var loaded by remember(path) { mutableStateOf(false) }
+    var displayGeneration by remember(path) { mutableIntStateOf(0) }
+    val reloads = remember(path) { MutableStateFlow(0) }
+    val activeFetch = remember(path) { java.util.concurrent.atomic.AtomicReference<Job?>(null) }
+    val reload: () -> Unit = remember(path) {
+        {
+            val previous = activeFetch.getAndSet(null)
+            reloads.value = reloads.value + 1
+            previous?.cancel()
         }
     }
-    val width = ctx.resources.displayMetrics.widthPixels
+    control.web = null
+    control.reloadOriginal = reload
+    DisposableEffect(control, reload) {
+        onDispose { if (control.reloadOriginal === reload) control.reloadOriginal = null }
+    }
+    DisposableEffect(path) {
+        onDispose {
+            activeFetch.getAndSet(null)?.cancel()
+            val toClose = doc
+            doc = null
+            toClose?.closeInBackground()
+        }
+    }
+
+    // как iOS PanePages.rejoin: уже загруженный PDF на том же пути сохраняем при смене токена/перезапуске мака,
+    // а упавшую или оборванную загрузку повторяем на новом канале
+    var lastRejoin by remember(path) { mutableStateOf(rejoinKey) }
+    LaunchedEffect(path, rejoinKey) {
+        if (rejoinKey != lastRejoin) {
+            lastRejoin = rejoinKey
+            if (!loaded) reload()
+        }
+    }
+
+    val bars = rememberUpdatedState(onBars)
+    var toldBars by remember(path) { mutableStateOf(barsHidden) }
+    var lastBarsHidden by remember(path) { mutableStateOf(barsHidden) }
+    if (barsHidden != lastBarsHidden) {
+        lastBarsHidden = barsHidden
+        toldBars = barsHidden
+    }
+    fun tellBars(hidden: Boolean) {
+        if (hidden != toldBars) {
+            toldBars = hidden
+            bars.value?.invoke(hidden)
+        }
+    }
+
+    // один последовательный загрузчик на просмотрщик: повтор отменяет текущий fetch и схлопывает частые перезагрузки
+    LaunchedEffect(path) {
+        var started = -1
+        while (isActive) {
+            val target = reloads.value
+            if (target == started) {
+                reloads.first { it != started }
+                continue
+            }
+            val previous = doc
+            doc = null
+            loaded = false
+            previous?.closeAsync()
+            // если за время закрытия пришёл новый reload или экран ушёл, устаревшее поколение не грузим
+            if (!isActive) break
+            if (reloads.value != target) continue
+            started = target
+            error = null
+            tellBars(false)
+            onLoad(WebLoad("loading"), path)
+
+            val job = launch {
+                var opened: PdfDoc? = null
+                var staged: java.io.File? = null
+                var published = false
+                try {
+                    val ready = withContext(Dispatchers.IO) {
+                        val bytes = runInterruptible { fetch(path).body }
+                        ensureActive()
+                        PdfPage.requireValid(bytes)
+                        ensureActive()
+                        val file = java.io.File.createTempFile("page", ".pdf", ctx.cacheDir)
+                        staged = file
+                        file.writeBytes(bytes)
+                        ensureActive()
+                        openDoc(file).also { d ->
+                            opened = d
+                            staged = null
+                            if (d.count <= 0) throw PdfPage.Invalid(PdfPage.Check.NotPdf)
+                        }
+                    }
+                    if (!isActive || reloads.value != target) return@launch
+                    doc = ready
+                    published = true
+                    displayGeneration++
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (!isActive || reloads.value != target) return@launch
+                    error = pdfErrorMessage(ctx, e)
+                    onLoad(WebLoad("failed", error = error), path)
+                } finally {
+                    if (!published && (opened != null || staged != null)) {
+                        // один неперебиваемый блок: без возврата в отменённый контекст между удалением и закрытием
+                        withContext(NonCancellable + Dispatchers.IO) {
+                            opened?.closeAsync()
+                            staged?.delete()
+                        }
+                    }
+                }
+            }
+            activeFetch.set(job)
+            try {
+                job.join()
+            } finally {
+                activeFetch.compareAndSet(job, null)
+            }
+        }
+    }
+
+    val width = ctx.resources.displayMetrics.widthPixels.coerceAtLeast(1)
     Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).testTag("page-pdf")) {
         val d = doc
         when {
-            error != null -> Text(stringResource(R.string.page_load_failed) + "\n" + error, Modifier.align(Alignment.Center).padding(24.dp))
-            d == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-            else -> androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(d.count) { i ->
-                    val bmp by androidx.compose.runtime.produceState<android.graphics.Bitmap?>(null, d, i) { value = runCatching { d.render(i, width) }.getOrNull() }
-                    val b = bmp
-                    if (b == null) Box(Modifier.fillMaxWidth().aspectRatio(0.707f).background(Color.White))
-                    else androidx.compose.foundation.Image(b.asImageBitmap(), null, Modifier.fillMaxWidth(), contentScale = androidx.compose.ui.layout.ContentScale.FillWidth)
+            error != null -> Column(
+                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp).testTag("page-error"),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(stringResource(R.string.page_load_failed), style = MaterialTheme.typography.titleMedium)
+                Text(error.orEmpty(), Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(onClick = reload, Modifier.padding(top = 16.dp).testTag("pdf-retry")) {
+                    Text(stringResource(R.string.retry))
                 }
             }
+            d == null -> CircularProgressIndicator(Modifier.align(Alignment.Center).testTag("page-loading"))
+            else -> androidx.compose.runtime.key(path, displayGeneration) {
+                var reportedLoaded by remember(d) { mutableStateOf(false) }
+                PdfPageList(
+                    count = d.count,
+                    onBars = onBars?.let { { hidden -> tellBars(hidden) } },
+                    barsHidden = barsHidden,
+                    modifier = Modifier.fillMaxSize(),
+                ) { i ->
+                    val bmp by androidx.compose.runtime.produceState<android.graphics.Bitmap?>(null, d, i) {
+                        value = try {
+                            d.render(i, width).also {
+                                if (doc === d && !reportedLoaded) {
+                                    reportedLoaded = true
+                                    loaded = true
+                                    onLoad(WebLoad("loaded", path.substringAfterLast('/')), path)
+                                }
+                            }
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (doc === d) {
+                                doc = null
+                                loaded = false
+                                d.closeInBackground()
+                                tellBars(false)
+                                error = pdfErrorMessage(ctx, e)
+                                onLoad(WebLoad("failed", error = error), path)
+                            }
+                            null
+                        }
+                    }
+                    val b = bmp
+                    if (b == null) Box(Modifier.fillMaxWidth().aspectRatio(0.707f).background(Color.White).testTag("pdf-page-$i-loading"))
+                    else androidx.compose.foundation.Image(
+                        b.asImageBitmap(), null,
+                        Modifier.fillMaxWidth().testTag("pdf-page-$i"),
+                        contentScale = androidx.compose.ui.layout.ContentScale.FillWidth,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Список страниц PDF с щипком (1x..4x), двойным нажатием, панорамой и скрытием панелей при прокрутке. */
+@Composable
+internal fun PdfPageList(
+    count: Int,
+    onBars: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    barsHidden: Boolean = false,
+    pageContent: @Composable (Int) -> Unit,
+) {
+    val ctx = LocalContext.current
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offsetX by remember { mutableFloatStateOf(0f) }
+    var offsetY by remember { mutableFloatStateOf(0f) }
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+
+    val bars = rememberUpdatedState(onBars)
+    val scrollBars = remember { dev.agdroid.core.ScrollBars((24 * ctx.resources.displayMetrics.density).toInt()) }
+    var toldBars by remember { mutableStateOf(barsHidden) }
+    var lastBarsHidden by remember { mutableStateOf(barsHidden) }
+    if (barsHidden != lastBarsHidden) {
+        lastBarsHidden = barsHidden
+        toldBars = barsHidden
+        if (!barsHidden) scrollBars.show()
+    }
+    fun tellBars(hidden: Boolean) {
+        if (hidden != toldBars) {
+            toldBars = hidden
+            bars.value?.invoke(hidden)
+        }
+    }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val nestedScroll = remember(listState, scrollBars) {
+        object : NestedScrollConnection {
+            private fun atTop() = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (bars.value == null) return Offset.Zero
+                val hidden = scrollBars.scrolled(if (atTop()) 0 else 1, (-consumed.y).roundToInt())
+                // как в WebView: пока палец на экране, панели не меняют высоту списка под пальцем
+                if (source != NestedScrollSource.UserInput) tellBars(hidden)
+                return Offset.Zero
+            }
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (bars.value != null) {
+                    if (atTop()) scrollBars.show()
+                    tellBars(scrollBars.hidden)
+                }
+                return Velocity.Zero
+            }
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                if (bars.value != null && atTop()) {
+                    scrollBars.show()
+                    tellBars(false)
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    fun verticalBounds(h: Float, targetScale: Float): ClosedFloatingPointRange<Float> {
+        val info = listState.layoutInfo
+        val fits = !listState.canScrollForward && !listState.canScrollBackward && info.visibleItemsInfo.isNotEmpty()
+        val contentTop = if (fits) info.visibleItemsInfo.first().offset.toFloat() else 0f
+        val contentBottom = if (fits) (info.visibleItemsInfo.last().offset + info.visibleItemsInfo.last().size).toFloat().coerceAtMost(h) else h
+        return PdfPage.verticalTranslationBounds(h, contentTop, contentBottom, targetScale)
+    }
+
+    fun clampOffsets() {
+        val w = viewport.width.toFloat()
+        val h = viewport.height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val maxX = (w * (scale - 1f)) / 2f
+        offsetX = offsetX.coerceIn(-maxX, maxX)
+        offsetY = offsetY.coerceIn(verticalBounds(h, scale))
+    }
+
+    // при замене заглушки коротким листом или смене размера экрана пережимаем сдвиг под реальные границы контента
+    LaunchedEffect(listState) {
+        androidx.compose.runtime.snapshotFlow {
+            val info = listState.layoutInfo
+            val fits = !listState.canScrollForward && !listState.canScrollBackward && info.visibleItemsInfo.isNotEmpty()
+            val top = if (fits) info.visibleItemsInfo.first().offset else 0
+            val bottom = if (fits) info.visibleItemsInfo.last().let { it.offset + it.size } else viewport.height
+            Triple(viewport, fits, top to bottom)
+        }.collect {
+            clampOffsets()
+        }
+    }
+
+    fun applyTransform(zoomChange: Float, panChange: Offset, centroid: Offset) {
+        val w = viewport.width.toFloat()
+        val h = viewport.height.toFloat()
+        if (w <= 0f || h <= 0f) return
+        val oldScale = scale
+        val newScale = (oldScale * zoomChange).coerceIn(1f, 4f)
+        val maxX = (w * (newScale - 1f)) / 2f
+        val yBounds = verticalBounds(h, newScale)
+        val factor = newScale / oldScale
+        val cx = if (centroid.isSpecified) centroid.x - w / 2f else 0f
+        val cy = if (centroid.isSpecified) centroid.y - h / 2f else 0f
+        val nextX = (offsetX - cx) * factor + cx + panChange.x
+        val desiredY = (offsetY - cy) * factor + cy + panChange.y
+        offsetX = nextX.coerceIn(-maxX, maxX)
+        val clampedY = desiredY.coerceIn(yBounds)
+        val leftoverY = desiredY - clampedY
+        offsetY = clampedY
+        scale = newScale
+        if (newScale > 1f && leftoverY != 0f) {
+            val scrolled = listState.dispatchRawDelta(-leftoverY / newScale)
+            if (bars.value != null && scrolled != 0f) {
+                val atTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+                scrollBars.scrolled(if (atTop) 0 else 1, scrolled.roundToInt())
+            }
+        }
+    }
+
+    fun onDoubleTap(tap: Offset) {
+        if (scale > 1.05f) {
+            scale = 1f
+            offsetX = 0f
+            offsetY = 0f
+        } else {
+            applyTransform(zoomChange = 2f, panChange = Offset.Zero, centroid = tap)
+        }
+    }
+
+    Box(
+        modifier
+            .testTag("pdf-viewport")
+            .clipToBounds()
+            .onSizeChanged { viewport = it; clampOffsets() }
+            .nestedScroll(nestedScroll)
+            .pointerInput(listState) { detectTapGestures(onDoubleTap = { onDoubleTap(it) }) }
+            .pointerInput(listState) {
+                // на Initial перехватываем щипок и панорамирование в увеличении, а при 1x одним пальцем не трогаем — скроллит LazyColumn
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    var zoom = 1f
+                    var pan = Offset.Zero
+                    var pastTouchSlop = false
+                    val touchSlop = viewConfiguration.touchSlop
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val pointerCount = event.changes.count { it.pressed }
+                        if (pointerCount == 0) break
+                        val zoomChange = event.calculateZoom()
+                        val panChange = event.calculatePan()
+                        if (!pastTouchSlop) {
+                            zoom *= zoomChange
+                            pan += panChange
+                            val centroidSize = event.calculateCentroidSize(useCurrent = false)
+                            val zoomMotion = abs(1f - zoom) * centroidSize
+                            val panMotion = pan.getDistance()
+                            if (zoomMotion > touchSlop || (scale > 1f && panMotion > touchSlop) || (pointerCount > 1 && panMotion > touchSlop)) {
+                                pastTouchSlop = true
+                                applyTransform(zoom, pan, event.calculateCentroid(useCurrent = false))
+                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                            }
+                        } else if (zoomChange != 1f || (scale > 1f && panChange != Offset.Zero) || (pointerCount > 1 && panChange != Offset.Zero)) {
+                            applyTransform(zoomChange, panChange, event.calculateCentroid(useCurrent = false))
+                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
+                    if (pastTouchSlop && bars.value != null) {
+                        if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) scrollBars.show()
+                        tellBars(scrollBars.hidden)
+                    }
+                }
+            }
+    ) {
+        androidx.compose.foundation.lazy.LazyColumn(
+            state = listState,
+            userScrollEnabled = scale <= 1f,
+            // graphicsLayer до testTag, чтобы координаты узла и дочерних страниц отражали масштаб и сдвиг
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offsetX
+                    translationY = offsetY
+                }
+                .testTag("pdf-list"),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(count) { i -> pageContent(i) }
         }
     }
 }

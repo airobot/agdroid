@@ -92,6 +92,14 @@ class FakeMac : AutoCloseable {
     val pageFiles = java.util.concurrent.ConcurrentHashMap<String, Pair<String, ByteArray>>()
     /** Пути, на которые мак не отвечает вовсе: телефон должен отменить запрос сам. */
     val pageSilent: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** Размер одного куска `chunk` в ответе page-serve (по умолчанию 64 KiB). */
+    @Volatile var pageServeChunkSize = 64 * 1024
+    /** Свой потоковый ответ на `resource`: возвращает true, если взял запрос; может слать куски из отдельного потока. */
+    @Volatile var pageServeStream: ((id: Int, path: String, write: (String) -> Unit) -> Boolean)? = null
+    /** Не слать `failure("cancelled")` автоматически на `cancel`: тест отпустит terminal-кадр вручную. */
+    @Volatile var pageWithholdCancelReply = false
+    @Volatile var pageServeWrite: ((String) -> Unit)? = null
+    val pageCancels = LinkedBlockingQueue<Int>()
     /** Лог страницы для `log.tail`: байты и смещение хвоста; отпечаток — размер файла. null — файла нет. */
     @Volatile var pageLog: Pair<Long, ByteArray>? = null
     val pageTokens = CopyOnWriteArrayList<String>()
@@ -218,11 +226,17 @@ class FakeMac : AutoCloseable {
                 error.write("error: page not claimable\n".toByteArray()); error.flush(); exit.onExit(1); return
             }
             pageServeDrop = { exit.onExit(0) }
+            pageServeWrite = ::write
             val reader = input.bufferedReader()
             while (true) {
                 val line = reader.readLine() ?: break
                 pageRequests += line
                 val id = Regex("\"id\":(\\d+)").find(line)!!.groupValues[1]
+                if (line.contains("\"kind\":\"cancel\"")) {
+                    pageCancels += id.toInt()
+                    if (!pageWithholdCancelReply) write("""{"error":"cancelled","id":$id,"kind":"failure"}""")
+                    continue
+                }
                 if (line.contains("\"kind\":\"bridge\"")) {
                     val request = kotlinx.serialization.json.Json.parseToJsonElement(line).let { (it as kotlinx.serialization.json.JsonObject)["request"]!! }
                         .let { (it as kotlinx.serialization.json.JsonPrimitive).content }
@@ -245,11 +259,17 @@ class FakeMac : AutoCloseable {
                 }
                 val path = Regex("\"path\":\"([^\"]+)\"").find(line)?.groupValues?.get(1) ?: continue
                 if (path in pageSilent) continue
+                if (pageServeStream?.invoke(id.toInt(), path, ::write) == true) continue
                 val file = pageFiles[path]
                 if (file == null) { write("""{"error":"file is outside the page's folder","id":$id,"kind":"failure"}"""); continue }
                 write("""{"id":$id,"kind":"head","mimeType":"${file.first}"}""")
-                file.second.toList().chunked(64 * 1024).forEach {
-                    write("""{"data":"${Base64.getEncoder().encodeToString(it.toByteArray())}","id":$id,"kind":"chunk"}""")
+                val bytes = file.second
+                var off = 0
+                while (off < bytes.size) {
+                    val end = (off + pageServeChunkSize).coerceAtMost(bytes.size)
+                    val slice = bytes.copyOfRange(off, end)
+                    write("""{"data":"${Base64.getEncoder().encodeToString(slice)}","id":$id,"kind":"chunk"}""")
+                    off = end
                 }
                 write("""{"id":$id,"kind":"end"}""")
             }

@@ -72,6 +72,18 @@ class PagesTest {
         assertNull(PageServeFrame.parse("""{"id":1,"kind":"chunk","data":"!!!"}"""))
     }
 
+    @Test fun serveFramesRejectOversizeChunkAndOversizeLine() {
+        val okChunk = java.util.Base64.getEncoder().encodeToString(ByteArray(PageServeFrame.MAX_CHUNK_BYTES))
+        val parsed = PageServeFrame.parse("""{"id":1,"kind":"chunk","data":"$okChunk"}""") as PageServeFrame.Chunk
+        assertEquals(PageServeFrame.MAX_CHUNK_BYTES, parsed.data.size)
+
+        val tooBigChunk = java.util.Base64.getEncoder().encodeToString(ByteArray(PageServeFrame.MAX_CHUNK_BYTES + 1))
+        assertNull(PageServeFrame.parse("""{"id":1,"kind":"chunk","data":"$tooBigChunk"}"""))
+
+        val tooLongLine = """{"id":1,"kind":"failure","error":"${"x".repeat(PageServeFrame.MAX_LINE)}"}"""
+        assertNull(PageServeFrame.parse(tooLongLine))
+    }
+
     @Test fun originIsPerPageAndEncodesPath() {
         assertEquals("aaaa-1.agterm-page.invalid", PageOrigin.host("AAAA-1"))
         assertEquals("https://aaaa-1.agterm-page.invalid/Users/u/my%20dir/i.html", PageOrigin.url("AAAA-1", "/Users/u/my dir/i.html"))

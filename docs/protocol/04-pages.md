@@ -503,7 +503,7 @@ iPhone закрывает канал (`iOS/Pages/PageLink.swift:58-61`). Все 
 | `chunk` | H→P | `id`, `data` (base64) | кусок ≤64 KiB |
 | `end` | H→P | `id` | конец ответа |
 | `failure` | H→P | `id`, `error` | отказ/ошибка (терминальный кадр) |
-| `cancel` | P→H | `id` | отменить; мак всё равно закончит `failure("cancelled")` |
+| `cancel` | P→H | `id` | отменить; слот освобождается по терминальному кадру мака (`failure("cancelled")` либо уже отправленным `end`/`log.unchanged`) или при закрытии канала |
 | `bridge` | P→H | `id`, `request` (строка JSON) | control-запрос страницы (кнопки `data-agterm`, `agterm.request`) |
 | `reply` | H→P | `id`, `response` (строка JSON) | ответ мака на bridge |
 | `log.tail` | P→H | `id`, `stamp?` | хвост лог-файла (только с `page.text`) |
@@ -629,11 +629,12 @@ Android: те же JS-ассеты (лицензии MIT/BSD лежат рядо
 
 ### 5.6 PDF
 
-Байты (≤64 MiB, проверка `%PDF`) → `agterm-page://<id>/pdf/<load>` с `application/pdf` → **встроенный PDF-просмотр
-WKWebView** (`Views/HtmlPageWebView+StagedPages.swift:23-36`; `Core/PdfPage.swift:9`). Сеть для страницы закрыта
-правилами `DocumentRules` (`Views/HtmlPageWebView.swift:441-447`). PDFKit не используется.
-Android: WebView PDF не показывает. Варианты: `android.graphics.pdf.PdfRenderer` в нативном экране или pdf.js в WebView
-(выбор за нами; в коде agterm подсказки нет).
+Байты (≤64 MiB, проверка 5-байтного заголовка `%PDF-` с нулевого смещения) → `agterm-page://<id>/pdf/<load>` с
+`application/pdf` → **встроенный PDF-просмотр WKWebView** (`Views/HtmlPageWebView+StagedPages.swift:23-36`;
+`Core/PdfPage.swift:9-15`). Сеть для страницы закрыта правилами `DocumentRules` (`Views/HtmlPageWebView.swift:441-447`).
+PDFKit не используется.
+Android: WebView PDF не показывает; agdroid отображает страницы нативно через `android.graphics.pdf.PdfRenderer`
+(`ui/PageScreen.kt` `PdfPages`, проверка в `core/PdfPage.kt`) с масштабом, панорамой, повтором и скрытием панелей.
 
 ### 5.7 Текст, лог, document
 
@@ -749,7 +750,7 @@ Android: WebView PDF не показывает. Варианты: `android.graph
 |---|---|---|
 | картинки, markdown, простой текст поверх панели | `page.content` | объявляется одним словом на все три: объявил — уметь все три |
 | кликнутый HTML без сети | `page.document` | нужна блокировка сети в WebView (`shouldInterceptRequest` → отказ всему http/ws) |
-| PDF | `page.pdf` | WebView не умеет, нужен PdfRenderer/pdf.js |
+| PDF | `page.pdf` | WebView не умеет; в agdroid реализовано нативно через `PdfRenderer` (64 MiB, `%PDF-`) |
 | ссылки между `.md` | `page.links` | без него страница приходит без ссылок — безопасно |
 | лог-страницы, поиск, diff, JSON Lines, `page.result` | `page.text`, `page.files`, `page.expand` | самый большой кусок (`text.js`, `TextPageBridge`, `TextPageActions`) |
 | dev-сервер мака | `page.forward` | нужен `direct-tcpip` и `phone upgrade` для старых ключей |

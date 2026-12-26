@@ -91,11 +91,11 @@ class PageLink(
     private fun dropConnection() = synchronized(lock) { runCatching { conn?.close() }; conn = null }
 
     /** Файл страницы по абсолютному пути на маке; во время переподключения ждёт новый канал до [timeoutMs]. */
-    fun fetch(path: String, timeoutMs: Long = 30_000): PageServeClient.Response {
+    fun fetch(path: String, timeoutMs: Long = 30_000, maxBytes: Int = PageServeClient.MAX_BODY_BYTES): PageServeClient.Response {
         val until = System.currentTimeMillis() + timeoutMs
         while (true) {
             val c = client
-            if (c != null && !c.closed) return c.fetch(path, (until - System.currentTimeMillis()).coerceAtLeast(1000))
+            if (c != null && !c.closed) return c.fetch(path, (until - System.currentTimeMillis()).coerceAtLeast(1000), maxBytes)
             if (closing || System.currentTimeMillis() > until) throw PageServeClient.Failed("no channel")
             Thread.sleep(100)
         }

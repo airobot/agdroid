@@ -147,20 +147,24 @@ sealed interface PageServeFrame {
     companion object {
         /** Предел строки, как у мака (`maxFrameBytes`): длиннее — канал битый. */
         const val MAX_LINE = 256 * 1024
+        /** Предел одного куска, как у мака (`PageServeCodec.maxChunkBytes`). */
+        const val MAX_CHUNK_BYTES = 64 * 1024
 
         fun resource(id: Int, path: String) = buildJsonObject { put("id", id); put("kind", "resource"); put("path", path) }.toString()
         fun logTail(id: Int, stamp: JsonObject?) = buildJsonObject { put("id", id); put("kind", "log.tail"); stamp?.let { put("stamp", it) } }.toString()
         fun bridge(id: Int, request: String) = buildJsonObject { put("id", id); put("kind", "bridge"); put("request", request) }.toString()
         fun cancel(id: Int) = buildJsonObject { put("id", id); put("kind", "cancel") }.toString()
 
-        /** null — строка не кадр (битая): канал закрываем. */
+        /** null — строка не кадр (битая или сверх предела): канал закрываем. */
         fun parse(line: String): PageServeFrame? {
+            if (line.length > MAX_LINE || line.toByteArray(Charsets.UTF_8).size > MAX_LINE) return null
             val o = runCatching { Json.parseToJsonElement(line).jsonObject }.getOrNull() ?: return null
             val id = (o["id"] as? JsonPrimitive)?.intOrNull ?: return null
             fun s(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull
             return when (val kind = s("kind")) {
                 "head" -> Head(id, s("mimeType") ?: "application/octet-stream")
-                "chunk" -> runCatching { Chunk(id, Base64.getDecoder().decode(s("data").orEmpty())) }.getOrNull()
+                "chunk" -> runCatching { Base64.getDecoder().decode(s("data").orEmpty()) }.getOrNull()
+                    ?.takeIf { it.size <= MAX_CHUNK_BYTES }?.let { Chunk(id, it) }
                 "end" -> End(id)
                 "failure" -> Failure(id, s("error").orEmpty())
                 "log.head" -> LogHead(id, o["stamp"] as? JsonObject ?: return null, (o["offset"] as? JsonPrimitive)?.longOrNull ?: 0)
