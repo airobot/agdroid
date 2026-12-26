@@ -47,10 +47,15 @@ object Panels {
   const typed = 'input:not([type=button]):not([type=submit]):not([type=reset]):not([type=checkbox])' +
     ':not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=image]), textarea';
   const editable = (node) => node instanceof Element && (node.isContentEditable || node.matches(typed));
-  window.addEventListener('focusin', (event) => {
+  const dropFocus = (event) => {
     const target = event.composedPath()[0];
-    if (editable(target)) target.blur();
-  }, true);
+    if (editable(target)) {
+      target.blur();
+      queueMicrotask(() => { if (document.activeElement === target) target.blur(); });
+    }
+  };
+  window.addEventListener('focusin', dropFocus, true);
+  window.addEventListener('focus', dropFocus, true);
   for (const kind of ['paste', 'drop', 'beforeinput']) {
     window.addEventListener(kind, (event) => { if (event.composedPath().some(editable)) event.preventDefault(); }, true);
   }

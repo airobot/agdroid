@@ -40,7 +40,8 @@ class MarkdownPageTest {
 
     @Test fun themeCss() {
         val styled = PageTheme.css("#000000", "#ffffff", true, PageTheme.palette(true), styled = true)
-        assertTrue(styled.startsWith(":where(html) { color-scheme: dark; color: #ffffff; background-color: #000000; --agterm-background: #000000;"))
+        assertTrue(styled.startsWith(":where(html) { color-scheme: dark; color: #ffffff; --agterm-background: #000000;"))
+        assertFalse(styled.contains("background-color:"))
         assertTrue(styled.contains("--agterm-color-15: #ffffff;"))
         val plain = PageTheme.css("#fff", "#000", false, PageTheme.palette(false), styled = false)
         assertFalse(plain.contains("color-scheme"))

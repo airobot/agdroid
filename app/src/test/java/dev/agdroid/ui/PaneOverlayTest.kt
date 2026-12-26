@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -163,5 +164,83 @@ class PaneOverlayTest {
         waitTag("ask")
         rule.mainClock.advanceTimeBy(1000)
         waitGone("ask")
+    }
+
+    @Test fun pendingExternalPromptDismissesOnHostHidePageCoverAndAskAndWorksAfterReshow() {
+        stream = PresentStream({ HostConnection.open("127.0.0.1", mac.port, "me", HostCheck.Pinned(mac.hostKeyLine), HostConnection.Auth.Key(phone)) }, "S", pane, backoffMs = { 50 })
+        stream.start()
+        runBlocking { withTimeout(5000) { stream.link.first { it == PresentStream.Link.LIVE } } }
+        stream.setLeading(true)
+        mac.awaitPresent { it.contains("lead.report") && it.contains(pane) }
+
+        var root: android.view.View? = null
+        rule.setContent {
+            root = androidx.compose.ui.platform.LocalView.current
+            val askShown = stream.ask.collectAsState().value != null
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                Box(Modifier.fillMaxSize()) { PaneOverlay(stream.pages, askShown = askShown) }
+                AskDialog(stream)
+            }
+        }
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val promptTitle = ctx.getString(dev.agdroid.R.string.page_open_browser)
+        fun findWebViews(v: android.view.View): List<android.webkit.WebView> = (v as? android.webkit.WebView)?.let { listOf(it) }
+            ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).flatMap { findWebViews(g.getChildAt(it)) } } ?: emptyList()
+        fun extReq(url: String) = object : android.webkit.WebResourceRequest {
+            override fun getUrl() = android.net.Uri.parse(url)
+            override fun isForMainFrame() = true
+            override fun isRedirect() = false
+            override fun hasGesture() = true
+            override fun getMethod() = "GET"
+            override fun getRequestHeaders() = emptyMap<String, String>()
+        }
+
+        openUrlPage()
+        waitTag("pane-page")
+        val w = findWebViews(root!!.rootView).first()
+        val shadow = org.robolectric.Shadows.shadowOf(w)
+
+        // 1) Open prompt, then Mac hides the page -> prompt dismissed; Mac re-shows -> stale prompt stays gone, fresh tap works
+        assertTrue(shadow.webViewClient.shouldOverrideUrlLoading(w, extReq("https://other.example/1")))
+        rule.waitForIdle()
+        rule.onNodeWithText(promptTitle).assertExists()
+
+        send("page.command", """"page":{"page":"$pageId","seq":11,"action":"hide"}""")
+        waitTag("page-show")
+        rule.onNodeWithText(promptTitle).assertDoesNotExist()
+
+        send("page.command", """"page":{"page":"$pageId","seq":12,"action":"show"}""")
+        waitGone("page-show")
+        rule.onNodeWithText(promptTitle).assertDoesNotExist()
+
+        assertTrue(shadow.webViewClient.shouldOverrideUrlLoading(w, extReq("https://other.example/2")))
+        rule.waitForIdle()
+        rule.onNodeWithText(promptTitle).assertExists()
+
+        // 2) Covering page arrives on top -> prompt on lower page dismissed; closing cover does not resurrect it
+        val coverId = "7BD2F23E-6865-4A48-9E7D-51A055FFBBC2"
+        send("page.request", """"page":{"page":"$coverId","offer":10,"token":"T2","identity":"cover.example","javascript":false,"navigation":false,"source":{"url":{"_0":"https://cover.example/"}}}""")
+        rule.waitUntil(5000) { rule.onAllNodes(androidx.compose.ui.test.hasText(promptTitle)).fetchSemanticsNodes().isEmpty() }
+
+        send("page.close", """"page":{"page":"$coverId","reason":"closed"}""")
+        rule.waitUntil(5000) { rule.onAllNodes(hasTestTag("pane-page")).fetchSemanticsNodes().size == 1 }
+        rule.onNodeWithText(promptTitle).assertDoesNotExist()
+
+        assertTrue(shadow.webViewClient.shouldOverrideUrlLoading(w, extReq("https://other.example/3")))
+        rule.waitForIdle()
+        rule.onNodeWithText(promptTitle).assertExists()
+
+        // 3) Ask card covers the page -> prompt dismissed; dismissing ask leaves it gone and allows fresh prompt
+        send("ask.request", """"ask":{"id":"A1","owner":7,"offer":2,"title":"Confirm?","buttons":[{"id":"ok","label":"OK"}],"defaultID":"ok","pane":"$pane"}""")
+        waitTag("ask")
+        rule.onNodeWithText(promptTitle).assertDoesNotExist()
+
+        send("ask.dismiss", """"ask":{"id":"A1","owner":7}""")
+        waitGone("ask")
+        rule.onNodeWithText(promptTitle).assertDoesNotExist()
+
+        assertTrue(shadow.webViewClient.shouldOverrideUrlLoading(w, extReq("https://other.example/4")))
+        rule.waitForIdle()
+        rule.onNodeWithText(promptTitle).assertExists()
     }
 }

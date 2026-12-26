@@ -662,7 +662,7 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
         composeColors = ComposeColors(Color(background), Color(foreground)),
         overlay = {
             if (stream != null) {
-                PaneOverlay(stream.pages, bars)
+                PaneOverlay(stream.pages, bars, askShown = askShown)
                 HudOverlay(stream, Color(background), Color(foreground)) // над страницами, как на маке
             }
         },

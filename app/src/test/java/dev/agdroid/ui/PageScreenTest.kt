@@ -1,8 +1,11 @@
 package dev.agdroid.ui
 
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -191,5 +194,266 @@ class PageScreenTest {
         rule.runOnIdle { shadow.setCanGoBack(true); shadow.webViewClient.doUpdateVisitedHistory(w, "https://example.com/#card", false) }
         rule.runOnIdle { dispatcher!!.onBackPressed() }
         assertEquals(1 to 0, left to shadow.goBackInvocations)
+    }
+
+    @Test fun standalonePageScreenClosesLocallyOnWindowClose() {
+        mac.pageAttachReply = page("""{"url":{"_0":"https://example.com/"}}""")
+        var root: android.view.View? = null
+        val link = PageLink({ HostConnection.open("127.0.0.1", mac.port, "me", HostCheck.Pinned(mac.hostKeyLine), HostConnection.Auth.Key(phone)) }, "S", retryBaseMs = 50)
+        rule.setContent {
+            root = androidx.compose.ui.platform.LocalView.current
+            MaterialTheme(colorScheme = darkColorScheme()) { PageScreen("Отчёт", "mac", link, onBack = { backs++ }) }
+        }
+        waitTag("page-web")
+        fun find(v: android.view.View): android.webkit.WebView? = v as? android.webkit.WebView
+            ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+        val w = find(root!!.rootView)!!
+        val shadow = org.robolectric.Shadows.shadowOf(w)
+        rule.runOnIdle { shadow.webChromeClient.onCloseWindow(w) }
+        rule.waitForIdle()
+        assertEquals(1, backs)
+    }
+
+    @Test fun webViewEnablesPinchZoomSuppressesDialogsAndSilencesDeclinedExternalPromptsUntilTouch() {
+        var root: android.view.View? = null
+        val page = dev.agdroid.core.PresentationPage("P", "T", "app", dev.agdroid.core.PageSource.Url("http://127.0.0.1:8080/"), javascript = true)
+        rule.setContent {
+            root = androidx.compose.ui.platform.LocalView.current
+            MaterialTheme(colorScheme = darkColorScheme()) { PageWeb(page, { error("no fetch") }) }
+        }
+        fun find(v: android.view.View): android.webkit.WebView? = v as? android.webkit.WebView
+            ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+        rule.waitForIdle()
+        val w = find(root!!.rootView)!!
+        assertTrue(w.settings.builtInZoomControls)
+        assertTrue(!w.settings.displayZoomControls)
+        assertTrue(w.settings.supportMultipleWindows())
+
+        fun req(url: String, gesture: Boolean) = object : android.webkit.WebResourceRequest {
+            override fun getUrl() = android.net.Uri.parse(url)
+            override fun isForMainFrame() = true
+            override fun isRedirect() = false
+            override fun hasGesture() = gesture
+            override fun getMethod() = "GET"
+            override fun getRequestHeaders() = emptyMap<String, String>()
+        }
+
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val promptTitle = ctx.getString(dev.agdroid.R.string.page_open_browser)
+        val cancelLabel = ctx.getString(android.R.string.cancel)
+        val shadow = org.robolectric.Shadows.shadowOf(w)
+        // script-initiated cross-port navigation is cancelled without prompting
+        assertTrue(shadow.webViewClient.shouldOverrideUrlLoading(w, req("http://127.0.0.1:9090/", gesture = false)))
+        rule.waitForIdle()
+        rule.onNodeWithText(promptTitle).assertDoesNotExist()
+
+        // user-gesture cross-port navigation prompts
+        assertTrue(shadow.webViewClient.shouldOverrideUrlLoading(w, req("http://127.0.0.1:9090/a", gesture = true)))
+        rule.waitForIdle()
+        rule.onNodeWithText(promptTitle).assertExists()
+
+        // cancelling silences repeat prompts until a fresh touch on the WebView
+        rule.onNodeWithText(cancelLabel).performClick()
+        rule.waitForIdle()
+        assertTrue(shadow.webViewClient.shouldOverrideUrlLoading(w, req("http://127.0.0.1:9090/b", gesture = true)))
+        rule.waitForIdle()
+        rule.onNodeWithText(promptTitle).assertDoesNotExist()
+
+        // fresh touch clears silence
+        rule.runOnIdle {
+            val t = android.os.SystemClock.uptimeMillis()
+            w.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, 10f, 10f, 0))
+            w.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_UP, 10f, 10f, 0))
+        }
+        assertTrue(shadow.webViewClient.shouldOverrideUrlLoading(w, req("http://127.0.0.1:9090/c", gesture = true)))
+        rule.waitForIdle()
+        rule.onNodeWithText(promptTitle).assertExists()
+
+        // script-initiated onCreateWindow is refused without creating a popup
+        assertTrue(!shadow.webChromeClient.onCreateWindow(w, false, false, null))
+    }
+
+    @Test fun replacementPageRebuildsWebViewAndInteractiveHideDismissesPendingPrompt() {
+        var root: android.view.View? = null
+        val pageState = androidx.compose.runtime.mutableStateOf(
+            dev.agdroid.core.PresentationPage("SAME", "T1", "file", dev.agdroid.core.PageSource.File("/a.html", "/"), javascript = true),
+        )
+        val interactiveState = androidx.compose.runtime.mutableStateOf(true)
+        rule.setContent {
+            root = androidx.compose.ui.platform.LocalView.current
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                PageWeb(pageState.value, { error("no fetch") }, interactive = interactiveState.value)
+            }
+        }
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val promptTitle = ctx.getString(dev.agdroid.R.string.page_open_browser)
+        fun find(v: android.view.View): android.webkit.WebView? = v as? android.webkit.WebView
+            ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+        fun req(url: String) = object : android.webkit.WebResourceRequest {
+            override fun getUrl() = android.net.Uri.parse(url)
+            override fun isForMainFrame() = true
+            override fun isRedirect() = false
+            override fun hasGesture() = true
+            override fun getMethod() = "GET"
+            override fun getRequestHeaders() = emptyMap<String, String>()
+        }
+
+        rule.waitForIdle()
+        val firstWeb = find(root!!.rootView)!!
+        assertTrue(firstWeb.settings.javaScriptEnabled)
+
+        // Token-only rejoin with identical security config keeps the same WebView
+        rule.runOnIdle { pageState.value = pageState.value.copy(token = "T2") }
+        rule.waitForIdle()
+        assertTrue(find(root!!.rootView) === firstWeb)
+
+        // Open an external prompt, then hide/cover the page (interactive = false): prompt clears and stays gone on re-show
+        val firstShadow = org.robolectric.Shadows.shadowOf(firstWeb)
+        assertTrue(firstShadow.webViewClient.shouldOverrideUrlLoading(firstWeb, req("https://ext.example/1")))
+        rule.waitForIdle()
+        rule.onNodeWithText(promptTitle).assertExists()
+
+        rule.runOnIdle { interactiveState.value = false }
+        rule.waitForIdle()
+        rule.onNodeWithText(promptTitle).assertDoesNotExist()
+        // Prompt requested while hidden is dropped
+        assertTrue(firstShadow.webViewClient.shouldOverrideUrlLoading(firstWeb, req("https://ext.example/hidden")))
+        rule.waitForIdle()
+        rule.onNodeWithText(promptTitle).assertDoesNotExist()
+
+        rule.runOnIdle { interactiveState.value = true }
+        rule.waitForIdle()
+        rule.onNodeWithText(promptTitle).assertDoesNotExist()
+
+        // Same ID replaced by JS-off URL must rebuild the WebView and disable JavaScript
+        rule.runOnIdle {
+            pageState.value = dev.agdroid.core.PresentationPage("SAME", "T3", "url", dev.agdroid.core.PageSource.Url("https://example.com/"), javascript = false)
+        }
+        rule.waitForIdle()
+        val secondWeb = find(root!!.rootView)!!
+        assertTrue(secondWeb !== firstWeb)
+        assertTrue(!secondWeb.settings.javaScriptEnabled)
+    }
+
+    @Test fun panelDockHidingDismissesPendingExternalPromptAndReshowAllowsNewPrompt() {
+        mac.pageAttachReply = page("""{"url":{"_0":"https://example.com/"}}""")
+        val tab = dev.agdroid.core.Panels.Tab("W1", "Main", dev.agdroid.core.CatalogPanel("P", "Panel", 200))
+        val hiddenState = androidx.compose.runtime.mutableStateOf(false)
+        var root: android.view.View? = null
+        rule.setContent {
+            root = androidx.compose.ui.platform.LocalView.current
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                PanelDock(
+                    tabs = listOf(tab),
+                    shown = tab,
+                    named = false,
+                    folded = false,
+                    live = true,
+                    hidden = hiddenState.value,
+                    onToggle = {},
+                    onChoose = {},
+                    onCommand = null,
+                    link = {
+                        PageLink({ HostConnection.open("127.0.0.1", mac.port, "me", HostCheck.Pinned(mac.hostKeyLine), HostConnection.Auth.Key(phone)) }, it.window, retryBaseMs = 50, claim = dev.agdroid.core.PageAttach.panelArgs(it.window), expectPage = it.panel.page)
+                    },
+                )
+            }
+        }
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val promptTitle = ctx.getString(dev.agdroid.R.string.page_open_browser)
+        fun find(v: android.view.View): android.webkit.WebView? = v as? android.webkit.WebView
+            ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+        fun req(url: String) = object : android.webkit.WebResourceRequest {
+            override fun getUrl() = android.net.Uri.parse(url)
+            override fun isForMainFrame() = true
+            override fun isRedirect() = false
+            override fun hasGesture() = true
+            override fun getMethod() = "GET"
+            override fun getRequestHeaders() = emptyMap<String, String>()
+        }
+
+        waitTag("page-web")
+        val w = find(root!!.rootView)!!
+        val shadow = org.robolectric.Shadows.shadowOf(w)
+        assertTrue(shadow.webViewClient.shouldOverrideUrlLoading(w, req("https://outside.example/panel")))
+        rule.waitForIdle()
+        rule.onNodeWithText(promptTitle).assertExists()
+
+        // Search hides the dock at zero height -> pending prompt dismissed immediately
+        rule.runOnIdle { hiddenState.value = true }
+        rule.waitForIdle()
+        rule.onNodeWithText(promptTitle).assertDoesNotExist()
+
+        // Closing search re-shows the dock -> stale prompt stays gone, fresh tap prompts again
+        rule.runOnIdle { hiddenState.value = false }
+        rule.waitForIdle()
+        rule.onNodeWithText(promptTitle).assertDoesNotExist()
+
+        assertTrue(shadow.webViewClient.shouldOverrideUrlLoading(w, req("https://outside.example/panel2")))
+        rule.waitForIdle()
+        rule.onNodeWithText(promptTitle).assertExists()
+    }
+
+    @Test fun deniedMainFrameInterceptionReportsFailureWithoutLoadedAndKeepsWebsiteHttpErrorsDistinct() {
+        var root: android.view.View? = null
+        val loads = mutableListOf<Pair<WebLoad, String?>>()
+        val page = dev.agdroid.core.PresentationPage("P", "T", "app", dev.agdroid.core.PageSource.Url("http://127.0.0.1:8080/"), javascript = true)
+        rule.setContent {
+            root = androidx.compose.ui.platform.LocalView.current
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.height(140.dp)) {
+                    PageWeb(page, { error("no fetch") }, onLoad = { l, u -> loads += l to u })
+                }
+            }
+        }
+        fun find(v: android.view.View): android.webkit.WebView? = v as? android.webkit.WebView
+            ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+        fun req(url: String, method: String = "POST") = object : android.webkit.WebResourceRequest {
+            override fun getUrl() = android.net.Uri.parse(url)
+            override fun isForMainFrame() = true
+            override fun isRedirect() = false
+            override fun hasGesture() = false
+            override fun getMethod() = method
+            override fun getRequestHeaders() = emptyMap<String, String>()
+        }
+
+        rule.waitForIdle()
+        val w = find(root!!.rootView)!!
+        val client = org.robolectric.Shadows.shadowOf(w).webViewClient
+        val deniedUrl = "http://127.0.0.1:9090/" + "long-segment/".repeat(40)
+
+        val resp = client.shouldInterceptRequest(w, req(deniedUrl))!!
+        assertEquals(403, resp.statusCode)
+        rule.runOnIdle {
+            client.onPageStarted(w, deniedUrl, null)
+            client.onReceivedHttpError(w, req(deniedUrl), resp)
+            client.onPageFinished(w, deniedUrl)
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("page-error").assertExists()
+        // Reload stays visible even at compact panel height with a very long denied destination
+        rule.onNodeWithTag("page-reload").assertIsDisplayed()
+        assertTrue(loads.none { it.first.load == "loaded" && it.second == deniedUrl })
+        assertTrue(loads.any { it.first.load == "failed" && it.second == deniedUrl && !it.first.error.isNullOrBlank() })
+
+        // Normal same-origin website 404 (even if it spoofs X-Agdroid-Blocked) is not treated as a policy denial
+        val normalUrl = "http://127.0.0.1:8080/missing"
+        val normalResp = android.webkit.WebResourceResponse(
+            "text/html",
+            "utf-8",
+            404,
+            "Not Found",
+            mapOf("X-Agdroid-Blocked" to "1"),
+            java.io.ByteArrayInputStream(ByteArray(0)),
+        )
+        rule.runOnIdle {
+            client.onPageStarted(w, normalUrl, null)
+            client.onReceivedHttpError(w, req(normalUrl, "GET"), normalResp)
+            client.onPageFinished(w, normalUrl)
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("page-error").assertDoesNotExist()
+        assertTrue(loads.any { it.first.load == "loaded" && it.second == normalUrl })
+        assertTrue(loads.none { it.first.load == "loaded" && it.second == deniedUrl })
     }
 }

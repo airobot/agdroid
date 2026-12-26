@@ -95,7 +95,7 @@ fun PanelDock(
             when {
                 error != null -> Failure(error)
                 !live -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                else -> PanelPage(shown, link, onCommand, onTitle = { title = it })
+                else -> PanelPage(shown, link, onCommand, interactive = !hidden, onTitle = { title = it })
             }
         }
     }
@@ -128,7 +128,7 @@ private fun Header(title: String, folded: Boolean, onToggle: () -> Unit, onComma
 
 /** Страница панели: свой захват на каждую страницу панели и каждую попытку; перезагрузка на маке грузит файл заново. */
 @Composable
-private fun PanelPage(tab: Panels.Tab, makeLink: (Panels.Tab) -> PageLink, onCommand: ((String) -> Unit)?, onTitle: (String?) -> Unit) {
+private fun PanelPage(tab: Panels.Tab, makeLink: (Panels.Tab) -> PageLink, onCommand: ((String) -> Unit)?, interactive: Boolean, onTitle: (String?) -> Unit) {
     var attempt by remember(tab.window, tab.panel.page) { mutableIntStateOf(0) }
     val link = remember(tab.window, tab.panel.page, attempt) { makeLink(tab) }
     DisposableEffect(link) { link.start(); onDispose { link.close() } }
@@ -150,7 +150,7 @@ private fun PanelPage(tab: Panels.Tab, makeLink: (Panels.Tab) -> PageLink, onCom
         // новый захват (обрыв канала) грузит страницу заново: мак мог перезагрузить панель, пока канала не было
         if (page != null) key(tab.panel.reload, page.token) {
             PageWeb(page, link::fetch, showNavigation = false, bridge = link::bridge, onRefused = { if (it in Panels.phoneRefusals) refusal = it },
-                refusesText = true, takesBack = false, onClose = { onCommand?.invoke("close") }, onLoad = { load, _ -> if (load.title != null) onTitle(load.title) })
+                refusesText = true, takesBack = false, interactive = interactive, onClose = { onCommand?.invoke("close") }, onLoad = { load, _ -> if (load.title != null) onTitle(load.title) })
         }
         refusal?.let { why ->
             Surface(color = MaterialTheme.colorScheme.surfaceContainerHighest, modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()

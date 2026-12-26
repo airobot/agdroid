@@ -6,6 +6,16 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Changed
+
+- WebView pages (HTML, URL, markdown and images) now support pinch-to-zoom and honor their own background color while letting an authored `body` background fill the screen (as on the iPhone).
+- A standalone page session whose page calls `window.close()` now closes on the phone, and JavaScript alert, confirm and prompt popups are suppressed (as on the iPhone).
+
+### Fixed
+
+- Non-browsing URL pages now stay on their initial scheme and port, script-triggered navigations no longer pop up "Open in browser?", and cancelling an external-link prompt silences repeat prompts until you touch the page again (as on the iPhone).
+- File-input and sidebar-panel text guards now apply across frames on JavaScript-enabled pages when WebView supports document-start scripts (falling back to main-frame HTML injection on local file pages and native file-chooser/drag refusal when scripts are off), and JavaScript-enabled URL pages receive the app's theme variables in the main frame when document-start scripts are supported, without enabling JavaScript on pages opened without scripts (as on the iPhone).
+
 ## [0.13.0] - 2026-12-25
 
 ### Changed

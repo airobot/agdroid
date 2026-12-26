@@ -588,8 +588,14 @@ iPhone закрывает канал (`iOS/Pages/PageLink.swift:58-61`). Все 
   Если мак цвета не прислал, а у страницы свой `background`, берётся `phone(...)`.
 - PDF: поле вокруг страниц WebKit красит по `overrideUserInterfaceStyle` (`Views/HtmlPageWebView.swift:160-169`).
 
-На Android: тот же `<style>` через `evaluateJavascript` на `onPageStarted` или вставкой в HTML, `WebSettings.setAlgorithmicDarkeningAllowed(false)`,
-фон WebView = `background`.
+На Android: `<style id="agterm-theme">` вставляется в HTML локальных страниц (`injectTheme`) и через
+`WebViewCompat.addDocumentStartJavaScript` (только главный фрейм) на URL-страницах со скриптами, когда WebView
+поддерживает `DOCUMENT_START_SCRIPT` (без включения JS на страницах без `--js`); защита файлов и текста ставится
+через document-start на все фреймы на страницах со включённым JS, с откатом к вставке в главный фрейм локальных
+`file`-страниц и нативному отказу `onShowFileChooser`/`OnDragListener` без скриптов (нативный отказ выбора файлов
+не заменяет `TEXT_GUARD`).
+`WebSettings.setAlgorithmicDarkeningAllowed(false)`, фон WebView и контейнера = `background` (без `background-color`
+на `:where(html)`, чтобы авторский `body { background }` заливал весь viewport).
 
 ### 5.2 HTML-файл (`file`)
 

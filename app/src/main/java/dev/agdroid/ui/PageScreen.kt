@@ -1,11 +1,22 @@
 package dev.agdroid.ui
 
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 import android.annotation.SuppressLint
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import dev.agdroid.core.ExternalPromptGate
+import dev.agdroid.core.HtmlOrigin
 import dev.agdroid.core.PageBridge
+import dev.agdroid.core.PageNavigationAction
+import dev.agdroid.core.PageNavigationDecision
+import dev.agdroid.core.PageNavigationPolicy
+import dev.agdroid.core.PageNavigationTarget
+import dev.agdroid.core.PageWebConfigKey
 import kotlin.concurrent.thread
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -26,6 +37,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -94,16 +106,24 @@ data class PageColors(val background: String, val foreground: String, val dark: 
 private fun Color.hex() = "#%06x".format(toArgb() and 0xffffff)
 
 @Composable
-fun pageColors(): PageColors {
+fun pageColors(backgroundColor: String? = null): PageColors {
     val mode by Appearance.theme
     val dark = resolveTheme(mode, isSystemInDarkTheme()) != ThemeMode.LIGHT
-    return PageColors(MaterialTheme.colorScheme.background.hex(), MaterialTheme.colorScheme.onBackground.hex(), dark)
+    val resolved = PageTheme.resolve(
+        backgroundColor = backgroundColor,
+        defaultBackground = MaterialTheme.colorScheme.background.hex(),
+        defaultForeground = MaterialTheme.colorScheme.onBackground.hex(),
+        defaultDark = dark,
+        darkForeground = Palettes.dark.onBackground.hex(),
+        lightForeground = Palettes.light.onBackground.hex(),
+    )
+    return PageColors(resolved.background, resolved.foreground, resolved.dark)
 }
 
 /**
  * Страница не получает файлы (как iOS `fileGuardScript`, 04 §5.8): клик по `<input type=file>`, брошенный и вставленный
- * файл гасятся. Поэтому `page.accept` телефон объявляет, а файлы в страницу не идут. Выбора файла у WebView и так нет
- * (нет `onShowFileChooser`), скрипт — второй слой; перетаскивание файлов снаружи режет ещё и `OnDragListener`.
+ * файл гасятся. Поэтому `page.accept` телефон объявляет, а файлы в страницу не идут. `WebChromeClient.onShowFileChooser`
+ * явно возвращает `false`, скрипт — второй слой; перетаскивание файлов снаружи режет ещё и `OnDragListener`.
  */
 const val FILE_GUARD = """(()=>{const stop=e=>{e.preventDefault();e.stopImmediatePropagation()};
 const files=e=>!!e.dataTransfer&&Array.from(e.dataTransfer.types||[]).includes('Files');
@@ -191,7 +211,16 @@ fun PageScreen(title: String, subtitle: String?, link: PageLink, onBack: () -> U
                 Message(stringResource(R.string.page_unsupported, page.source.kind), action = stringResource(R.string.back), onAction = onBack)
                 return@Column
             }
-            PageWeb(page, link::fetch, bridge = link::bridge, ownSession = link.session, onBars = { barsHidden = it }, barsHidden = barsHidden)
+            PageWeb(
+                page,
+                link::fetch,
+                bridge = link::bridge,
+                ownSession = link.session,
+                onClose = onBack,
+                onBars = { barsHidden = it },
+                barsHidden = barsHidden,
+                interactive = phase is PageLink.Phase.Live || phase is PageLink.Phase.Reconnecting,
+            )
         }
     }
 }
@@ -276,42 +305,163 @@ fun PageWeb(
     barsHidden: Boolean = false,
     /** Системное «назад» сначала листает историю страницы (iOS #1399); у страницы панели и скрытой — нет: список и терминал над ней. */
     takesBack: Boolean = true,
+    /** Страница сейчас видна и активна на экране; скрытая или перекрытая не показывает диалог внешней ссылки. */
+    interactive: Boolean = true,
 ) {
     if (page.source is PageSource.Pdf) return PdfPages(page.source.path, fetch, modifier, onLoad)
     if (page.source is PageSource.Text) {
         val t = remember(page.page) { TextController(log = false, follow = false, path = page.source.path) }
         return TextPageView(page, fetch, null, t, modifier, onLoad = onLoad)
     }
+    val links = page.markdownLinks?.takeIf { page.source is PageSource.Markdown }
+    val bridged = bridge != null && PageBridge.bridged(page.source) && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+    val configKey = PageWebConfigKey(
+        page = page.page,
+        source = page.source,
+        javascript = page.javascript,
+        persistent = page.persistent,
+        chromeless = page.chromeless,
+        browse = page.browse,
+        markdownLinks = links,
+        refusesText = refusesText,
+        bridged = bridged,
+        ownSession = ownSession != null,
+    )
+    androidx.compose.runtime.key(configKey) {
+        PageWebContent(
+            page = page,
+            fetch = fetch,
+            modifier = modifier,
+            showNavigation = showNavigation,
+            control = control,
+            onLoad = onLoad,
+            stillOpen = stillOpen,
+            bridge = bridge,
+            ownSession = ownSession,
+            onRefused = onRefused,
+            refusesText = refusesText,
+            onClose = onClose,
+            onBars = onBars,
+            barsHidden = barsHidden,
+            takesBack = takesBack,
+            interactive = interactive,
+            links = links,
+            bridged = bridged,
+        )
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun PageWebContent(
+    page: PresentationPage,
+    fetch: (String) -> PageServeClient.Response,
+    modifier: Modifier,
+    showNavigation: Boolean,
+    control: PageControl,
+    onLoad: (WebLoad, String?) -> Unit,
+    stillOpen: () -> Boolean,
+    bridge: ((String) -> String)?,
+    ownSession: String?,
+    onRefused: ((String) -> Unit)?,
+    refusesText: Boolean,
+    onClose: (() -> Unit)?,
+    onBars: ((Boolean) -> Unit)?,
+    barsHidden: Boolean,
+    takesBack: Boolean,
+    interactive: Boolean,
+    links: dev.agdroid.core.MarkdownLinks?,
+    bridged: Boolean,
+) {
     val ctx = LocalContext.current
-    val colors = pageColors()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val colors = pageColors(page.backgroundColor)
     var web by remember { mutableStateOf<WebView?>(null) }
+    var themeScript by remember { mutableStateOf<ScriptHandler?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var outside by remember { mutableStateOf<Uri?>(null) }
     var canBack by remember { mutableStateOf(false) }
     var canForward by remember { mutableStateOf(false) }
+    val promptGate = remember { ExternalPromptGate() }
+    var resumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+    val currentInteractive = rememberUpdatedState(interactive)
+    val promptActive = interactive && resumed
+    androidx.compose.runtime.SideEffect {
+        promptGate.setOnScreen(promptActive)
+    }
+    LaunchedEffect(promptGate, promptActive) {
+        promptGate.setOnScreen(promptActive)
+        if (!promptActive) outside = null
+    }
+    DisposableEffect(lifecycleOwner, promptGate) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    resumed = true
+                    promptGate.setOnScreen(currentInteractive.value)
+                }
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    resumed = false
+                    promptGate.setOnScreen(false)
+                    outside = null
+                }
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            promptGate.setOnScreen(false)
+            outside = null
+        }
+    }
     // включён только пока есть куда листать: иначе predictive back показал бы уход со страницы, а не случилось бы ничего
     androidx.activity.compose.BackHandler(enabled = takesBack && canBack) { web?.goBack() }
     val origin = PageOrigin.host(page.page)
-    val firstHost = (page.source as? PageSource.Url)?.let { Uri.parse(it.url).host }
+    val ownOrigin = remember(origin) { HtmlOrigin("https", origin, 443) }
     val assets = remember { { name: String -> ctx.assets.open(name).bufferedReader().use { it.readText() } } }
     val document = page.source is PageSource.Document
-    val links = page.markdownLinks?.takeIf { page.source is PageSource.Markdown }
-    val styled = colors.css(styled = true)
-    val bridged = bridge != null && PageBridge.bridged(page.source) && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
-    val nonce = remember(page.page) { java.util.UUID.randomUUID().toString().replace("-", "") }
-    val bridgeScript = remember(page.page) { PageBridge.script(page.javascript) + if (refusesText) dev.agdroid.core.Panels.TEXT_GUARD else "" }
+    val docStart = remember { WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) }
+    val nonce = remember { java.util.UUID.randomUUID().toString().replace("-", "") }
+    val injectedScript = remember {
+        buildString {
+            if (bridged) append(PageBridge.script(page.javascript))
+            if (refusesText && !docStart) append(dev.agdroid.core.Panels.TEXT_GUARD)
+        }
+    }
     val noScript = bridged && !page.javascript
+    val currentColors = rememberUpdatedState(colors)
+    val currentPage = rememberUpdatedState(page)
+    val currentFetch = rememberUpdatedState(fetch)
+    val currentBridge = rememberUpdatedState(bridge)
+    val currentOnLoad = rememberUpdatedState(onLoad)
+    val currentStillOpen = rememberUpdatedState(stillOpen)
+    val currentOnRefused = rememberUpdatedState(onRefused)
+    val closeCallback = rememberUpdatedState(onClose)
     /** Документ по ссылке markdown-страницы: только `.md` внутри `root`, собранный как первый; всё прочее — 404. */
     fun linkedMarkdown(path: String, mainFrame: Boolean): WebResourceResponse {
         fun refuse(why: String) = WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(why.toByteArray()))
-        val src = (page.source as PageSource.Markdown).path
+        val src = (currentPage.value.source as PageSource.Markdown).path
         val file = if (MarkdownPage.normalize(path) == MarkdownPage.normalize(src)) src else MarkdownPage.linkedDocument(path, links!!.root)
         if (!mainFrame || file == null) return refuse("not a linked markdown file")
         return try {
-            val html = kotlinx.coroutines.runBlocking { buildMarkdown(fetch, file, assets, styled, links = true) }
+            val html = kotlinx.coroutines.runBlocking { buildMarkdown(currentFetch.value, file, assets, currentColors.value.css(styled = true), links = true) }
             WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(html.toByteArray()))
         } catch (e: Exception) { refuse(e.message ?: e.toString()) }
+    }
+    fun handleNavigation(url: String, target: PageNavigationTarget, userActivated: Boolean): Boolean {
+        val decision = PageNavigationPolicy.decide(PageNavigationAction(url, target, userActivated), currentPage.value)
+        return when (decision) {
+            PageNavigationDecision.ALLOW -> false
+            PageNavigationDecision.OPEN_EXTERNAL -> {
+                if (promptGate.request(url)) outside = Uri.parse(url)
+                true
+            }
+            PageNavigationDecision.CANCEL -> true
+        }
     }
     // адрес для мака — логический (путь на маке или URL), не наш выдуманный origin
     fun address(url: String?): String? = when {
@@ -322,6 +472,7 @@ fun PageWeb(
     }
 
     val bars = rememberUpdatedState(onBars)
+    val pendingPopups = remember { mutableListOf<() -> Unit>() }
     Column(modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth().background(Color(android.graphics.Color.parseColor(colors.background)))) {
             AndroidView(modifier = Modifier.fillMaxSize().testTag("page-web"), factory = { c ->
@@ -348,7 +499,10 @@ fun PageWeb(
                     })
                     setOnTouchListener { _, e ->
                         when (e.actionMasked) {
-                            android.view.MotionEvent.ACTION_DOWN -> touching = true
+                            android.view.MotionEvent.ACTION_DOWN -> {
+                                touching = true
+                                promptGate.onTouch()
+                            }
                             android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
                                 touching = false; lifted = android.os.SystemClock.uptimeMillis()
                                 if (bars.value != null) tell(scroll.hidden)
@@ -356,61 +510,90 @@ fun PageWeb(
                         }
                         taps?.onTouchEvent(e); false
                     }
+                    setOnKeyListener { _, _, e ->
+                        if (e.action == android.view.KeyEvent.ACTION_DOWN) promptGate.onTouch()
+                        false
+                    }
                     // свой JS у markdown и текста (рендер и прокрутка), у HTML и ссылки — по флагу страницы, у документа — никогда
                     // мосту нужен JavaScript и у страницы без --js: её собственные скрипты держит политика (PageBridge.noScriptPolicy)
-                    settings.javaScriptEnabled = !document && (page.javascript || bridged || page.source is PageSource.Markdown || page.source is PageSource.Text || page.source is PageSource.Image)
+                    val jsEnabled = !document && (page.javascript || bridged || page.source is PageSource.Markdown || page.source is PageSource.Text || page.source is PageSource.Image)
+                    settings.javaScriptEnabled = jsEnabled
                     settings.domStorageEnabled = page.javascript && !document
                     settings.blockNetworkLoads = document
                     settings.allowFileAccess = false
                     settings.allowContentAccess = false
                     settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    settings.setSupportZoom(true)
+                    settings.builtInZoomControls = true
+                    settings.displayZoomControls = false
+                    settings.setSupportMultipleWindows(true)
                     runCatching { settings.isAlgorithmicDarkeningAllowed = false }
                     setBackgroundColor(android.graphics.Color.parseColor(colors.background))
+                    // document-start guards for all frames without ever enabling JS on a --js off page
+                    if (docStart && jsEnabled) {
+                        WebViewCompat.addDocumentStartJavaScript(this, FILE_GUARD, setOf("*"))
+                        if (refusesText) WebViewCompat.addDocumentStartJavaScript(this, dev.agdroid.core.Panels.TEXT_GUARD, setOf("*"))
+                    }
                     // снаружи в страницу тащат только текст: файл (uri, картинка) не принимаем
                     setOnDragListener { _, e ->
                         e.action == android.view.DragEvent.ACTION_DRAG_STARTED && e.clipDescription?.let { d ->
                             (0 until d.mimeTypeCount).any { !d.getMimeType(it).startsWith("text/") }
                         } == true
                     }
+                    val blockedMainUrls = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+                    val blockedMessage = c.getString(R.string.page_navigation_blocked)
                     webViewClient = object : WebViewClient() {
+                        private fun blockedResponse(url: String, isForMainFrame: Boolean): WebResourceResponse {
+                            if (isForMainFrame) blockedMainUrls.add(url)
+                            return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                        }
+
                         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                            if (document) return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
-                            if (request.url.host != origin) return null
-                            val path = request.url.path ?: return null
-                            if (links != null) return linkedMarkdown(path, request.isForMainFrame)
-                            return try {
-                                val r = fetch(path)
-                                val (mime, charset) = r.mimeType.split(";").let { it[0].trim() to it.getOrNull(1)?.substringAfter("charset=")?.trim() }
-                                val body = if (mime == "text/html" && request.isForMainFrame)
-                                    injectTheme(r.body.toString(Charsets.UTF_8), colors.css(styled = true), nonce.takeIf { bridged },
-                                        if (bridged) bridgeScript else "", noScript).toByteArray() else r.body
-                                val headers = mapOf("Cache-Control" to "no-store") +
-                                    if (noScript) mapOf("Content-Security-Policy" to PageBridge.noScriptPolicy(nonce)) else emptyMap()
-                                WebResourceResponse(mime, charset ?: if (mime.startsWith("text/")) "utf-8" else null, 200, "OK",
-                                    headers, ByteArrayInputStream(body))
-                            } catch (e: Exception) {
-                                WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream((e.message ?: "").toByteArray()))
+                            val reqUrl = request.url.toString()
+                            fun forbidden() = blockedResponse(reqUrl, request.isForMainFrame)
+                            val p = currentPage.value
+                            if (p.source is PageSource.Document) return forbidden()
+                            val reqOrigin = HtmlOrigin.parse(reqUrl)
+                            if (request.url.host.equals(origin, ignoreCase = true)) {
+                                if (reqOrigin != ownOrigin) return forbidden()
+                                val path = request.url.path ?: return forbidden()
+                                if (p.source is PageSource.Markdown) {
+                                    return if (links != null) linkedMarkdown(path, request.isForMainFrame) else forbidden()
+                                }
+                                if (p.source !is PageSource.File) return forbidden()
+                                return try {
+                                    val r = currentFetch.value(path)
+                                    val (mime, charset) = r.mimeType.split(";").let { it[0].trim() to it.getOrNull(1)?.substringAfter("charset=")?.trim() }
+                                    val body = if (mime == "text/html" && request.isForMainFrame)
+                                        injectTheme(r.body.toString(Charsets.UTF_8), currentColors.value.css(styled = true), nonce.takeIf { bridged },
+                                            injectedScript, noScript).toByteArray() else r.body
+                                    val csp = if (noScript) PageBridge.noScriptPolicy(nonce) else "frame-src 'self'"
+                                    val headers = mapOf("Cache-Control" to "no-store", "Content-Security-Policy" to csp)
+                                    WebResourceResponse(mime, charset ?: if (mime.startsWith("text/")) "utf-8" else null, 200, "OK",
+                                        headers, ByteArrayInputStream(body))
+                                } catch (e: Exception) {
+                                    WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream((e.message ?: "").toByteArray()))
+                                }
                             }
+                            if (PageNavigationPolicy.shouldBlockIntercepted(reqUrl, request.isForMainFrame, request.requestHeaders.orEmpty(), p)) {
+                                return forbidden()
+                            }
+                            return null
                         }
 
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                            val u = request.url
-                            if (u.host == origin && links != null) {
-                                // чужая или не-.md ссылка под своим хостом: не переходим вовсе
-                                val p = u.path.orEmpty()
-                                return MarkdownPage.normalize(p) != MarkdownPage.normalize((page.source as PageSource.Markdown).path) &&
-                                    MarkdownPage.linkedDocument(p, links.root) == null
-                            }
-                            if (u.host == origin && !document) return false
-                            val isWeb = u.scheme == "http" || u.scheme == "https"
-                            if (page.source is PageSource.Url && isWeb && (page.browse || u.host == firstHost)) return false
-                            if (isWeb) outside = u
-                            return true
+                            val target = if (request.isForMainFrame) PageNavigationTarget.MAIN_FRAME else PageNavigationTarget.SUBFRAME
+                            return handleNavigation(request.url.toString(), target, request.hasGesture())
                         }
 
                         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                            if (url != null && blockedMainUrls.contains(url)) {
+                                error = blockedMessage; loading = false
+                                currentOnLoad.value(WebLoad("failed", error = error, canGoBack = view.canGoBack(), canGoForward = view.canGoForward()), address(url))
+                                return
+                            }
                             loading = true; error = null
-                            onLoad(WebLoad("loading", canGoBack = view.canGoBack(), canGoForward = view.canGoForward()), address(url))
+                            currentOnLoad.value(WebLoad("loading", canGoBack = view.canGoBack(), canGoForward = view.canGoForward()), address(url))
                         }
                         // и pushState одностраничного приложения: страница со списком и карточкой не перезагружается
                         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
@@ -418,23 +601,39 @@ fun PageWeb(
                         }
                         override fun onPageFinished(view: WebView, url: String?) {
                             loading = false; canBack = view.canGoBack(); canForward = view.canGoForward()
+                            if (url != null && blockedMainUrls.remove(url)) {
+                                if (error == null) {
+                                    error = blockedMessage
+                                    currentOnLoad.value(WebLoad("failed", error = error, canGoBack = canBack, canGoForward = canForward), address(url))
+                                }
+                                return
+                            }
                             // у документа из loadData WebView подставляет в заголовок адрес («about:blank»): это не заголовок
                             // без <title> WebView отдаёт адрес (у своего хоста — без схемы): это не заголовок.
                             // Markdown со ссылками называем текущим файлом, как строку в полосе.
                             val title = view.title?.takeIf { it.isNotBlank() && it != "about:blank" && it != url && !it.startsWith("https://$origin") && !it.startsWith(origin) }
                                 ?: if (links != null) address(url)?.substringAfterLast('/') else null
-                            if (error == null) onLoad(WebLoad("loaded", title, canGoBack = canBack, canGoForward = canForward), address(url))
+                            if (error == null) currentOnLoad.value(WebLoad("loaded", title, canGoBack = canBack, canGoForward = canForward), address(url))
                         }
                         override fun onReceivedError(view: WebView, request: WebResourceRequest, e: WebResourceError) {
                             if (request.isForMainFrame) {
                                 error = e.description?.toString(); loading = false
-                                onLoad(WebLoad("failed", error = error, canGoBack = view.canGoBack(), canGoForward = view.canGoForward()), address(request.url.toString()))
+                                currentOnLoad.value(WebLoad("failed", error = error, canGoBack = view.canGoBack(), canGoForward = view.canGoForward()), address(request.url.toString()))
                             }
                         }
                         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, r: WebResourceResponse) {
-                            if (request.isForMainFrame && request.url.host == origin) {
+                            if (!request.isForMainFrame) return
+                            val reqUrl = request.url.toString()
+                            if (blockedMainUrls.contains(reqUrl)) {
+                                if (error == null) {
+                                    error = blockedMessage; loading = false
+                                    currentOnLoad.value(WebLoad("failed", error = error, canGoBack = view.canGoBack(), canGoForward = view.canGoForward()), address(reqUrl))
+                                }
+                                return
+                            }
+                            if (request.url.host == origin) {
                                 error = "${r.statusCode} ${r.reasonPhrase}"; loading = false
-                                onLoad(WebLoad("failed", error = error), address(request.url.toString()))
+                                currentOnLoad.value(WebLoad("failed", error = error), address(reqUrl))
                             }
                         }
                     }
@@ -453,10 +652,10 @@ fun PageWeb(
                             }
                             // запрос уходит как есть: умолчания (окно, сессия) подставляет мак по месту страницы
                             else -> thread(name = "page-bridge", isDaemon = true) {
-                                val (result, error) = try { PageBridge.reply(bridge!!(body.toString())) }
+                                val (result, error) = try { PageBridge.reply(currentBridge.value!!(body.toString())) }
                                     catch (e: PageServeClient.Failed) {
                                         val why = e.message ?: "request failed"
-                                        onRefused?.let { tell -> android.os.Handler(android.os.Looper.getMainLooper()).post { tell(why) } }
+                                        currentOnRefused.value?.let { tell -> android.os.Handler(android.os.Looper.getMainLooper()).post { tell(why) } }
                                         null to why
                                     }
                                     catch (e: Exception) { null to (e.message ?: "request failed") }
@@ -464,19 +663,88 @@ fun PageWeb(
                             }
                         }
                     }
-                    if (onClose != null) webChromeClient = object : android.webkit.WebChromeClient() {
-                        override fun onCloseWindow(window: WebView?) { onClose() }
+                    webChromeClient = object : android.webkit.WebChromeClient() {
+                        override fun onJsAlert(view: WebView?, url: String?, message: String?, result: android.webkit.JsResult): Boolean {
+                            result.cancel()
+                            return true
+                        }
+                        override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: android.webkit.JsResult): Boolean {
+                            result.cancel()
+                            return true
+                        }
+                        override fun onJsPrompt(view: WebView?, url: String?, message: String?, defaultValue: String?, result: android.webkit.JsPromptResult): Boolean {
+                            result.cancel()
+                            return true
+                        }
+                        override fun onShowFileChooser(
+                            webView: WebView?,
+                            filePathCallback: android.webkit.ValueCallback<Array<Uri>>?,
+                            fileChooserParams: FileChooserParams?,
+                        ): Boolean = false
+                        override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?): Boolean {
+                            if (!isUserGesture) return false
+                            val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                            val popup = WebView(view.context)
+                            var disposed = false
+                            lateinit var dispose: () -> Unit
+                            dispose = {
+                                if (!disposed) {
+                                    disposed = true
+                                    pendingPopups.remove(dispose)
+                                    popup.stopLoading()
+                                    popup.destroy()
+                                }
+                            }
+                            pendingPopups += dispose
+                            popup.settings.javaScriptEnabled = false
+                            popup.settings.blockNetworkLoads = true
+                            popup.settings.allowFileAccess = false
+                            popup.settings.allowContentAccess = false
+                            popup.webViewClient = object : WebViewClient() {
+                                override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest): WebResourceResponse =
+                                    WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+                                override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
+                                    handleNavigation(request.url.toString(), PageNavigationTarget.NEW_WINDOW, userActivated = true)
+                                    dispose()
+                                    return true
+                                }
+                                override fun onPageStarted(v: WebView, url: String?, favicon: Bitmap?) {
+                                    if (url != null && url != "about:blank") {
+                                        handleNavigation(url, PageNavigationTarget.NEW_WINDOW, userActivated = true)
+                                        dispose()
+                                    }
+                                }
+                            }
+                            transport.webView = popup
+                            resultMsg.sendToTarget()
+                            view.postDelayed({ dispose() }, 2000)
+                            return true
+                        }
+                        override fun onCloseWindow(window: WebView?) {
+                            android.os.Handler(android.os.Looper.getMainLooper()).post { closeCallback.value?.invoke() }
+                        }
                     }
                     web = this
                     control.web = this
                 }
-            }, onRelease = { it.destroy(); if (!page.persistent && !stillOpen()) PageProfiles.drop(page.page) })
+            }, update = {
+                it.setBackgroundColor(android.graphics.Color.parseColor(colors.background))
+            }, onRelease = {
+                pendingPopups.toList().forEach { dispose -> dispose() }
+                themeScript?.remove(); themeScript = null
+                if (control.web === it) control.web = null
+                it.destroy()
+                if (!page.persistent && !currentStillOpen.value()) PageProfiles.drop(page.page)
+            })
             if (error != null) {
-                Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp).testTag("page-error"),
+                Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(16.dp).testTag("page-error"),
                     verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(stringResource(R.string.page_load_failed), style = MaterialTheme.typography.titleMedium)
-                    Text(error.orEmpty(), Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Button(onClick = { error = null; control.reloadOriginal() }, Modifier.padding(top = 16.dp)) { Text(stringResource(R.string.page_reload)) }
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(stringResource(R.string.page_load_failed), style = MaterialTheme.typography.titleMedium)
+                        Text(error.orEmpty(), Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Button(onClick = { error = null; control.reloadOriginal() }, Modifier.padding(top = 12.dp).testTag("page-reload")) { Text(stringResource(R.string.page_reload)) }
                 }
             } else if (loading) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center).testTag("page-loading"))
@@ -500,19 +768,25 @@ fun PageWeb(
         val base = "https://$origin/"
         try {
             when (val s = page.source) {
-                is PageSource.Url -> withContext(Dispatchers.Main) { w.loadUrl(s.url) }
+                is PageSource.Url -> withContext(Dispatchers.Main) {
+                    if (docStart && page.javascript) {
+                        themeScript?.remove()
+                        themeScript = WebViewCompat.addDocumentStartJavaScript(w, PageTheme.script(colors.css(styled = false)), setOf("*"))
+                    }
+                    w.loadUrl(s.url)
+                }
                 is PageSource.File -> withContext(Dispatchers.Main) { w.loadUrl(PageOrigin.url(page.page, s.path)) }
                 is PageSource.Markdown -> if (links != null) {
                     // со ссылками — настоящая навигация: каждый .md собирает перехват, история и «назад» у WebView
                     withContext(Dispatchers.Main) { w.loadUrl(PageOrigin.url(page.page, s.path)) }
                 } else {
                     loading = true
-                    val html = buildMarkdown(fetch, s.path, assets, colors.css(styled = true))
+                    val html = buildMarkdown(currentFetch.value, s.path, assets, colors.css(styled = true))
                     withContext(Dispatchers.Main) { w.loadDataWithBaseURL(base, html, "text/html", "utf-8", null) }
                 }
                 is PageSource.Image -> {
                     loading = true
-                    val r = withContext(Dispatchers.IO) { fetch(s.path) }
+                    val r = withContext(Dispatchers.IO) { currentFetch.value(s.path) }
                     require(r.body.size <= MarkdownPage.MAX_IMAGE_BYTES) { "image is over 32 MiB" }
                     val mime = r.mimeType.substringBefore(';').trim().takeIf { it.startsWith("image/") } ?: "image/png"
                     val uri = "data:$mime;base64," + java.util.Base64.getEncoder().encodeToString(r.body)
@@ -520,14 +794,14 @@ fun PageWeb(
                 }
                 is PageSource.Text -> {
                     loading = true
-                    val text = withContext(Dispatchers.IO) { fetch(s.path).body }
+                    val text = withContext(Dispatchers.IO) { currentFetch.value(s.path).body }
                     require(text.size <= MarkdownPage.MAX_BYTES) { "text is over 4 MiB" }
                     val html = textHtml(text.toString(Charsets.UTF_8), s.line, colors.css(styled = true))
                     withContext(Dispatchers.Main) { w.loadDataWithBaseURL(base, html, "text/html", "utf-8", null) }
                 }
                 is PageSource.Document -> {
                     loading = true
-                    val html = withContext(Dispatchers.IO) { fetch(s.path).body }
+                    val html = withContext(Dispatchers.IO) { currentFetch.value(s.path).body }
                     require(html.size <= MarkdownPage.MAX_BYTES) { "document is over 4 MiB" }
                     withContext(Dispatchers.Main) {
                         w.loadDataWithBaseURL(base, injectTheme(html.toString(Charsets.UTF_8), colors.css(styled = true)), "text/html", "utf-8", null)
@@ -539,15 +813,28 @@ fun PageWeb(
             throw e // экран ушёл или загрузка перезапущена: не ошибка страницы
         } catch (e: Exception) {
             error = e.message ?: e.toString(); loading = false
-            onLoad(WebLoad("failed", error = error), null)
+            currentOnLoad.value(WebLoad("failed", error = error), null)
         }
     }
 
-    outside?.let { u ->
-        AlertDialog(onDismissRequest = { outside = null },
-            title = { Text(stringResource(R.string.page_open_browser)) }, text = { Text(u.toString()) },
-            confirmButton = { TextButton(onClick = { outside = null; runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, u)) } }) { Text(stringResource(R.string.open)) } },
-            dismissButton = { TextButton(onClick = { outside = null }) { Text(stringResource(android.R.string.cancel)) } })
+    outside.takeIf { promptActive }?.let { u ->
+        AlertDialog(
+            onDismissRequest = { promptGate.answer(false); outside = null },
+            title = { Text(stringResource(R.string.page_open_browser)) },
+            text = { Text(u.toString()) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val approved = if (promptGate.onScreen) promptGate.answer(true) else { promptGate.answer(false); null }
+                    outside = null
+                    approved?.let { runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it))) } }
+                }) { Text(stringResource(R.string.open)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { promptGate.answer(false); outside = null }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            },
+        )
     }
 }
 
