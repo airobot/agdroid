@@ -64,6 +64,7 @@ data class PresentationPage(
     val navigation: Boolean = false,
     val browse: Boolean = false,
     val persistent: Boolean = false,
+    val chromeless: Boolean = false,
     val backgroundColor: String? = null,
     /** Лог-страница: читать хвост через `log.tail` (только с `page.text`). */
     val textLog: TextLog? = null,
@@ -80,7 +81,7 @@ data class PresentationPage(
                 page = s("page") ?: return null, token = s("token") ?: return null,
                 identity = s("identity").orEmpty(), source = PageSource.of(o["source"] as? JsonObject),
                 javascript = b("javascript"), navigation = b("navigation"), browse = b("browse"),
-                persistent = b("persistent"), backgroundColor = s("backgroundColor"),
+                persistent = b("persistent"), chromeless = b("chromeless"), backgroundColor = s("backgroundColor"),
                 textLog = (o["textLog"] as? JsonObject)?.let { t ->
                     TextLog(((t["tail"] as? JsonPrimitive)?.intOrNull ?: TextPage.DEFAULT_TAIL).coerceIn(1, 100_000), (t["follow"] as? JsonPrimitive)?.booleanOrNull ?: false)
                 },

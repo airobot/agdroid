@@ -98,17 +98,77 @@ object MarkdownPage {
 }
 
 /**
- * Тема страницы (04 §5.1): `<style id="agterm-theme">` с цветами телефона. color-scheme и color — только у
- * «оформленных» страниц (markdown и HTML-файл), у ссылок только переменные.
+ * Тема страницы (04 §5.1, `HtmlOverlayTheme` / `PhonePageTheme`): `<style id="agterm-theme">` с цветами телефона.
+ * `color-scheme` и `color` — только у «оформленных» страниц, у ссылок только переменные. `background-color` на
+ * `:where(html)` не задаём, чтобы авторский `body { background }` заливал весь viewport (`HtmlOverlay.swift`).
  */
 object PageTheme {
-    fun css(background: String, foreground: String, dark: Boolean, palette: List<String>, styled: Boolean): String {
-        val vars = buildString {
-            append("--agterm-background: $background; --agterm-foreground: $foreground;")
-            palette.forEachIndexed { i, c -> append(" --agterm-color-$i: $c;") }
+    private val HEX = Regex("^#[0-9a-fA-F]{6}$")
+
+    fun validHex(color: String?): String? = color?.takeIf { HEX.matches(it) }?.lowercase()
+
+    /** Rec. 601 perceived luminance against 0.5 midpoint (`agtermCore/ThemeBrightness.isDark`). */
+    fun isDark(hex: String): Boolean {
+        val h = validHex(hex) ?: return true
+        val r = h.substring(1, 3).toInt(16) / 255.0
+        val g = h.substring(3, 5).toInt(16) / 255.0
+        val b = h.substring(5, 7).toInt(16) / 255.0
+        return 0.299 * r + 0.587 * g + 0.114 * b < 0.5
+    }
+
+    data class Resolved(val background: String, val foreground: String, val dark: Boolean)
+
+    /**
+     * Resolves page colors (`PhonePageTheme.swift`): a valid `#rrggbb` [backgroundColor] replaces the app background
+     * and chooses light/dark foreground & palette readable on it; null or invalid keeps the app theme.
+     */
+    fun resolve(
+        backgroundColor: String?,
+        defaultBackground: String,
+        defaultForeground: String,
+        defaultDark: Boolean,
+        darkForeground: String = "#f2f2f7",
+        lightForeground: String = "#1c1c1e",
+    ): Resolved {
+        val bg = validHex(backgroundColor)
+        if (bg == null) {
+            val fallbackBg = validHex(defaultBackground) ?: if (defaultDark) "#1e1e1e" else "#ffffff"
+            val fallbackFg = validHex(defaultForeground) ?: if (defaultDark) darkForeground else lightForeground
+            return Resolved(fallbackBg, fallbackFg, defaultDark)
         }
-        val scheme = if (styled) "color-scheme: ${if (dark) "dark" else "light"}; color: $foreground; background-color: $background; " else ""
+        val dark = isDark(bg)
+        return Resolved(bg, if (dark) darkForeground else lightForeground, dark)
+    }
+
+    fun css(background: String, foreground: String, dark: Boolean, palette: List<String>, styled: Boolean): String {
+        val bg = validHex(background) ?: if (dark) "#1e1e1e" else "#ffffff"
+        val fg = validHex(foreground) ?: if (dark) "#d4d4d4" else "#1e1e1e"
+        val vars = buildString {
+            append("--agterm-background: $bg; --agterm-foreground: $fg;")
+            palette.forEachIndexed { i, c -> validHex(c)?.let { append(" --agterm-color-$i: $it;") } }
+        }
+        val scheme = if (styled) "color-scheme: ${if (dark) "dark" else "light"}; color: $fg; " else ""
         return ":where(html) { $scheme$vars }"
+    }
+
+    /** Document-start script that injects `<style id="agterm-theme">` in the main frame only. */
+    fun script(css: String): String {
+        val escaped = css.replace("\\", "\\\\").replace("'", "\\'")
+        return """(() => {
+  if (window !== window.top) return;
+  const apply = () => {
+    const root = document.documentElement;
+    if (!root) return false;
+    let style = document.getElementById('agterm-theme');
+    if (!style) { style = document.createElement('style'); style.id = 'agterm-theme'; root.prepend(style); }
+    style.textContent = '$escaped';
+    return true;
+  };
+  if (!apply()) {
+    new MutationObserver((_, o) => { if (apply()) o.disconnect(); }).observe(document, { childList: true });
+    document.addEventListener('DOMContentLoaded', apply, { once: true });
+  }
+})();"""
     }
 
     /** Палитра как у iPhone (`PhonePageTheme`): чёрный, red, green, yellow, blue, purple, cyan, gray, gray, те же 6, белый. */
