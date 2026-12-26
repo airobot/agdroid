@@ -206,7 +206,7 @@ fun AskDialog(stream: PresentStream) {
                     a.message?.takeIf { it.isNotBlank() }?.let {
                         Text(it, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    AskFormFields(a, draft, enabled = !sent) { draft = it }
+                    AskFormFields(a.input, a.choices, draft, enabled = !sent) { draft = it }
                 }
                 if (sent) {
                     Text(stringResource(R.string.ask_sent), Modifier.padding(top = 20.dp).testTag("ask-sent"),
@@ -240,45 +240,6 @@ fun AskDialog(stream: PresentStream) {
         }
     }
 }
-
-@Composable
-private fun AskFormFields(a: Presentation.Ask, draft: FormDraft, enabled: Boolean, onChange: (FormDraft) -> Unit) {
-    a.input?.let { f ->
-        androidx.compose.material3.OutlinedTextField(
-            value = draft.text, onValueChange = { onChange(draft.withText(it)) }, enabled = enabled,
-            singleLine = !f.multiline, minLines = if (f.multiline) 3 else 1, maxLines = if (f.multiline) 8 else 1,
-            placeholder = f.placeholder?.let { p -> { Text(p) } },
-            modifier = Modifier.fillMaxWidth().padding(top = 16.dp).testTag("ask-input"),
-        )
-    }
-    a.choices?.let { list ->
-        Column(Modifier.padding(top = 8.dp)) {
-            list.items.forEachIndexed { i, c ->
-                Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(draft.toggle(i)) }.padding(vertical = 4.dp).testTag("ask-choice:${c.id}"),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Mark(c.id in draft.checked, list.multiple, enabled) { onChange(draft.toggle(i)) }
-                    Column(Modifier.padding(start = 8.dp)) {
-                        Text(c.label, style = MaterialTheme.typography.bodyLarge)
-                        c.subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    }
-                }
-            }
-            list.other?.let { hint ->
-                // отмечает только сам кружок: касание поля ставит курсор и не снимает набранный ответ
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
-                    Box(Modifier.testTag("ask-other-mark")) { Mark(draft.otherSelected, list.multiple, enabled && draft.otherEnabled) { onChange(draft.toggle(list.items.size)) } }
-                    androidx.compose.material3.OutlinedTextField(draft.text, { onChange(draft.withText(it)) }, Modifier.padding(start = 8.dp).fillMaxWidth().testTag("ask-other"),
-                        enabled = enabled, singleLine = true, placeholder = { Text(hint) })
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Mark(checked: Boolean, multiple: Boolean, enabled: Boolean, onClick: () -> Unit) =
-    if (multiple) androidx.compose.material3.Checkbox(checked, { onClick() }, enabled = enabled)
-    else androidx.compose.material3.RadioButton(checked, onClick, enabled = enabled)
 
 /** Спрятаны ли панели вокруг страницы панели: её полоса, а заодно и панели терминала под ней. */
 class PageBars {

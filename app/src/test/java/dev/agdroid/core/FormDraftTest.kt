@@ -62,5 +62,9 @@ class FormDraftTest {
         val d = FormDraft.of(AskForm.Input(true, "", null), null).withText("я".repeat(40_000)) // 80 000 байт
         assertTrue(d.text.toByteArray().size <= AskForm.MAX_TEXT_BYTES)
         assertEquals(32_768, d.text.length)
+
+        val combining = FormDraft.of(AskForm.Input(true, "", null), null).withText("a".repeat(65_535) + "e\u0301")
+        assertEquals("a".repeat(65_535), combining.text)
+        assertEquals(65_535, combining.text.toByteArray().size)
     }
 }
