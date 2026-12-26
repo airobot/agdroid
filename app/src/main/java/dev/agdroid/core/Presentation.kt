@@ -249,6 +249,7 @@ object Presentation {
             backgroundColor = s.s("backgroundColor"), textColor = s.s("textColor"), sizePercent = s.i("sizePercent"),
             position = HudPosition.of(s.s("position")), hideAfter = d("hideAfter"), markdown = b("markdown") ?: false,
             fontSize = d("fontSize"), sticky = b("sticky") ?: false, frame = b("frame") ?: true,
+            alignLeading = b("alignLeading") ?: false,
         )
         return Hud(spec, h.s("pane"), h.i("generation") ?: 0, (h["remaining"] as? JsonPrimitive)?.doubleOrNull)
     }

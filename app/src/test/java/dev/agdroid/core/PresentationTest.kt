@@ -110,4 +110,25 @@ class PresentationTest {
         val withdrawn = Presentation.parse("""{"appearance":{"palette":[]},"gen":3,"kind":"appearance","rev":10}""") as Frame.LookChanged
         assertNull(withdrawn.look)
     }
+
+    @Test fun hudFrameDecodesAlignLeadingAndDefaultsFalseWhenOmitted() {
+        val aligned = Presentation.parse(
+            """{"gen":3,"kind":"hud","rev":4,"hud":{"generation":2,"remaining":5.5,"spec":{"alignLeading":true,"frame":false,"markdown":true,"message":"Step 1","sizePercent":50,"spinner":"braille","sticky":true}}}""",
+        ) as Frame.HudShown
+        val hud = aligned.hud!!
+        assertTrue(hud.spec.alignLeading)
+        assertTrue(hud.spec.markdown)
+        assertTrue(hud.spec.sticky)
+        assertFalse(hud.spec.frame)
+        assertEquals(50, hud.spec.sizePercent)
+        assertEquals(HudSpinner.BRAILLE, hud.spec.spinner)
+        assertEquals(5.5, hud.remaining!!, 0.0)
+
+        val plain = Presentation.parse(
+            """{"gen":3,"kind":"snapshot","rev":5,"snapshot":{"hud":{"generation":3,"spec":{"message":"Working"}}}}""",
+        ) as Frame.Snapshot
+        assertFalse(plain.hud!!.spec.alignLeading)
+        assertTrue(plain.hud!!.spec.frame)
+        assertFalse(plain.hud!!.spec.markdown)
+    }
 }

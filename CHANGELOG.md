@@ -6,6 +6,10 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Changed
+
+- Message panels over the terminal now draw Markdown tables in box-drawing borders (with aligned columns and wide-character widths), underline bare web links and file paths unless clipped by the panel, and honor left-aligned progress layouts (`alignLeading`) with the spinner gutter kept in place (as on the iPhone).
+
 ## [0.13.0] - 2026-12-25
 
 ### Changed
