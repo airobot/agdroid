@@ -6,6 +6,13 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Fixed
+
+- Pasting or sending multiline text into a program that did not enable bracketed paste is now refused instead of running each line as typed: Paste shows an alert, and Text keeps your draft with the reason (as on the iPhone).
+- Text locks Send while waiting to press Enter so a double tap cannot send twice, and cancels the Enter if the pane loses input or a page opens over it.
+- The terminal key bar now dims and disables typing keys while input is closed, stops repeating a held arrow the moment input closes, and clears a latched Ctrl on arrows, special keys, and paste (with Ctrl+arrow chords).
+- Text now opens above a terminal HUD instead of behind it, a failed session banner offers Retry instead of Take back, and touching the terminal to brake a scroll fling no longer opens the keyboard or taps a link.
+
 ## [0.13.0] - 2026-12-25
 
 ### Changed

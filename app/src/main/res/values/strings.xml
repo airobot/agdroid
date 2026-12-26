@@ -163,6 +163,11 @@
     <string name="compose_hint">Type or dictate</string>
     <string name="compose_insert">Insert</string>
     <string name="compose_paused">Typing is paused on this pane.</string>
+    <string name="paste_refused_title">Not pasted</string>
+    <string name="paste_refused_body">The text has line breaks, and the program here did not ask for a paste, so each line would run as typed.</string>
+    <string name="compose_delivery_uncertain">Could not confirm delivery. Check the terminal before sending again.</string>
+    <string name="compose_hide">Hide</string>
+    <string name="compose_sending_pending">Sending… Hiding closes this panel without pressing Enter, though the paste may still finish.</string>
     <string name="compose_move_down">Move the text panel down</string>
     <string name="compose_move_up">Move the text panel up</string>
     <string name="compose_sends">Send presses Enter</string>

@@ -22,5 +22,8 @@ Changes against the original:
 - `TerminalView.holdPicture` and `showLive` (added) keep the drawn text, or nothing, on screen while the emulator goes on taking output; `HoldListener` hears of a new size and of a touch, scroll or key. agdroid hides a conversation printed again this way, as agterm's iPhone app does (#1422).
 - A long press selects the word by Ghostty's boundaries or the whole web link (`TerminalWords`, added), without the brackets and quotes around it, and dragging before the lift adds whole words, as agterm's iPhone app does (#1424).
 - `TextSelectionHandleView` keeps its window's size when it moves: drawn before the window was laid out, the handles of the first selection got a 0x0 window and stayed invisible.
+- `TerminalEmulator.pasteWithResult` / `paste` refuses multiline text (including U+000B and U+000C) when DECSET 2004 bracketed paste mode is off, rejects empty-after-sanitization text or unaccepted writes (`TerminalOutput.writeAccepted`, `TerminalSession.writeAccepted`, `RemotePty.writeAccepted` with dequeue `WriteCallback`), and writes bracketed paste in a single write, as agterm's iPhone app does.
+- `TerminalEmulator` sends emulator-generated VT responses (DA/DSR/CPR/DECRQM/XTWINOPS/OSC color queries) via `writeReply` (`TerminalOutput`, `TerminalSession`, `RemotePty`) so covering the terminal with a page blocks user typing without stalling protocol queries.
+- `TerminalView` remembers when `ACTION_DOWN` stops an active scroll fling (`mBraked`) and suppresses the following tap and mouse click so braking a glide does not open the keyboard or a link; middle mouse button paste fires once on press through `TerminalSession.onPasteTextFromClipboard()` and consumes the gesture.
 
 Each modified or added file says so in its header.

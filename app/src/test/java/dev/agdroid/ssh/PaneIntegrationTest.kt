@@ -163,19 +163,170 @@ class PaneIntegrationTest {
         waitFor(what = "три продления") { mac.presences.size >= 3 }
     }
 
+    private fun drainWriter(c: PaneController) {
+        val done = java.util.concurrent.CountDownLatch(1)
+        c.submitWriterBarrier { done.countDown() }
+        assertTrue("writer did not drain", done.await(3, TimeUnit.SECONDS))
+    }
+
     @Test fun inputWaitsForPresence() {
         // мак отказал в аренде: терминал виден, но ввод не уходит
         mac.presenceReply = """{"ok":false,"error":"no such pane"}"""
         val (c, _) = open(agent = false)
         waitFor(what = "Live") { c.state.value == PaneController.Phase.Live }
         assertFalse(c.presenceOk)
-        c.write("x".toByteArray(), 0, 1)
+        assertFalse(c.presence.value)
+        assertFalse(c.writeAccepted("x".toByteArray(), 0, 1))
         assertEquals(null, mac.attachInput.poll(500, TimeUnit.MILLISECONDS))
         // мак согласился — ввод пошёл
         mac.presenceReply = """{"ok":true}"""
-        waitFor(what = "аренда") { c.presenceOk }
-        c.write("y".toByteArray(), 0, 1)
+        waitFor(what = "аренда") { c.presence.value }
+        val typedEvents = CopyOnWriteArrayList<String>()
+        c.onTyped = { typedEvents += String(it) }
+        c.covered = true
+        assertFalse(c.writeAccepted("z".toByteArray(), 0, 1))
+        // VT-ответ эмулятора (DSR) проходит даже под страницей и не помечается как набранный пользователем
+        c.writeReply("\u001b[0n".toByteArray(), 0, 4)
+        val reply = (1..4).map { mac.attachInput.poll(3, TimeUnit.SECONDS)!!.toChar() }.joinToString("")
+        assertEquals("\u001b[0n", reply)
+        drainWriter(c)
+        assertTrue("protocol reply must not be reported as typed", typedEvents.isEmpty())
+        c.covered = false
+        val genBefore = c.inputGeneration.value
+        assertTrue(c.writeAccepted("y".toByteArray(), 0, 1))
         assertEquals('y'.code, mac.attachInput.poll(3, TimeUnit.SECONDS))
+        drainWriter(c)
+        assertEquals(listOf("y"), typedEvents.toList())
+        // повторный leader с большей generation zmx (без промежуточного follower) сдвигает поколение ввода
+        val nonce = mac.attachNonce!!
+        mac.attachWrite!!("\u001b]2;zmx-role;$nonce:leader:99\u001b\\".toByteArray())
+        waitFor(what = "higher-gen leader") { c.inputGeneration.value > genBefore }
+        assertEquals(PaneController.Phase.Live, c.state.value)
+        assertFalse(c.writeIfGeneration(genBefore, "\r".toByteArray()))
+        assertTrue(c.writeIfGeneration(c.inputGeneration.value, "!".toByteArray()))
+        assertEquals('!'.code, mac.attachInput.poll(3, TimeUnit.SECONDS))
+    }
+
+    @Test fun supersededAttachCleanupDoesNotCancelReplacementPendingReturn() {
+        val (c, _) = open(agent = false)
+        waitFor(what = "attach A live") { c.state.value == PaneController.Phase.Live && c.presence.value }
+        val sessionA = c.currentSessionForTest!!
+
+        // заменяем attach A на attach B
+        c.takeBack()
+        waitFor(what = "attach B live") {
+            mac.attaches.size >= 2 && c.state.value == PaneController.Phase.Live &&
+                c.currentSessionForTest != null && c.currentSessionForTest !== sessionA
+        }
+        val sessionB = c.currentSessionForTest!!
+        val genB = c.inputGeneration.value
+        assertTrue(c.sessionReady.value)
+
+        val timers = mutableListOf<() -> Unit>()
+        val send = dev.agdroid.core.ComposeSend(
+            paste = { text, onDone ->
+                val ok = c.writeAccepted(text.toByteArray(), 0, text.length) { r ->
+                    onDone(
+                        when (r) {
+                            RemotePty.WriteResult.WRITTEN -> dev.agdroid.core.WriteOutcome.WRITTEN
+                            RemotePty.WriteResult.DISCARDED -> dev.agdroid.core.WriteOutcome.DISCARDED
+                            RemotePty.WriteResult.FAILED -> dev.agdroid.core.WriteOutcome.FAILED
+                        },
+                    )
+                }
+                if (ok) dev.agdroid.core.PasteOutcome.SENT else dev.agdroid.core.PasteOutcome.CLOSED
+            },
+            enter = { gen -> c.writeIfGeneration(gen, "\r".toByteArray()) },
+            later = { _, action -> timers += action; ({}) },
+            canSend = { c.state.value == PaneController.Phase.Live && c.presence.value && c.sessionReady.value && !c.covered },
+            generation = { c.inputGeneration.value },
+        )
+
+        assertEquals(dev.agdroid.core.PasteOutcome.SENT, send.send("ok"))
+        assertEquals('o'.code, mac.attachInput.poll(3, TimeUnit.SECONDS))
+        assertEquals('k'.code, mac.attachInput.poll(3, TimeUnit.SECONDS))
+        drainWriter(c)
+        assertEquals(1, timers.size)
+
+        // запоздавшее завершение вытесненного attach A не сдвигает поколение attach B и не сбрасывает его сессию
+        c.releaseSession(sessionA)
+        assertEquals(genB, c.inputGeneration.value)
+        assertTrue(c.currentSessionForTest === sessionB)
+        assertTrue(c.sessionReady.value)
+
+        timers.single().invoke()
+        assertEquals('\r'.code, mac.attachInput.poll(3, TimeUnit.SECONDS))
+
+        // а EOF активного attach B немедленно сбрасывает sessionReady и сдвигает поколение
+        c.releaseSession(sessionB)
+        assertEquals(null, c.currentSessionForTest)
+        assertFalse(c.sessionReady.value)
+        assertTrue(c.inputGeneration.value > genB)
+    }
+
+    @Test fun queuedReturnIsDiscardedWhenInvalidatedBeforeWriterDequeuesIt() {
+        val (c, _) = open(agent = false)
+        waitFor(what = "Live") { c.state.value == PaneController.Phase.Live && c.presence.value }
+        val typedEvents = CopyOnWriteArrayList<String>()
+        c.onTyped = { typedEvents += String(it) }
+
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        c.submitWriterBarrier {
+            entered.countDown()
+            release.await(5, TimeUnit.SECONDS)
+        }
+        assertTrue(entered.await(3, TimeUnit.SECONDS))
+
+        // ставим Enter в занятую очередь writer при валидном поколении
+        val staleGen = c.inputGeneration.value
+        val results = CopyOnWriteArrayList<RemotePty.WriteResult>()
+        assertTrue(c.writeIfGeneration(staleGen, "\r".toByteArray(), callback = { results += it }))
+
+        // пока writer стоит на барьере, смена лидерства (Live -> Live большей generation) делает запись устаревшей
+        val nonce = mac.attachNonce!!
+        mac.attachWrite!!("\u001b]2;zmx-role;$nonce:leader:77\u001b\\".toByteArray())
+        waitFor(what = "higher-gen leader") { c.inputGeneration.value > staleGen }
+
+        // отпускаем барьер и ждём дренажа writer: ни '\r', ни onTyped не ушли, callback получил DISCARDED
+        release.countDown()
+        drainWriter(c)
+        assertEquals(null, mac.attachInput.poll(200, TimeUnit.MILLISECONDS))
+        assertTrue("discarded queued write must not invoke onTyped", typedEvents.isEmpty())
+        assertEquals(listOf(RemotePty.WriteResult.DISCARDED), results.toList())
+
+        // свежая отправка в новом поколении проходит, вызывает onTyped и callback WRITTEN
+        assertTrue(c.writeIfGeneration(c.inputGeneration.value, "go\r".toByteArray(), callback = { results += it }))
+        val got = (1..3).map { mac.attachInput.poll(3, TimeUnit.SECONDS)!!.toChar() }.joinToString("")
+        assertEquals("go\r", got)
+        drainWriter(c)
+        assertEquals(listOf("go\r"), typedEvents.toList())
+        assertEquals(listOf(RemotePty.WriteResult.DISCARDED, RemotePty.WriteResult.WRITTEN), results.toList())
+    }
+
+    @Test fun failedLocalWriteReportsFailedAndSuppressesOnTyped() {
+        val (c, _) = open(agent = false)
+        waitFor(what = "Live") { c.state.value == PaneController.Phase.Live && c.presence.value }
+        val typedEvents = CopyOnWriteArrayList<String>()
+        c.onTyped = { typedEvents += String(it) }
+
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        c.submitWriterBarrier {
+            entered.countDown()
+            release.await(5, TimeUnit.SECONDS)
+        }
+        assertTrue(entered.await(3, TimeUnit.SECONDS))
+
+        val results = CopyOnWriteArrayList<RemotePty.WriteResult>()
+        val s = c.currentSessionForTest!!
+        assertTrue(c.writeAccepted("fail".toByteArray(), 0, 4) { results += it })
+        // закрываем stdin сессии до того, как writer дойдёт до write/flush (не меняя generation)
+        runCatching { s.stdin.close() }
+        release.countDown()
+        drainWriter(c)
+        assertEquals(listOf(RemotePty.WriteResult.FAILED), results.toList())
+        assertTrue("failed write must not invoke onTyped", typedEvents.isEmpty())
     }
 
     // «Сохранять текущий размер»: attach в размере панели на маке, и размер телефона маку не уходит — иначе панель

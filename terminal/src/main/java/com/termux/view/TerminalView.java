@@ -11,7 +11,9 @@
  * touches act on what is drawn under them; in a split (setPaneSwitch) a clearly sideways drag pulls past the edge
  * toward the pane beside it and switches on lift (PaneSwipe);
  * dragging on after a long press adds words to the selection;
- * holdPicture keeps what is drawn, or nothing, on screen while the emulator goes on taking output, until showLive.
+ * holdPicture keeps what is drawn, or nothing, on screen while the emulator goes on taking output, until showLive;
+ * a touch that brakes an active scroll fling suppresses the following tap and mouse click, as agterm's iPhone app does;
+ * a middle mouse button press routes once through TerminalSession.onPasteTextFromClipboard() and consumes the gesture.
  */
 package com.termux.view;
 
@@ -112,6 +114,15 @@ public final class TerminalView extends View {
     private long mMouseStartDownTime = -1;
 
     final Scroller mScroller;
+    /** A touch that stopped an active scroll fling does not also count as a tap (added by the agdroid authors, 2026). */
+    private boolean mBraked;
+    /** Tracks an active tertiary mouse button gesture so paste fires once on press and motion does not repeat it. */
+    private boolean mTertiaryPaste;
+
+    /** Whether a scroll fling or settle animation is currently running (added by the agdroid authors, 2026). */
+    public boolean isGliding() {
+        return !mScroller.isFinished();
+    }
 
     /** What was left in from scrolling movement. */
     float mScrollRemainder;
@@ -182,7 +193,7 @@ public final class TerminalView extends View {
             public boolean onUp(MotionEvent event) {
                 mScrollRemainder = 0.0f;
                 if (mScroller.isFinished()) settleHistory();
-                if (mEmulator != null && mEmulator.isMouseTrackingActive() && !event.isFromSource(InputDevice.SOURCE_MOUSE) && !isSelectingText() && !scrolledWithFinger) {
+                if (mEmulator != null && mEmulator.isMouseTrackingActive() && !event.isFromSource(InputDevice.SOURCE_MOUSE) && !isSelectingText() && !scrolledWithFinger && !mBraked) {
                     if (openLink(event) || openImage(event)) { mTapOpened = event.getDownTime(); return true; }
                     // Quick event processing when mouse tracking is active - do not wait for check of double tapping
                     // for zooming.
@@ -196,7 +207,7 @@ public final class TerminalView extends View {
 
             @Override
             public boolean onSingleTapUp(MotionEvent event) {
-                if (mEmulator == null) return true;
+                if (mEmulator == null || mBraked) return true;
 
                 if (isSelectingText()) {
                     stopTextSelectionMode();
@@ -803,8 +814,11 @@ public final class TerminalView extends View {
 
     private boolean touch(MotionEvent event) {
         final int action = event.getAction();
-        // a touch brakes a glide where it is drawn; the lift settles it on a whole row
-        if (action == MotionEvent.ACTION_DOWN && !mScroller.isFinished()) mScroller.forceFinished(true);
+        // a touch brakes a glide where it is drawn; the lift settles it on a whole row and does not count as a tap
+        if (action == MotionEvent.ACTION_DOWN) {
+            mBraked = !mScroller.isFinished();
+            if (mBraked) mScroller.forceFinished(true);
+        }
 
         if (isSelectingText()) {
             updateFloatingToolbarVisibility(event);
@@ -812,19 +826,19 @@ public final class TerminalView extends View {
             mGestureRecognizer.onTouchEvent(event);
             return true;
         } else if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+            if (mTertiaryPaste) {
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) mTertiaryPaste = false;
+                return true;
+            }
             if (event.isButtonPressed(MotionEvent.BUTTON_SECONDARY)) {
                 if (action == MotionEvent.ACTION_DOWN) showContextMenu();
                 return true;
             } else if (event.isButtonPressed(MotionEvent.BUTTON_TERTIARY)) {
-                ClipboardManager clipboardManager = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
-                ClipData clipData = clipboardManager.getPrimaryClip();
-                if (clipData != null) {
-                    ClipData.Item clipItem = clipData.getItemAt(0);
-                    if (clipItem != null) {
-                        CharSequence text = clipItem.coerceToText(getContext());
-                        if (!TextUtils.isEmpty(text)) mEmulator.paste(text.toString());
-                    }
+                if (action == MotionEvent.ACTION_DOWN) {
+                    mTertiaryPaste = true;
+                    if (mTermSession != null) mTermSession.onPasteTextFromClipboard();
                 }
+                return true;
             } else if (mEmulator.isMouseTrackingActive()) { // BUTTON_PRIMARY.
                 switch (event.getAction()) {
                     case MotionEvent.ACTION_DOWN:

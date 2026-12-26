@@ -48,6 +48,35 @@ class PaneController(
     private val _state = MutableStateFlow<Phase>(Phase.Opening)
     val state: StateFlow<Phase> = _state
 
+    private val _presence = MutableStateFlow(false)
+    val presence: StateFlow<Boolean> = _presence
+    val presenceOk: Boolean get() = _presence.value
+
+    private val writeLock = Any()
+    private val _sessionReady = MutableStateFlow(false)
+    /** Есть живая SSH-сессия для записи (становится false сразу при EOF, до ожидания EXIT_STATUS). */
+    val sessionReady: StateFlow<Boolean> = _sessionReady
+    private val _inputGeneration = MutableStateFlow(0L)
+    /** Поколение ввода и лидерства: растёт при потере ввода, замене сессии и повторном захвате лидерства. */
+    val inputGeneration: StateFlow<Long> = _inputGeneration
+
+    /** Поверх терминала страница или вопрос: пользовательский ввод не уходит, VT-ответы эмулятора проходят. */
+    @Volatile var covered: Boolean = false
+        set(value) {
+            synchronized(writeLock) {
+                if (field != value) {
+                    field = value
+                    _inputGeneration.value = _inputGeneration.value + 1
+                }
+            }
+        }
+
+    private fun bumpInputGeneration() {
+        synchronized(writeLock) {
+            _inputGeneration.value = _inputGeneration.value + 1
+        }
+    }
+
     private val lock = Object()
     @Volatile private var conn: HostConnection? = null
     @Volatile private var session: Session? = null
@@ -58,8 +87,6 @@ class PaneController(
     private var sink: RemotePty.Sink? = null
     private var attachSerial = 0
     private val viewer = java.util.UUID.randomUUID().toString()
-    @Volatile var presenceOk = false
-        private set
     /** Сетка хоста, которую держит терминал; null — терминал по размеру телефона. */
     @Volatile private var fixed: Pair<Int, Int>? = null
     @Volatile private var phoneSize = false
@@ -85,19 +112,26 @@ class PaneController(
         val t = tracker ?: return
         when (t.accept(report) ?: return) {
             ZmxLead.Role.LEADER -> {
-                _state.value = Phase.Live
+                synchronized(writeLock) {
+                    _state.value = Phase.Live
+                    _inputGeneration.value = _inputGeneration.value + 1
+                }
                 thread(isDaemon = true) {
                     Thread.sleep(redrawDelayMs)
-                    if (agentNow(conn)) { onRedraw?.invoke(); writeRaw(byteArrayOf(0x0c)) }
+                    if (agentNow(conn)) { onRedraw?.invoke(); session?.let { writeRaw(it, byteArrayOf(0x0c)) } }
                 }
             }
-            else -> _state.value = Phase.TakenBack
+            else -> synchronized(writeLock) {
+                _state.value = Phase.TakenBack
+                _inputGeneration.value = _inputGeneration.value + 1
+            }
         }
     }
 
     /** «Забрать»: новый attach с захватом. */
     fun takeBack() {
         val old = session
+        bumpInputGeneration()
         thread(name = "pane-take") {
             synchronized(lock) { attachSerial++ }
             runCatching { old?.close() }
@@ -112,23 +146,88 @@ class PaneController(
     @Volatile var onRedraw: (() -> Unit)? = null
 
     override fun write(data: ByteArray, offset: Int, count: Int) {
-        if (_state.value != Phase.Live) return // ввод не-лидера демон всё равно выбросит
-        if (!presenceOk) return
-        val bytes = data.copyOfRange(offset, offset + count)
-        writeRaw(bytes)
-        onTyped?.invoke(bytes)
+        writeAccepted(data, offset, count)
+    }
+
+    override fun writeAccepted(data: ByteArray, offset: Int, count: Int): Boolean =
+        enqueueUserWrite(expectedGeneration = null, data = data, offset = offset, count = count, callback = null)
+
+    override fun writeAccepted(data: ByteArray, offset: Int, count: Int, callback: RemotePty.WriteCallback?): Boolean =
+        enqueueUserWrite(expectedGeneration = null, data = data, offset = offset, count = count, callback = callback)
+
+    /** Запись пользовательского ввода, только если поколение лидерства/сессии не сменилось с [generation]. */
+    fun writeIfGeneration(generation: Long, data: ByteArray, offset: Int = 0, count: Int = data.size, callback: RemotePty.WriteCallback? = null): Boolean =
+        enqueueUserWrite(expectedGeneration = generation, data = data, offset = offset, count = count, callback = callback)
+
+    private fun enqueueUserWrite(
+        expectedGeneration: Long?,
+        data: ByteArray,
+        offset: Int,
+        count: Int,
+        callback: RemotePty.WriteCallback?,
+    ): Boolean {
+        val (s, gen, copy) = synchronized(writeLock) {
+            val currentGen = _inputGeneration.value
+            if (expectedGeneration != null && currentGen != expectedGeneration) return false
+            if (count <= 0 || closing || _state.value != Phase.Live || !presenceOk || covered) return false
+            val current = session ?: return false
+            Triple(current, currentGen, data.copyOfRange(offset, offset + count))
+        }
+        writer.execute {
+            val stillValid = synchronized(writeLock) {
+                !closing && _state.value == Phase.Live && presenceOk && !covered &&
+                    session === s && _inputGeneration.value == gen
+            }
+            if (!stillValid) {
+                callback?.onResult(RemotePty.WriteResult.DISCARDED)
+                return@execute
+            }
+            if (writeRawNow(s, copy)) {
+                onTyped?.invoke(copy)
+                callback?.onResult(RemotePty.WriteResult.WRITTEN)
+            } else {
+                callback?.onResult(RemotePty.WriteResult.FAILED)
+            }
+        }
+        return true
+    }
+
+    override fun writeReply(data: ByteArray, offset: Int, count: Int) {
+        synchronized(writeLock) {
+            if (count <= 0 || closing || _state.value != Phase.Live) return
+            val s = session ?: return
+            writeRaw(s, data.copyOfRange(offset, offset + count))
+        }
     }
 
     /** Сеть только не из главного потока (Android запрещает): ввод идёт через свою очередь. */
     private val writer = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "pane-writer").apply { isDaemon = true } }
 
-    private fun writeRaw(bytes: ByteArray) {
-        val s = session ?: return
-        writer.execute {
-            runCatching { synchronized(s) { s.stdin.write(bytes); s.stdin.flush() } }
-                .onFailure { System.err.println("agdroid: ввод не ушёл: $it") } // без android.util.Log: класс гоняется в JVM-тестах
+    internal fun submitWriterBarrier(task: () -> Unit) {
+        writer.execute(task)
+    }
+
+    internal val currentSessionForTest: Session?
+        get() = synchronized(writeLock) { session }
+
+    internal fun releaseSession(s: Session) {
+        synchronized(writeLock) {
+            if (session === s) {
+                session = null
+                _sessionReady.value = false
+                _inputGeneration.value = _inputGeneration.value + 1
+            }
         }
     }
+
+    private fun writeRaw(s: Session, bytes: ByteArray) {
+        writer.execute { writeRawNow(s, bytes) }
+    }
+
+    private fun writeRawNow(s: Session, bytes: ByteArray): Boolean =
+        runCatching { synchronized(s) { s.stdin.write(bytes); s.stdin.flush() } }
+            .onFailure { System.err.println("agdroid: ввод не ушёл: $it") } // без android.util.Log: класс гоняется в JVM-тестах
+            .isSuccess
 
     override fun resize(columns: Int, rows: Int) {
         // у панели в размере хоста размер вида на хост не уходит
@@ -141,9 +240,14 @@ class PaneController(
 
     /** Отпустить сессию: мак вернёт себе размер; агенту на маке — Ctrl+L, чтобы перерисовался. */
     override fun close() {
-        if (closing) return
-        closing = true
-        val s = session
+        val s = synchronized(writeLock) {
+            if (closing) return
+            closing = true
+            _presence.value = false
+            _sessionReady.value = false
+            _inputGeneration.value = _inputGeneration.value + 1
+            session.also { session = null }
+        }
         thread(name = "pane-close") {
             runCatching { s?.close() }
             val c = conn
@@ -159,7 +263,13 @@ class PaneController(
 
     private fun renewPresence() {
         // как iOS (QuestionPresence/PaneSession.acknowledged): ввод открыт, пока последний ответ мака держит метку
-        presenceOk = runCatching { connection().questionPresence(pane.identity, viewer) }.getOrDefault(false)
+        val ok = runCatching { connection().questionPresence(pane.identity, viewer) }.getOrDefault(false)
+        synchronized(writeLock) {
+            if (_presence.value != ok) {
+                _presence.value = ok
+                _inputGeneration.value = _inputGeneration.value + 1
+            }
+        }
     }
 
     /** Агент в панели сейчас: подсказка из каталога или первая программа переднего плана на маке. */
@@ -180,7 +290,10 @@ class PaneController(
         val nonce = ZmxLead.newNonce()
         val t = LeadTracker(nonce)
         tracker = t
-        if (_state.value !is Phase.Reconnecting) _state.value = Phase.Opening
+        synchronized(writeLock) {
+            if (_state.value !is Phase.Reconnecting) _state.value = Phase.Opening
+            _inputGeneration.value = _inputGeneration.value + 1
+        }
         if (!grid(claim, reclaim)) return
         val s = try {
             connection().open(ZmxLead.attachCommand(pane, nonce, claim, reclaim), HostConnection.Pty(cols, rows))
@@ -188,14 +301,22 @@ class PaneController(
             // attach даже не открылся: повторяем с теми же параметрами
             return retry(UiText.from(e), claim, reclaim, failures)
         }
-        session = s
+        synchronized(writeLock) {
+            session = s
+            _sessionReady.value = true
+            _inputGeneration.value = _inputGeneration.value + 1
+        }
         // дедлайн открытия: без отчёта о роли за 10 с считаем, что не открылось
         thread(isDaemon = true) {
             Thread.sleep(openDeadlineMs)
-            if (t.role == null && session === s && !closing) {
-                _state.value = Phase.Failed(UiText.of(R.string.open_timeout))
-                runCatching { s.close() }
+            val timedOut = synchronized(writeLock) {
+                if (t.role == null && session === s && !closing) {
+                    _state.value = Phase.Failed(UiText.of(R.string.open_timeout))
+                    _inputGeneration.value = _inputGeneration.value + 1
+                    true
+                } else false
             }
+            if (timedOut) runCatching { s.close() }
         }
         val tail = StringBuilder()
         try {
@@ -209,6 +330,8 @@ class PaneController(
                 if (tail.length > 512) tail.delete(0, tail.length - 256)
             }
         } catch (_: Exception) {}
+        // сразу после EOF снимаем текущую сессию, не дожидаясь EXIT_STATUS; устаревший attach чужое поколение не трогает
+        releaseSession(s)
         s.waitForCondition(ChannelCondition.EXIT_STATUS, 1000)
         val exit = s.exitStatus
         runCatching { s.close() }
@@ -261,14 +384,20 @@ class PaneController(
 
     private fun retry(reason: UiText, claim: Boolean, reclaim: String?, failures: Int) {
         if (closing) return
-        _state.value = Phase.Reconnecting(reason)
+        synchronized(writeLock) {
+            _state.value = Phase.Reconnecting(reason)
+            _inputGeneration.value = _inputGeneration.value + 1
+        }
         runCatching { conn?.close() }; conn = null
         Thread.sleep(backoffMs(failures + 1))
         attach(claim = claim, reclaim = reclaim, failures = failures + 1)
     }
 
     private fun finish(phase: Phase) {
-        _state.value = phase
+        synchronized(writeLock) {
+            _state.value = phase
+            _inputGeneration.value = _inputGeneration.value + 1
+        }
         sink?.onExit(0)
     }
 }
