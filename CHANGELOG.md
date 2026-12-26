@@ -6,6 +6,10 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Fixed
+
+- A page's own reload request without `current` reloads the page shown now, as on the Mac and the iPhone; only an explicit `current: false` reloads the original page.
+
 ## [0.13.0] - 2026-12-25
 
 ### Changed

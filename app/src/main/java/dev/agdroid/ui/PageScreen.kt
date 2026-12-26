@@ -248,6 +248,7 @@ private fun ownCommand(view: WebView, control: PageControl, own: PageBridge.Own)
         "browser", "finder" -> PageBridge.REMOTE_FILE
         else -> PageBridge.NAVIGATION
     }
+    is PageBridge.Own.Invalid -> own.error
 }
 
 @SuppressLint("SetJavaScriptEnabled")

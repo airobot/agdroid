@@ -31,16 +31,36 @@ object PageBridge {
     }
 
     sealed interface Own {
-        /** [current] — текущий адрес страницы; без него — тот, с которым её открыли, как у мака (`--current`) и iPhone. */
+        /**
+         * [current] — текущий адрес страницы, по умолчанию true (как у `HtmlBridge.withDefaults` перед
+         * `PanePages.ownCommand` на iPhone); только явное `current: false` перезагружает исходный адрес.
+         */
         data class Reload(val current: Boolean) : Own
         data class Navigate(val to: String?) : Own
+        data class Invalid(val error: String) : Own
     }
 
     fun own(body: JsonObject): Own {
-        val args = body["args"] as? JsonObject
-        return if ((body["cmd"] as? JsonPrimitive)?.content == "session.overlay.reload")
-            Own.Reload((args?.get("current") as? JsonPrimitive)?.booleanOrNull == true)
-        else Own.Navigate((args?.get("to") as? JsonPrimitive)?.contentOrNull)
+        val rawArgs = body["args"]
+        if (rawArgs != null && rawArgs !is JsonNull && rawArgs !is JsonObject) {
+            return Own.Invalid("invalid request: args must be an object")
+        }
+        val args = rawArgs as? JsonObject
+        return if ((body["cmd"] as? JsonPrimitive)?.content == "session.overlay.reload") {
+            val rawCurrent = args?.get("current")
+            if (rawCurrent == null || rawCurrent is JsonNull) {
+                Own.Reload(current = true)
+            } else {
+                val current = (rawCurrent as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+                    ?: return Own.Invalid("invalid request: current must be a boolean")
+                Own.Reload(current)
+            }
+        } else {
+            val rawTo = args?.get("to")
+            if (rawTo == null || rawTo is JsonNull) Own.Navigate(null)
+            else if (rawTo is JsonPrimitive && rawTo.isString) Own.Navigate(rawTo.content)
+            else Own.Invalid("invalid request: to must be a string")
+        }
     }
 
     /** Тексты отказов мака (`OverlayHtmlError`), чтобы страница видела то же, что видит на маке и на iPhone. */
