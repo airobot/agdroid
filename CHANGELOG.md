@@ -6,6 +6,14 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Changed
+
+- When the Mac shares its terminal theme, the cursor follows its shape (block, hollow block, bar or underline) and blink setting, and the terminal screen chrome and system bars match the terminal's light or dark background (as on the iPhone).
+
+### Fixed
+
+- Changing the app or Mac theme no longer overwrites colors a running terminal program set itself (OSC 4/10/11/12) or its cursor shape and blink until the program resets them (as on the iPhone).
+
 ## [0.13.0] - 2026-12-25
 
 ### Changed

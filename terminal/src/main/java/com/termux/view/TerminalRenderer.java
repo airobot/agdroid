@@ -18,9 +18,11 @@ import com.termux.terminal.WcWidth;
  * Saves font metrics, so needs to be recreated each time the typeface or font size changes.
  * <p/>
  * Modified by the agdroid authors (2026): with {@link #sReadable} text too close to its background is raised to a
- * readable contrast ({@link ContrastFloor}); {@code render} can draw one extra row for history shown between rows;
+ * readable contrast ({@link ContrastFloor}); {@code render} fills the canvas with the emulator's effective background
+ * (so retained OSC 11 backgrounds paint over the view) and can draw one extra row for history shown between rows;
  * symbols Android would draw as emoji or not at all are drawn as text shapes ({@link TextGlyphs}); web links are
- * underlined ({@link TerminalLinks}); {@link #mCursorHidden} hides the cursor; kitty image placeholder cells show their
+ * underlined ({@link TerminalLinks}); {@link #mCursorHidden} hides the cursor and {@link TerminalEmulator#TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW}
+ * draws a hollow cell outline; kitty image placeholder cells show their
  * image ({@link KittyImages}) instead of a glyph, and {@link #imageAt} finds the image drawn under a point and {@link #imageOrder} its place in a row of them; box-drawing
  * characters are drawn as lines that meet at the cell edges ({@link BoxDrawing}).
  */
@@ -87,8 +89,7 @@ public final class TerminalRenderer {
         final int[] palette = mEmulator.mColors.mCurrentColors;
         final int cursorShape = mEmulator.getCursorStyle();
 
-        if (reverseVideo)
-            canvas.drawColor(palette[TextStyle.COLOR_INDEX_FOREGROUND], PorterDuff.Mode.SRC);
+        canvas.drawColor(palette[reverseVideo ? TextStyle.COLOR_INDEX_FOREGROUND : TextStyle.COLOR_INDEX_BACKGROUND], PorterDuff.Mode.SRC);
 
         mDrawnImages.clear();
         mDrawnIds.clear();
@@ -373,9 +374,20 @@ public final class TerminalRenderer {
         if (cursor != 0) {
             mTextPaint.setColor(cursor);
             float cursorHeight = mFontLineSpacingAndAscent - mFontAscent;
-            if (cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_UNDERLINE) cursorHeight /= 4.;
-            else if (cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR) right -= ((right - left) * 3) / 4.;
-            canvas.drawRect(left, y - cursorHeight, right, y, mTextPaint);
+            if (cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW) {
+                float stroke = Math.max(1f, Math.round(mTextSize / 11f));
+                float insetX = Math.min(stroke / 2f, (right - left) / 2f);
+                float insetY = Math.min(stroke / 2f, cursorHeight / 2f);
+                Paint.Style style = mTextPaint.getStyle();
+                mTextPaint.setStyle(Paint.Style.STROKE);
+                mTextPaint.setStrokeWidth(stroke);
+                canvas.drawRect(left + insetX, y - cursorHeight + insetY, right - insetX, y - insetY, mTextPaint);
+                mTextPaint.setStyle(style);
+            } else {
+                if (cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_UNDERLINE) cursorHeight /= 4.;
+                else if (cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR) right -= ((right - left) * 3) / 4.;
+                canvas.drawRect(left, y - cursorHeight, right, y, mTextPaint);
+            }
         }
 
         if ((effect & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) == 0) {

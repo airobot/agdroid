@@ -2,6 +2,8 @@ package dev.agdroid.ui
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.view.View
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
@@ -11,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
 import java.util.Properties
@@ -106,6 +109,92 @@ fun terminalColors(mode: ThemeMode): Properties = Properties().apply {
     }
 }
 
+/** Стиль курсора из темы мака (`HostLook.cursorStyle`, iOS `VTerminal.cursorStyles`); иное — блок. */
+fun terminalCursorStyle(style: String?): Int = when (style) {
+    "bar" -> com.termux.terminal.TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR
+    "underline" -> com.termux.terminal.TerminalEmulator.TERMINAL_CURSOR_STYLE_UNDERLINE
+    "block_hollow" -> com.termux.terminal.TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW
+    "block" -> com.termux.terminal.TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK
+    else -> com.termux.terminal.TerminalEmulator.DEFAULT_TERMINAL_CURSOR_STYLE
+}
+
+/**
+ * Мигает ли курсор терминала (iOS `VTerminal.apply` + `TerminalCanvas.syncBlink`):
+ * явный выбор программы (DECSCUSR 1..6 / DEC 12) имеет приоритет над темой мака (по умолчанию да).
+ */
+fun shouldBlinkCursor(
+    look: dev.agdroid.core.HostLook?,
+    live: Boolean,
+    covered: Boolean,
+    cursorHidden: Boolean = false,
+    programBlink: Boolean? = null,
+): Boolean = (programBlink ?: (look?.cursorBlink ?: true)) && live && !covered && !cursorHidden
+
+/** Тёмный ли цвет фона по Rec. 601 (agtermCore `ThemeBrightness.isDark`): порог яркости 0.5. */
+fun isDarkColor(argb: Int): Boolean {
+    val r = ((argb ushr 16) and 0xFF) / 255.0
+    val g = ((argb ushr 8) and 0xFF) / 255.0
+    val b = (argb and 0xFF) / 255.0
+    return 0.299 * r + 0.587 * g + 0.114 * b < 0.5
+}
+
+/** Тёмная ли тема мака по её фону (iOS `TerminalScreen.hostDark`); null — фон остаётся телефонным. */
+fun hostDark(look: dev.agdroid.core.HostLook?): Boolean? =
+    look?.background?.let(::hostColor)?.let(::isDarkColor)
+
+private tailrec fun Context.findActivity(): Activity? =
+    this as? Activity ?: (this as? ContextWrapper)?.baseContext?.findActivity()
+
+internal fun applySystemBarContrast(view: View, light: Boolean) {
+    if (view.isInEditMode) return
+    view.context.findActivity()?.window?.let { w ->
+        WindowCompat.getInsetsController(w, view).apply {
+            isAppearanceLightStatusBars = light
+            isAppearanceLightNavigationBars = light
+        }
+    }
+}
+
+/**
+ * Палитра Material для экрана терминала (iOS `HostsView.scheme`): если мак задал фон (`hostDark`), светлая или тёмная
+ * под него, чтобы шапка, фон окна и системные значки совпадали; иначе палитра приложения.
+ */
+fun paneColorScheme(mode: ThemeMode, hostDark: Boolean?): ColorScheme = when (hostDark) {
+    false -> Palettes.light
+    true -> if (mode == ThemeMode.BLACK) Palettes.black else Palettes.dark
+    null -> when (mode) {
+        ThemeMode.LIGHT -> Palettes.light
+        ThemeMode.BLACK -> Palettes.black
+        else -> Palettes.dark
+    }
+}
+
+/** Итоговый контраст системных значков: замок приложения перекрывает фон терминала под ним. */
+internal fun effectiveLightSystemBars(mode: ThemeMode, hostDark: Boolean?, locked: Boolean): Boolean =
+    if (locked) mode == ThemeMode.LIGHT else (hostDark?.let { !it } ?: (mode == ThemeMode.LIGHT))
+
+/** Контраст системных баров под фон терминала мака (`hostDark`); при уходе возвращает тему приложения. */
+@Composable
+internal fun HostDarkSystemBars(mode: ThemeMode, hostDark: Boolean?) {
+    val view = LocalView.current
+    val locked = AppLock.locked.value || TerminalLook.lockOverlay
+    DisposableEffect(hostDark) {
+        TerminalLook.hostDark = hostDark
+        onDispose { TerminalLook.hostDark = null }
+    }
+    DisposableEffect(view, mode, hostDark, locked) {
+        applySystemBarContrast(view, effectiveLightSystemBars(mode, hostDark, locked))
+        onDispose { applySystemBarContrast(view, mode == ThemeMode.LIGHT) }
+    }
+}
+
+/** Тема экрана терминала: подстраивает палитру Material и системные бары под `hostDark`; при уходе возвращает тему приложения. */
+@Composable
+internal fun TerminalPaneTheme(mode: ThemeMode, hostDark: Boolean?, content: @Composable () -> Unit) {
+    HostDarkSystemBars(mode, hostDark)
+    MaterialTheme(colorScheme = paneColorScheme(mode, hostDark), content = content)
+}
+
 @Composable
 fun AgTheme(content: @Composable () -> Unit) {
     val mode = resolveTheme(Appearance.theme.value, isSystemInDarkTheme())
@@ -114,15 +203,14 @@ fun AgTheme(content: @Composable () -> Unit) {
         ThemeMode.BLACK -> Palettes.black
         else -> Palettes.dark
     }
-    // значки строки состояния и навигации: тёмные на светлой теме, светлые на тёмной
+    // значки строки состояния и навигации: тёмные на светлой теме, светлые на тёмной;
+    // на экране терминала приоритет у фона темы мака (TerminalLook.hostDark), кроме экрана замка поверх него.
+    // Читаем состояние в композиции для подписки и перечитываем в SideEffect уже после DisposableEffect дочерних экранов.
+    val subscribed = effectiveLightSystemBars(mode, TerminalLook.hostDark, AppLock.locked.value || TerminalLook.lockOverlay)
     val view = LocalView.current
-    if (!view.isInEditMode) SideEffect {
-        (view.context as? Activity)?.window?.let { w ->
-            WindowCompat.getInsetsController(w, view).apply {
-                isAppearanceLightStatusBars = mode == ThemeMode.LIGHT
-                isAppearanceLightNavigationBars = mode == ThemeMode.LIGHT
-            }
-        }
+    SideEffect {
+        val current = effectiveLightSystemBars(mode, TerminalLook.hostDark, AppLock.locked.value || TerminalLook.lockOverlay)
+        applySystemBarContrast(view, if (current == subscribed) subscribed else current)
     }
     MaterialTheme(colorScheme = scheme, content = content)
 }
