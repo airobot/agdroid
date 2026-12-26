@@ -71,6 +71,8 @@ class FakeMac : AutoCloseable {
     @Volatile var attachRole = "leader"
     @Volatile var attachDrop: (() -> Unit)? = null
     @Volatile var attachExit: ((Int) -> Unit)? = null
+    @Volatile var attachEof: (() -> Unit)? = null
+    @Volatile var attachOut: ((String) -> Unit)? = null
     /** question presence / answer: строки команд, ответы мака, что пришло на stdin. */
     val presences = CopyOnWriteArrayList<String>()
     @Volatile var presenceReply = """{"ok":true}"""
@@ -203,6 +205,15 @@ class FakeMac : AutoCloseable {
             val nonce = Regex("'ZMX_MANAGED=([0-9a-f]+)'").find(command)!!.groupValues[1]
             attachDrop = { channel.session.close(true) } // обрыв = соединение пропало
             attachExit = { code -> exit.onExit(code) }
+            attachEof = {
+                runCatching {
+                    org.apache.sshd.common.channel.AbstractChannel::class.java
+                        .getDeclaredMethod("sendEof")
+                        .apply { isAccessible = true }
+                        .invoke(channel)
+                }
+            }
+            attachOut = { text -> synchronized(output) { output.write(text.toByteArray()); output.flush() } }
             synchronized(output) { output.write("hello\u001b]2;zmx-role;$nonce:$attachRole:${attaches.size}\u001b\\".toByteArray()); output.flush() }
             while (true) {
                 val b = input.read()

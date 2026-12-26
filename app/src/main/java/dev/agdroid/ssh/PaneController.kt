@@ -83,7 +83,14 @@ class PaneController(
     fun onRoleReport(text: String) {
         val report = ZmxLead.parse(text) ?: return
         val t = tracker ?: return
-        when (t.accept(report) ?: return) {
+        val accepted: ZmxLead.Role
+        val nextEpoch: Long
+        synchronized(coverLock) {
+            accepted = t.accept(report) ?: return
+            nextEpoch = ++sessionGen
+        }
+        _sessionEpoch.value = nextEpoch
+        when (accepted) {
             ZmxLead.Role.LEADER -> {
                 _state.value = Phase.Live
                 thread(isDaemon = true) {
@@ -111,16 +118,112 @@ class PaneController(
     /** Перед Ctrl+L агенту: он может напечатать весь разговор заново. Не из главного потока. */
     @Volatile var onRedraw: (() -> Unit)? = null
 
+    /** Opaque snapshot of live leadership/coverage generation for follow-up writes (e.g. delayed Return). */
+    data class WriteToken(val coverGen: Long, val sessionGen: Long)
+
+    /** Result of a gated user write: [written] is whether bytes went out; [followUp] is non-null only if a later Return is still eligible. */
+    data class WriteResult(val written: Boolean, val followUp: WriteToken? = null)
+
+    private val coverLock = Object()
+    @Volatile private var _inputCovered = false
+    @Volatile private var coverGen = 0L
+    @Volatile private var sessionGen = 0L
+    private val _sessionEpoch = MutableStateFlow(0L)
+    /** Monotonic epoch bumped on every attach, EOF retirement, close, or accepted leadership role transition. */
+    val sessionEpoch: StateFlow<Long> = _sessionEpoch
+
+    /** Терминал перекрыт видимой страницей или вопросом: пользовательский ввод закрыт, VT-ответы эмулятора идут. */
+    var inputCovered: Boolean
+        get() = _inputCovered
+        set(value) {
+            synchronized(coverLock) {
+                if (_inputCovered != value) {
+                    _inputCovered = value
+                    coverGen++
+                }
+            }
+        }
+
+    fun canFollowUp(token: WriteToken): Boolean {
+        if (_state.value != Phase.Live || !presenceOk) return false
+        return synchronized(coverLock) {
+            session != null && !_inputCovered && coverGen == token.coverGen && sessionGen == token.sessionGen
+        }
+    }
+
     override fun write(data: ByteArray, offset: Int, count: Int) {
-        if (_state.value != Phase.Live) return // ввод не-лидера демон всё равно выбросит
-        if (!presenceOk) return
-        val bytes = data.copyOfRange(offset, offset + count)
-        writeRaw(bytes)
-        onTyped?.invoke(bytes)
+        writeWithResult(data.copyOfRange(offset, offset + count)) {}
+    }
+
+    /** Enqueues a single user payload and reports delivery + whether a follow-up Return remains eligible. */
+    fun writeWithResult(bytes: ByteArray, onResult: (WriteResult) -> Unit) {
+        if (_state.value != Phase.Live || !presenceOk) {
+            onResult(WriteResult(written = false))
+            return
+        }
+        val token: WriteToken
+        val s: Session
+        synchronized(coverLock) {
+            val cur = session
+            if (_inputCovered || cur == null) {
+                onResult(WriteResult(written = false))
+                return
+            }
+            token = WriteToken(coverGen, sessionGen)
+            s = cur
+        }
+        writer.execute {
+            if (!canFollowUp(token) || session !== s) {
+                onResult(WriteResult(written = false))
+                return@execute
+            }
+            val ok = runCatching { synchronized(s) { s.stdin.write(bytes); s.stdin.flush() } }
+                .onFailure { System.err.println("agdroid: ввод не ушёл: $it") } // без android.util.Log: класс гоняется в JVM-тестах
+                .isSuccess
+            if (ok) onTyped?.invoke(bytes)
+            val eligible = ok && canFollowUp(token) && session === s
+            onResult(WriteResult(written = ok, followUp = if (eligible) token else null))
+        }
+    }
+
+    /** Writes a delayed follow-up payload (Return) only if the original write's coverage and session generations still match. */
+    fun writeFollowUp(bytes: ByteArray, token: WriteToken) {
+        val s = synchronized(coverLock) {
+            if (_state.value != Phase.Live || !presenceOk || _inputCovered || coverGen != token.coverGen || sessionGen != token.sessionGen) null
+            else session
+        } ?: return
+        writer.execute {
+            if (!canFollowUp(token) || session !== s) return@execute
+            val ok = runCatching { synchronized(s) { s.stdin.write(bytes); s.stdin.flush() } }
+                .onFailure { System.err.println("agdroid: ввод не ушёл: $it") }
+                .isSuccess
+            if (ok) onTyped?.invoke(bytes)
+        }
+    }
+
+    override fun writeReply(data: ByteArray, offset: Int, count: Int) {
+        if (_state.value != Phase.Live || !presenceOk) return
+        writeRaw(data.copyOfRange(offset, offset + count))
     }
 
     /** Сеть только не из главного потока (Android запрещает): ввод идёт через свою очередь. */
     private val writer = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "pane-writer").apply { isDaemon = true } }
+
+    internal fun enqueueWriterBarrier(action: () -> Unit) = writer.execute(action)
+    internal var onBeforeRetireSession: ((Int) -> Unit)? = null
+    internal var onAfterRetireSession: ((Int) -> Unit)? = null
+
+    private fun retireSession(s: Session) {
+        val retired = synchronized(coverLock) {
+            if (session === s) {
+                session = null
+                ++sessionGen
+            } else {
+                null
+            }
+        }
+        if (retired != null) _sessionEpoch.value = retired
+    }
 
     private fun writeRaw(bytes: ByteArray) {
         val s = session ?: return
@@ -143,7 +246,14 @@ class PaneController(
     override fun close() {
         if (closing) return
         closing = true
-        val s = session
+        val s: Session?
+        val nextEpoch: Long
+        synchronized(coverLock) {
+            s = session
+            session = null
+            nextEpoch = ++sessionGen
+        }
+        _sessionEpoch.value = nextEpoch
         thread(name = "pane-close") {
             runCatching { s?.close() }
             val c = conn
@@ -188,7 +298,14 @@ class PaneController(
             // attach даже не открылся: повторяем с теми же параметрами
             return retry(UiText.from(e), claim, reclaim, failures)
         }
-        session = s
+        val publishedEpoch = synchronized(coverLock) {
+            if (closing) null else {
+                session = s
+                ++sessionGen
+            }
+        }
+        if (publishedEpoch == null) { runCatching { s.close() }; return }
+        _sessionEpoch.value = publishedEpoch
         // дедлайн открытия: без отчёта о роли за 10 с считаем, что не открылось
         thread(isDaemon = true) {
             Thread.sleep(openDeadlineMs)
@@ -209,6 +326,9 @@ class PaneController(
                 if (tail.length > 512) tail.delete(0, tail.length - 256)
             }
         } catch (_: Exception) {}
+        onBeforeRetireSession?.invoke(serial)
+        retireSession(s)
+        onAfterRetireSession?.invoke(serial)
         s.waitForCondition(ChannelCondition.EXIT_STATUS, 1000)
         val exit = s.exitStatus
         runCatching { s.close() }

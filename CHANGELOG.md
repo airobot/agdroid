@@ -6,6 +6,12 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Fixed
+
+- Hiding stacked pages over the terminal now reveals the terminal in one tap, uncovers terminal input, and keeps hidden or covered pages out of TalkBack, Back navigation and log polling (as on the iPhone).
+- The overlay page bar always shows the verified site or file name first (`http://` kept as a warning) with the page `<title>` below it, clears stale titles on navigation, and hides navigation and reload bar buttons when the page has no navigation while keeping the error screen's Reload button reachable.
+- A localhost link opened from the terminal comes back with its hidden state after a reconnect or taking back the pane until you close it or the session ends (as on the iPhone).
+
 ## [0.13.0] - 2026-12-25
 
 ### Changed

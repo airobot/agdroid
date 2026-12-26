@@ -212,6 +212,305 @@ class PresentStreamTest {
         dev.close()
     }
 
+    @Test fun clickedLoopbackLinkSurvivesReconnectAndLeadRegainWithHiddenState() {
+        val s = leading()
+        val dev = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        val accept = kotlin.concurrent.thread(isDaemon = true) {
+            while (!dev.isClosed) {
+                runCatching { dev.accept().use { it.getOutputStream().write("HTTP/1.0 200 OK\r\n\r\nhi".toByteArray()) } }
+            }
+        }
+        try {
+            val url = "http://user:secret@localhost:${dev.localPort}/app?token=123#frag"
+            val expectedOrigin = "http://localhost:${dev.localPort}"
+            assertTrue(s.pages.openLink(url))
+            val first = s.pages.shown.value.single()
+            assertEquals(PanePages.LINK, first.slot)
+            assertEquals(expectedOrigin, first.page.identity)
+            assertEquals(expectedOrigin, first.page.displayIdentity())
+            assertEquals(false, first.state.hidden)
+
+            // Hide the link, then drop the presentation stream: reconnect must restore it still hidden.
+            s.pages.hideAll()
+            assertEquals(true, s.pages.shown.value.single().state.hidden)
+            assertNull(s.pages.covering)
+
+            mac.presentDrop!!()
+            runBlocking { withTimeout(5000) { s.link.first { it == PresentStream.Link.CONNECTING } } }
+            runBlocking { withTimeout(5000) { s.pages.shown.first { it.isEmpty() } } }
+            live(s)
+            val afterReconnect = runBlocking { withTimeout(5000) { s.pages.shown.first { it.isNotEmpty() }.single() } }
+            assertEquals(PanePages.LINK, afterReconnect.slot)
+            assertEquals(expectedOrigin, afterReconnect.page.identity)
+            assertEquals(true, afterReconnect.state.hidden)
+            assertNull(s.pages.covering)
+            val body = java.net.Socket("127.0.0.1", afterReconnect.forward!!.port).use {
+                it.soTimeout = 5000; it.getInputStream().readBytes().toString(Charsets.UTF_8)
+            }
+            assertTrue(body, body.endsWith("hi"))
+
+            // Unhide, lose lead, and regain lead: link returns visible.
+            s.pages.setHidden(afterReconnect.page.page, false)
+            assertEquals(afterReconnect.page.page, s.pages.covering?.page?.page)
+            s.setLeading(false)
+            runBlocking { withTimeout(5000) { s.pages.shown.first { it.isEmpty() } } }
+            // Stream drop while not leading must NOT reopen the link before lead returns.
+            mac.presentDrop!!()
+            runBlocking { withTimeout(5000) { s.link.first { it == PresentStream.Link.CONNECTING } } }
+            live(s)
+            assertTrue(s.pages.shown.value.isEmpty())
+
+            s.setLeading(true)
+            val afterLead = runBlocking { withTimeout(5000) { s.pages.shown.first { it.isNotEmpty() }.single() } }
+            assertEquals(PanePages.LINK, afterLead.slot)
+            assertEquals(false, afterLead.state.hidden)
+
+            // Explicit user close forgets the link so reconnect does not bring it back.
+            s.pages.closeByUser(afterLead.page.page)
+            runBlocking { withTimeout(5000) { s.pages.shown.first { it.isEmpty() } } }
+            mac.presentDrop!!()
+            runBlocking { withTimeout(5000) { s.link.first { it == PresentStream.Link.CONNECTING } } }
+            live(s)
+            assertTrue(s.pages.shown.value.isEmpty())
+
+            // Session end also forgets an open link.
+            assertTrue(s.pages.openLink(url))
+            assertEquals(1, s.pages.shown.value.size)
+            send("ended", "\"ended\":{}")
+            runBlocking { withTimeout(5000) { s.link.first { it == PresentStream.Link.ENDED } } }
+            runBlocking { withTimeout(5000) { s.pages.shown.first { it.isEmpty() } } }
+            s.pages.reopenLink()
+            assertTrue(s.pages.shown.value.isEmpty())
+
+            // The Mac never hears of link pages.
+            val linkIds = setOf(first.page.page, afterReconnect.page.page, afterLead.page.page)
+            assertTrue(mac.presentReceived.none { msg -> linkIds.any { it in msg } })
+        } finally {
+            dev.close()
+            accept.join(500)
+        }
+    }
+
+    @Test fun reopenLinkRaceWithLeadLossStopsStaleForwardAndPublishesNothing() {
+        val s = leading()
+        val dev = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        try {
+            val url = "http://localhost:${dev.localPort}/"
+            assertTrue(s.pages.openLink(url))
+            s.pages.takeDown()
+
+            val enteredBind = java.util.concurrent.CountDownLatch(1)
+            val releaseBind = java.util.concurrent.CountDownLatch(1)
+            var stalePort = -1
+            s.pages.startForward = { target, tunnel ->
+                val fw = PhoneForward.start(target, tunnel)!!
+                stalePort = fw.port
+                enteredBind.countDown()
+                assertTrue(releaseBind.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                fw
+            }
+
+            val worker = kotlin.concurrent.thread(isDaemon = true) { s.pages.reopenLink() }
+            assertTrue(enteredBind.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            // Lead is lost while reopenLink is mid-bind.
+            s.setLeading(false)
+            releaseBind.countDown()
+            worker.join(5000)
+
+            assertTrue(s.pages.shown.value.isEmpty())
+            assertTrue("stale forward port $stalePort must be closed", runCatching { java.net.Socket("127.0.0.1", stalePort).close() }.isFailure)
+        } finally {
+            dev.close()
+        }
+    }
+
+    @Test fun reopenLinkBindFailureSurfacesFailedLinkAndRetryRecovers() {
+        val s = leading()
+        val dev = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        try {
+            val url = "http://localhost:${dev.localPort}/dev"
+            assertTrue(s.pages.openLink(url))
+            s.pages.hideAll()
+            s.pages.takeDown()
+
+            // Bind failure during reopen still mounts a failed LINK page so the user can see, close, or retry it.
+            s.pages.startForward = { _, _ -> null }
+            s.pages.reopenLink()
+            val failed = s.pages.shown.value.single()
+            assertEquals(PanePages.LINK, failed.slot)
+            assertEquals("failed", failed.state.load)
+            assertEquals(PanePages.NO_FORWARD, failed.state.error)
+            assertEquals(true, failed.state.hidden)
+            assertNull(failed.forward)
+
+            // Retry recovers with a live forward and preserves hidden state.
+            s.pages.startForward = PhoneForward::start
+            assertTrue(s.pages.retryLink(failed.page.page))
+            val recovered = s.pages.shown.value.single()
+            assertEquals(PanePages.LINK, recovered.slot)
+            assertEquals("loading", recovered.state.load)
+            assertNull(recovered.state.error)
+            assertEquals(true, recovered.state.hidden)
+            assertTrue(recovered.forward != null)
+        } finally {
+            dev.close()
+        }
+    }
+
+    @Test fun serializedStackMutationsNeverDropAcknowledgedHide() {
+        val s = leading()
+        val sessionPage = "6AC1F12D-6865-4A48-9E7D-51A055FFBBC1"
+        val panePage = "7BD2E23E-7976-5B59-AF8E-62B166AACCD2"
+        send("page.request", """"page":{"page":"$sessionPage","offer":1,"token":"T1","identity":"a.example","javascript":false,"navigation":false,"source":{"url":{"_0":"https://a.example/"}}}""")
+        mac.awaitPresent { it.contains(sessionPage) && it.contains("page.state") }
+
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        try {
+            s.pages.startForward = { target, tunnel ->
+                entered.countDown()
+                assertTrue(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                PhoneForward.start(target, tunnel)
+            }
+            val adder = kotlin.concurrent.thread(isDaemon = true) {
+                s.pages.request(
+                    Presentation.Frame.PageRequest(
+                        gen = 7, rev = 99, pageId = panePage, offer = 2, pane = pane,
+                        page = dev.agdroid.core.PresentationPage(panePage, "T2", "http://localhost:${server.localPort}", dev.agdroid.core.PageSource.Forwarded("http://localhost:${server.localPort}/")),
+                    ),
+                    leading = true,
+                    pane = pane,
+                )
+            }
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            // UI hides the already-open session page while pane page is still binding its forward.
+            s.pages.hideAll()
+            mac.awaitPresent { it.contains(sessionPage) && it.contains("\"hidden\":true") }
+            release.countDown()
+            adder.join(5000)
+
+            val byId = s.pages.shown.value.associateBy { it.page.page }
+            assertEquals(true, byId.getValue(sessionPage).state.hidden)
+            assertEquals(false, byId.getValue(panePage).state.hidden)
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test fun staleChannelLossDoesNotRemoveReplacementOfferWithSameUuid() {
+        val s = leading()
+        mac.pageTokens += "T1"
+        mac.pageTokens += "T2"
+        mac.pageFiles["/a.md"] = "text/markdown" to "# Fresh".toByteArray()
+
+        val callbackEntered = java.util.concurrent.CountDownLatch(1)
+        val releaseCallback = java.util.concurrent.CountDownLatch(1)
+        val callbackFinished = java.util.concurrent.CountDownLatch(1)
+        val intercepted = java.util.concurrent.atomic.AtomicBoolean(false)
+        s.pages.onChannelClosed = { run ->
+            if (intercepted.compareAndSet(false, true)) {
+                callbackEntered.countDown()
+                assertTrue(releaseCallback.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                try {
+                    run()
+                } finally {
+                    callbackFinished.countDown()
+                }
+            } else {
+                run()
+            }
+        }
+
+        send("page.request", """"page":{"page":"$pageId","offer":1,"token":"T1","identity":"a.md","javascript":false,"navigation":false,"pane":"$pane","source":{"markdown":{"path":"/a.md"}}}""")
+        mac.awaitPresent { it.contains("\"offer\":1") && it.contains("page.state") }
+        runBlocking { withTimeout(5000) { s.pages.shown.first { it.firstOrNull()?.client != null } } }
+
+        // Tear down offer 1: its async onClosed callback is now held right before lost(pageId, admissionA).
+        s.pages.takeDown()
+        assertTrue(callbackEntered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+
+        // Admit replacement offer 2 reusing the same UUID and verify its channel is live.
+        send("page.request", """"page":{"page":"$pageId","offer":2,"token":"T2","identity":"a.md","javascript":false,"navigation":false,"pane":"$pane","source":{"markdown":{"path":"/a.md"}}}""")
+        mac.awaitPresent { it.contains("\"offer\":2") && it.contains("page.state") }
+        runBlocking { withTimeout(5000) { s.pages.shown.first { it.firstOrNull()?.offer == 2 && it.firstOrNull()?.client != null } } }
+        assertEquals("# Fresh", s.pages.fetch(pageId, "/a.md").body.toString(Charsets.UTF_8))
+
+        // Release offer 1's held onClosed callback and wait for it to finish; offer 2 must survive and remain usable.
+        releaseCallback.countDown()
+        assertTrue(callbackFinished.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        val current = s.pages.shown.value.single()
+        assertEquals(2, current.offer)
+        assertEquals("# Fresh", s.pages.fetch(pageId, "/a.md").body.toString(Charsets.UTF_8))
+        assertTrue(mac.presentReceived.none { it.contains("channel-lost") && it.contains("\"offer\":2") })
+    }
+
+    @Test fun setLeadingDoesNotBlockWhileSshConnectIsInFlight() {
+        val enteredConnect = java.util.concurrent.CountDownLatch(1)
+        val releaseConnect = java.util.concurrent.CountDownLatch(1)
+        val s = PresentStream(
+            connect = {
+                enteredConnect.countDown()
+                assertTrue(releaseConnect.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                connect()
+            },
+            session = "SESSION-1",
+            pane = pane,
+            backoffMs = { 50 },
+        ).also { stream = it; it.start() }
+
+        assertTrue(enteredConnect.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        val leadDone = java.util.concurrent.CountDownLatch(1)
+        kotlin.concurrent.thread(isDaemon = true) {
+            // Both no-op false and state-changing true must return immediately without waiting on connect().
+            s.setLeading(false)
+            s.setLeading(true)
+            leadDone.countDown()
+        }
+        assertTrue("setLeading must not block on SSH connect()", leadDone.await(1, java.util.concurrent.TimeUnit.SECONDS))
+        releaseConnect.countDown()
+        live(s)
+        mac.awaitPresent { it.contains("lead.report") && it.contains(pane) }
+    }
+
+    @Test fun closingClickedLinkDoesNotRejectConcurrentlyBindingMacForwardedPage() {
+        val s = leading()
+        val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        try {
+            val url = "http://localhost:${server.localPort}/"
+            assertTrue(s.pages.openLink(url))
+            val linkId = s.pages.shown.value.single().page.page
+
+            val entered = java.util.concurrent.CountDownLatch(1)
+            val release = java.util.concurrent.CountDownLatch(1)
+            s.pages.startForward = { target, tunnel ->
+                entered.countDown()
+                assertTrue(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                PhoneForward.start(target, tunnel)
+            }
+            val worker = kotlin.concurrent.thread(isDaemon = true) {
+                s.pages.request(
+                    Presentation.Frame.PageRequest(
+                        gen = 7, rev = 55, pageId = pageId, offer = 5, pane = pane,
+                        page = dev.agdroid.core.PresentationPage(pageId, "FT", "http://localhost:${server.localPort}", dev.agdroid.core.PageSource.Forwarded(url)),
+                    ),
+                    leading = true,
+                    pane = pane,
+                )
+            }
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            // Closing the user's clicked link must bump linkEpoch only, NOT teardownEpoch for the Mac page.
+            s.pages.closeByUser(linkId)
+            release.countDown()
+            worker.join(5000)
+
+            assertEquals(listOf(pageId), s.pages.shown.value.map { it.page.page })
+            mac.awaitPresent { it.contains(pageId) && it.contains("page.state") && it.contains("\"offer\":5") }
+        } finally {
+            server.close()
+        }
+    }
+
     @Test fun forwardedPageToAnotherHostIsRejected() {
         leading()
         pageRequest("FX", """{"forwarded":{"_0":"http://example.com:80/"}}""")

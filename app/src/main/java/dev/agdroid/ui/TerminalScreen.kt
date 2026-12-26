@@ -174,6 +174,8 @@ fun TerminalChrome(
     opening: Boolean = false,
     /** Страница поверх терминала раскрыта на весь экран поверх панелей (прокрутили вниз): размер терминала не меняется. */
     expandOverlay: Boolean = false,
+    /** Стирать ли черновик сразу на нажатии (false, когда экран ждёт подтверждения записи в pty). */
+    clearOnCompose: Boolean = true,
     terminal: @Composable (Modifier) -> Unit,
 ) {
     val live = phase == PaneController.Phase.Live
@@ -264,10 +266,11 @@ fun TerminalChrome(
                     }
                     // спрятана, а не убрана: без неё терминал вырос бы, и панель на маке поменяла бы размер
                     val off = compose.open
-                    Box(Modifier.onSizeChanged { keyBarHeight = it.height }.alpha(if (off) 0f else 1f)
-                        .then(if (off) Modifier.clearAndSetSemantics {} else Modifier)) {
-                        if (off) KeyBar(ctrl, {}, {}, onPaste = {}, onCompose = {}, onKeyboard = {})
-                        else KeyBar(ctrl, onKey, onCtrl, onPaste = onPaste, onCompose = { compose.open = true }, onKeyboard = onKeyboard,
+                    val keysDisabled = off || covered
+                    Box(Modifier.onSizeChanged { keyBarHeight = it.height }.alpha(if (off) 0f else if (covered) 0.38f else 1f)
+                        .then(if (keysDisabled) Modifier.clearAndSetSemantics {} else Modifier)) {
+                        if (keysDisabled) KeyBar(ctrl, {}, {}, onPaste = {}, onCompose = {}, onKeyboard = {}, enabled = false)
+                        else KeyBar(ctrl, onKey, onCtrl, onPaste = onPaste, onCompose = { if (!compose.pastePending) { compose.syncWithDrafts(); compose.open = true } }, onKeyboard = onKeyboard,
                             draftWaiting = compose.text.isNotEmpty())
                     }
                 }
@@ -281,11 +284,16 @@ fun TerminalChrome(
                     ComposePanel(
                         compose, colors = composeColors, sends = composeSends,
                         reason = if (live) null else stringResource(R.string.compose_paused),
-                        enabled = live && compose.text.isNotEmpty(),
+                        enabled = live && !compose.sending && compose.text.isNotEmpty(),
                         travel = { room -> maxOf(0, room - panelHeight) },
                         modifier = Modifier.align(if (compose.atBottom) Alignment.BottomCenter else Alignment.TopCenter)
                             .padding(8.dp).onSizeChanged { panelHeight = it.height },
-                        onSubmit = { onCompose(compose.text, composeSends); compose.text = ""; compose.open = false },
+                        onSubmit = {
+                            val submitted = compose.text
+                            onCompose(submitted, composeSends)
+                            if (clearOnCompose) compose.text = ""
+                            compose.open = false
+                        },
                     )
                 }
             }
@@ -320,11 +328,48 @@ fun TerminalChrome(
 class ComposeState(atBottom: Boolean = false, private val drafts: dev.agdroid.core.ComposeDrafts? = null,
                    private val pane: String = "", private val session: String = "") {
     var open by mutableStateOf(false)
+    /** True while the paste payload is still queued in the writer thread before acknowledgement/discard. */
+    var pastePending by mutableStateOf(false)
+    /** True from paste enqueue until settlement (write completion for Insert, or Return dispatch/cancellation for Send). */
+    var sending by mutableStateOf(false)
     private var typed by mutableStateOf(drafts?.text(pane).orEmpty())
+    private var localRevision = drafts?.revision(pane) ?: 0L
     var text: String
         get() = typed
-        set(value) { typed = value; drafts?.keep(pane, session, value) }
+        set(value) {
+            typed = value
+            localRevision = drafts?.keep(pane, session, value) ?: (localRevision + 1)
+        }
     var atBottom by mutableStateOf(atBottom)
+
+    fun currentRevision(): Long = drafts?.revision(pane) ?: localRevision
+
+    /** Clears the submitted draft only if neither local state nor shared ComposeDrafts moved to a newer revision. */
+    fun clearSubmitted(submittedText: String, submittedRevision: Long) {
+        if (drafts != null) {
+            if (drafts.dropIfRevision(pane, submittedRevision) && typed == submittedText && localRevision == submittedRevision) {
+                typed = ""
+                localRevision = 0L
+            }
+        } else if (typed == submittedText && localRevision == submittedRevision) {
+            typed = ""
+        }
+    }
+
+    /** Reconciles an unedited local copy with shared [ComposeDrafts] (e.g. after an older instance clears a delivered draft). */
+    fun syncWithDrafts() {
+        val shared = drafts ?: return
+        val cur = shared.drafts.value[pane]
+        if (cur == null) {
+            if (typed.isNotEmpty()) {
+                typed = ""
+                localRevision = 0L
+            }
+        } else if (cur.revision != localRevision) {
+            typed = cur.text
+            localRevision = cur.revision
+        }
+    }
 }
 
 /** Цвета терминала для панели «Текст»: она выглядит его частью (iOS ComposePanel). */
@@ -377,6 +422,11 @@ private fun ComposePanel(
                 val style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace, color = fg)
                 // вернувшийся черновик дописывают: каретка в конце, а не в начале
                 var value by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(state.text, androidx.compose.ui.text.TextRange(state.text.length))) }
+                LaunchedEffect(state.text) {
+                    if (value.text != state.text) {
+                        value = androidx.compose.ui.text.input.TextFieldValue(state.text, androidx.compose.ui.text.TextRange(state.text.length))
+                    }
+                }
                 androidx.compose.foundation.text.BasicTextField(
                     // клавиатура может дописать подчёркнутое слово уже после «Отправить»: оно не должно вернуться черновиком
                     value, { if (state.open) { value = it; state.text = it.text } },
@@ -468,7 +518,7 @@ object ComposePrefs {
  */
 @Composable
 private fun KeyBar(ctrl: Boolean, onKey: (TerminalKey) -> Unit, onCtrl: () -> Unit, onPaste: () -> Unit, onCompose: () -> Unit, onKeyboard: () -> Unit,
-                   draftWaiting: Boolean = false) {
+                   draftWaiting: Boolean = false, enabled: Boolean = true) {
     // сетка 7 колонок: стрелки перевёрнутой «Т», как на клавиатуре ноутбука — ↑ ровно над ↓, ← и → по бокам от ↓
     BoxWithConstraints(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(6.dp).testTag("keybar")) {
         val gap = 6.dp
@@ -476,24 +526,24 @@ private fun KeyBar(ctrl: Boolean, onKey: (TerminalKey) -> Unit, onCtrl: () -> Un
         val one = Modifier.width(cell)
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
             Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                KeyCap("Esc", one) { onKey(TerminalKey.ESC) }
-                KeyCap("Tab", one) { onKey(TerminalKey.TAB) }
-                KeyCap("⇧Tab", one) { onKey(TerminalKey.SHIFT_TAB) }
-                KeyCap("^C", one) { onKey(TerminalKey.CTRL_C) }
-                KeyCap("Ctrl", one, selected = ctrl, onClick = onCtrl)
-                KeyCap(null, one, icon = Icons.Outlined.ArrowUpward, description = stringResource(R.string.key_up), repeat = true) { onKey(TerminalKey.UP) }
-                KeyCap(null, one, icon = Icons.Outlined.ContentPaste, description = stringResource(R.string.key_paste), onClick = onPaste)
+                KeyCap("Esc", one, enabled = enabled) { onKey(TerminalKey.ESC) }
+                KeyCap("Tab", one, enabled = enabled) { onKey(TerminalKey.TAB) }
+                KeyCap("⇧Tab", one, enabled = enabled) { onKey(TerminalKey.SHIFT_TAB) }
+                KeyCap("^C", one, enabled = enabled) { onKey(TerminalKey.CTRL_C) }
+                KeyCap("Ctrl", one, selected = ctrl, enabled = enabled, onClick = onCtrl)
+                KeyCap(null, one, icon = Icons.Outlined.ArrowUpward, description = stringResource(R.string.key_up), repeat = true, enabled = enabled) { onKey(TerminalKey.UP) }
+                KeyCap(null, one, icon = Icons.Outlined.ContentPaste, description = stringResource(R.string.key_paste), enabled = enabled, onClick = onPaste)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                KeyCap(null, one, icon = Icons.Outlined.Keyboard, description = stringResource(R.string.key_keyboard), onClick = onKeyboard)
+                KeyCap(null, one, icon = Icons.Outlined.Keyboard, description = stringResource(R.string.key_keyboard), enabled = enabled, onClick = onKeyboard)
                 // точка — ждёт неотправленный черновик (iOS DraftDot)
-                KeyCap(null, one, icon = Icons.Outlined.EditNote, description = stringResource(R.string.key_compose), onClick = onCompose,
+                KeyCap(null, one, icon = Icons.Outlined.EditNote, description = stringResource(R.string.key_compose), enabled = enabled, onClick = onCompose,
                     state = if (draftWaiting) stringResource(R.string.draft_waiting) else null, dot = draftWaiting)
                 // Enter на две колонки вместе с промежутком: следующие клавиши остаются в сетке
-                KeyCap(null, Modifier.width(cell * 2 + gap), icon = Icons.AutoMirrored.Outlined.KeyboardReturn, description = stringResource(R.string.key_enter)) { onKey(TerminalKey.ENTER) }
-                KeyCap(null, one, icon = Icons.AutoMirrored.Outlined.ArrowBack, description = stringResource(R.string.key_left), repeat = true) { onKey(TerminalKey.LEFT) }
-                KeyCap(null, one, icon = Icons.Outlined.ArrowDownward, description = stringResource(R.string.key_down), repeat = true) { onKey(TerminalKey.DOWN) }
-                KeyCap(null, one, icon = Icons.AutoMirrored.Outlined.ArrowForward, description = stringResource(R.string.key_right), repeat = true) { onKey(TerminalKey.RIGHT) }
+                KeyCap(null, Modifier.width(cell * 2 + gap), icon = Icons.AutoMirrored.Outlined.KeyboardReturn, description = stringResource(R.string.key_enter), enabled = enabled) { onKey(TerminalKey.ENTER) }
+                KeyCap(null, one, icon = Icons.AutoMirrored.Outlined.ArrowBack, description = stringResource(R.string.key_left), repeat = true, enabled = enabled) { onKey(TerminalKey.LEFT) }
+                KeyCap(null, one, icon = Icons.Outlined.ArrowDownward, description = stringResource(R.string.key_down), repeat = true, enabled = enabled) { onKey(TerminalKey.DOWN) }
+                KeyCap(null, one, icon = Icons.AutoMirrored.Outlined.ArrowForward, description = stringResource(R.string.key_right), repeat = true, enabled = enabled) { onKey(TerminalKey.RIGHT) }
             }
         }
     }
@@ -508,19 +558,21 @@ private fun KeyCap(
     description: String? = null,
     selected: Boolean = false,
     repeat: Boolean = false,
+    enabled: Boolean = true,
     state: String? = null,
     dot: Boolean = false,
     onClick: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
-    val press = if (repeat) Modifier.pointerInput(Unit) {
+    val press = if (repeat) Modifier.pointerInput(enabled) {
+        if (!enabled) return@pointerInput
         detectTapGestures(onPress = {
             val job = scope.launch { onClick(); delay(400); while (true) { onClick(); delay(70) } }
             tryAwaitRelease()
             job.cancel()
         })
-    } else Modifier.clickable(onClick = onClick)
+    } else Modifier.clickable(enabled = enabled, onClick = onClick)
     Surface(
         modifier = modifier.height(44.dp).clip(RoundedCornerShape(10.dp)).then(press)
             .semantics { role = Role.Button; if (description != null) contentDescription = description; this.selected = selected
@@ -581,9 +633,14 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
             else -> hold.release() // последние слова панели видны
         }
     }
-    // масштаб пальцами меняет сетку, а значит размер панели на маке: только пока телефон ведёт панель и вопроса нет (как iOS)
+    // масштаб пальцами меняет сетку, а значит размер панели на маке: только пока телефон ведёт панель и ничего её не перекрывает (как iOS)
     val askShown = stream?.ask?.collectAsState()?.value != null
-    val zoomable = androidx.compose.runtime.rememberUpdatedState(phase == PaneController.Phase.Live && !askShown)
+    val shownPages by (stream?.pages?.shown ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList()) }).collectAsState()
+    val pageCovered = shownPages.any { !it.state.hidden }
+    val covered = pageCovered || askShown
+    controller.inputCovered = covered
+    val coveredNow = androidx.compose.runtime.rememberUpdatedState(covered)
+    val zoomable = androidx.compose.runtime.rememberUpdatedState(phase == PaneController.Phase.Live && !covered)
     // поток событий сессии: мак узнаёт, что панель ведёт телефон, и шлёт сюда вопросы и страницы
     if (stream != null) {
         DisposableEffect(stream) {
@@ -625,28 +682,33 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
     }
     DisposableEffect(Unit) { onDispose { TerminalLook.background = null } }
 
-    // страница поверх терминала: клавиатура не должна печатать в скрытую под ней строку
-    val covered = stream?.pages?.shown?.collectAsState()?.value?.isNotEmpty() == true
-    LaunchedEffect(covered) {
-        val view = holder[0] ?: return@LaunchedEffect
-        if (covered && view.hasFocus()) {
-            context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(view.windowToken, 0)
-            view.clearFocus()
-        }
-    }
-
     val compose = remember(controller) { ComposeState(atBottom = ComposePrefs.atBottom(context), drafts, draftPane.orEmpty(), draftSession.orEmpty()) }
+    val sharedDrafts by (drafts?.drafts ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyMap()) }).collectAsState()
+    LaunchedEffect(sharedDrafts, draftPane) { compose.syncWithDrafts() }
+    val sessionEpoch by controller.sessionEpoch.collectAsState()
     val bars = remember(controller) { PageBars() }
     val scope = rememberCoroutineScope()
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     val sender = remember(session) {
         dev.agdroid.core.ComposeSend(
-            paste = { session.emulator?.paste(it) }, // с bracketed paste, если программа его включила
-            enter = { session.write("\r".toByteArray(), 0, 1) },
+            paste = { if (!coveredNow.value) session.emulator?.paste(it) }, // с bracketed paste, если программа его включила
+            enter = { if (!coveredNow.value) session.write("\r".toByteArray(), 0, 1) },
             later = { ms, action -> val job = scope.launch { delay(ms); action() }; { job.cancel() } },
         )
     }
-    // Enter после вставки уходит, только пока панель всё ещё ведёт телефон
-    LaunchedEffect(phase) { if (phase != PaneController.Phase.Live) sender.drop() }
+    // страница или вопрос поверх терминала: клавиатура, отложенный Enter и фокус не должны попадать под перекрытие
+    LaunchedEffect(covered) {
+        if (covered) {
+            sender.drop()
+            val view = holder[0] ?: return@LaunchedEffect
+            if (view.hasFocus()) {
+                context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(view.windowToken, 0)
+                view.clearFocus()
+            }
+        }
+    }
+    // Enter после вставки уходит, только пока панель всё ещё ведёт телефон в той же эпохе лидерства/attach
+    LaunchedEffect(phase, sessionEpoch) { sender.dropIfInvalid() }
     // курсор терминала прячется, пока каретка — в «Тексте» (iOS #1295)
     LaunchedEffect(compose.open) { holder[0]?.setCursorHidden(compose.open) }
     // схему Termux эффект выше обновит позже этой композиции: цвета мака берём из его темы напрямую
@@ -658,11 +720,12 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
 
     TerminalChrome(
         title = title, phase = phase, ctrl = ctrl, subtitle = subtitle, side = side, onBack = onBack, agentStatus = agentStatus,
-        compose = compose, composeSends = ComposePrefs.sends(context), covered = covered, opening = hold.opening, expandOverlay = covered && bars.hidden,
+        compose = compose, composeSends = ComposePrefs.sends(context), covered = covered, opening = hold.opening, expandOverlay = pageCovered && bars.hidden,
+        clearOnCompose = false,
         composeColors = ComposeColors(Color(background), Color(foreground)),
         overlay = {
             if (stream != null) {
-                PaneOverlay(stream.pages, bars)
+                PaneOverlay(stream.pages, bars, askShown = askShown)
                 HudOverlay(stream, Color(background), Color(foreground)) // над страницами, как на маке
             }
         },
@@ -671,16 +734,49 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
         onTakeBack = { controller.takeBack() },
         onRetrySize = { controller.retrySize() },
         onPhoneSize = { controller.openAtPhoneSize() },
-        onPaste = { hold.release(); SessionClient(context) { holder[0] }.onPasteTextFromClipboard(session) },
+        onPaste = { if (!coveredNow.value) { hold.release(); SessionClient(context) { holder[0] }.onPasteTextFromClipboard(session) } },
         onKeyboard = {
+            if (coveredNow.value) return@TerminalChrome
             val view = holder[0] ?: return@TerminalChrome
             val imm = context.getSystemService(InputMethodManager::class.java)
             val shown = androidx.core.view.ViewCompat.getRootWindowInsets(view)?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
             if (shown) imm.hideSoftInputFromWindow(view.windowToken, 0) else { view.requestFocus(); imm.showSoftInput(view, 0) }
         },
-        onCtrl = { ctrl = !ctrl },
-        onCompose = { text, send -> hold.release(); if (send) sender.send(text) else session.emulator?.paste(text) },
+        onCtrl = { if (!coveredNow.value) ctrl = !ctrl },
+        onCompose = { text, send ->
+            if (!coveredNow.value && !compose.sending && !sender.sending) {
+                val payload = session.emulator?.formatPaste(text)?.toByteArray(Charsets.UTF_8)
+                if (payload != null) {
+                    val submittedRevision = compose.currentRevision()
+                    hold.release()
+                    compose.pastePending = true
+                    compose.sending = true
+                    controller.writeWithResult(payload) { result ->
+                        mainHandler.post {
+                            compose.pastePending = false
+                            if (result.written) {
+                                compose.clearSubmitted(text, submittedRevision)
+                                val token = result.followUp
+                                if (send && token != null && !coveredNow.value && controller.canFollowUp(token)) {
+                                    val armed = sender.scheduleEnter(
+                                        enterAction = { controller.writeFollowUp("\r".toByteArray(), token) },
+                                        onSettled = { if (!compose.pastePending) compose.sending = false },
+                                        eligible = { !coveredNow.value && controller.canFollowUp(token) },
+                                    )
+                                    if (!armed) compose.sending = false
+                                } else {
+                                    compose.sending = false
+                                }
+                            } else {
+                                compose.sending = false
+                            }
+                        }
+                    }
+                }
+            }
+        },
         onKey = { key ->
+            if (coveredNow.value) return@TerminalChrome
             hold.release()
             val view = holder[0]
             when {
@@ -699,19 +795,23 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
                     setSmoothScroll(ComposePrefs.smoothScroll(ctx))
                     // Nerd Font: значки приглашений (git, папки) вместо квадратов
                     setTypeface(Typeface.createFromAsset(ctx.assets, "fonts/JetBrainsMonoNerdFontMono-Regular.ttf"))
-                    setTerminalViewClient(ViewClient(this, readCtrl = { ctrl.also { if (it) ctrl = false } }, zoomable = { zoomable.value }, onImage = { viewed = it }, onLink = { asked = it }, openOriginal = { original.value }))
-                    isFocusable = true
-                    isFocusableInTouchMode = true
+                    setTerminalViewClient(ViewClient(this, readCtrl = { ctrl.also { if (it) ctrl = false } }, zoomable = { zoomable.value }, interactive = { !coveredNow.value }, onImage = { viewed = it }, onLink = { asked = it }, openOriginal = { original.value }))
+                    isFocusable = !coveredNow.value
+                    isFocusableInTouchMode = !coveredNow.value
                     // мак ведёт — размер телефона ему не уходит, и повтора не будет
                     setHoldListener(object : TerminalView.HoldListener by hold {
                         override fun onResized() { if (hold.opening || controller.state.value == PaneController.Phase.Live) hold.onResized() }
                     })
                     attachSession(session)
-                    requestFocus()
+                    if (!coveredNow.value) requestFocus()
                 }
             },
             // разделённая сессия: свайп вбок тянет к соседней половине (iOS #1324)
-            update = { v -> v.setPaneSwitch(switchPane?.let { s -> TerminalView.PaneSwitch { s(it) } }) },
+            update = { v ->
+                v.isFocusable = !covered
+                v.isFocusableInTouchMode = !covered
+                v.setPaneSwitch(switchPane?.let { s -> TerminalView.PaneSwitch { s(it) } })
+            },
         )
     }
 }
@@ -780,6 +880,7 @@ fun saveFontSize(c: Context, sp: Float) =
     c.getSharedPreferences(FONT_PREFS, Context.MODE_PRIVATE).edit().putFloat(FONT_KEY, TerminalFontSize.clamped(sp)).apply()
 
 private class ViewClient(private val view: TerminalView, private val readCtrl: () -> Boolean, private val zoomable: () -> Boolean,
+                         private val interactive: () -> Boolean = { true },
                          private val onImage: (android.graphics.Bitmap) -> Unit,
                          private val onLink: (String) -> Unit,
                          private val openOriginal: () -> ((String, (Boolean) -> Unit) -> Unit)? = { null }) : TerminalViewClient {
@@ -795,6 +896,7 @@ private class ViewClient(private val view: TerminalView, private val readCtrl: (
         return 1f
     }
     override fun onSingleTapUp(e: MotionEvent) {
+        if (!interactive()) return
         view.requestFocus()
         view.context.getSystemService(InputMethodManager::class.java).showSoftInput(view, 0)
     }
