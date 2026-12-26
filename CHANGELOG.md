@@ -6,6 +6,10 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Fixed
+
+- When Android ends a web page's or text page's renderer process, the app no longer crashes: the page shows an error and reloads cleanly when you tap Reload or Retry.
+
 ## [0.13.0] - 2026-12-25
 
 ### Changed
