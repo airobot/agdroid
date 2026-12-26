@@ -73,6 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
@@ -154,7 +155,7 @@ fun TerminalChrome(
     onRetrySize: () -> Unit = {},
     onPhoneSize: () -> Unit = {},
     onCtrl: () -> Unit,
-    onCompose: (text: String, send: Boolean) -> Unit = { _, _ -> },
+    onCompose: (text: String, send: Boolean) -> dev.agdroid.core.PasteOutcome = { _, _ -> dev.agdroid.core.PasteOutcome.SENT },
     subtitle: String? = null,
     /** Показанная половина, пока строка половин спрятана: «Левая ◆» перед хостом (iOS `PaneView.subtitle`). */
     side: String? = null,
@@ -169,6 +170,16 @@ fun TerminalChrome(
     compose: ComposeState = remember { ComposeState() },
     composeSends: Boolean = true,
     composeColors: ComposeColors = ComposeColors(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.onSurface),
+    presenceOk: Boolean = true,
+    sessionReady: Boolean = true,
+    inputGeneration: Long = 0L,
+    readInputGeneration: () -> Long = { inputGeneration },
+    onRepeatKey: (TerminalKey, Long) -> Unit = { key, _ -> onKey(key) },
+    onDismissPendingCompose: () -> Unit = {},
+    sending: Boolean = false,
+    composeManaged: Boolean = false,
+    pasteRefused: Boolean = false,
+    onDismissPasteRefused: () -> Unit = {},
     covered: Boolean = false,
     /** Панель на связи, но её история ещё не пришла вся ([ReplayHold.opening]). */
     opening: Boolean = false,
@@ -177,16 +188,52 @@ fun TerminalChrome(
     terminal: @Composable (Modifier) -> Unit,
 ) {
     val live = phase == PaneController.Phase.Live
-    // страница поверх терминала: её кнопки — выход из неё, панель уступает и хранит черновик (iOS ComposeSlot.yield)
-    LaunchedEffect(covered) { if (covered) compose.open = false }
-    // системный «Назад» прячет панель, но не стирает набранное: «Отмена» — явная кнопка рядом
-    androidx.activity.compose.BackHandler(compose.open) { compose.open = false }
+    val typable = live && presenceOk && sessionReady && !covered
+    val composable = !compose.open && !covered && (phase == PaneController.Phase.Live || phase is PaneController.Phase.Reconnecting)
+    LaunchedEffect(compose) { compose.observeDrafts() }
+    // страница или вопрос поверх терминала: панель уступает; уже записанный текст сбрасываем, а queued/неотправленный черновик сохраняем
+    LaunchedEffect(covered) {
+        if (covered) {
+            if (compose.sent) compose.finishSent() else compose.open = false
+        }
+    }
+    // для автономных тестов TerminalChrome без TerminalInputController
+    LaunchedEffect(composeManaged, compose.sent, sending) {
+        if (!composeManaged && compose.sent && !sending) compose.finishSent()
+    }
+    // системный «Назад» прячет панель, но не стирает набранное; при зависшем writer (queued) выпускает и подавляет поздний Enter
+    androidx.activity.compose.BackHandler(compose.open) {
+        if (compose.queued) {
+            onDismissPendingCompose()
+            compose.open = false
+        } else if (!compose.sent) {
+            compose.open = false
+        }
+    }
+    if (pasteRefused) {
+        AlertDialog(
+            onDismissRequest = onDismissPasteRefused,
+            modifier = Modifier.testTag("paste-refused-dialog"),
+            title = { Text(stringResource(R.string.paste_refused_title)) },
+            text = { Text(stringResource(R.string.paste_refused_body)) },
+            confirmButton = {
+                TextButton(onClick = onDismissPasteRefused, modifier = Modifier.testTag("paste-refused-ok")) {
+                    Text(stringResource(R.string.ok))
+                }
+            },
+        )
+    }
     // место терминала на экране: там лежат страницы панели, пока их не раскрыли поверх панелей
     // место терминала читается при раскладке слоя: запомненный прямоугольник опаздывал (onGloballyPositioned не
     // приходил после отступов окна), и страница первые кадры закрывала весь экран
     var slot by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
     var placed by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val slotAt0 = remember { arrayOf<androidx.compose.ui.geometry.Rect?>(null) }
+    // место области терминала с полосой клавиш: там поверх HUD лежит панель «Текст»
+    var composeSlot by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    var composePlaced by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val composeSlotAt0 = remember { arrayOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var panelHeight by remember { mutableStateOf(0) }
     Box(Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
@@ -231,7 +278,9 @@ fun TerminalChrome(
                     Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).testTag("phase"))
                         if (phase == PaneController.Phase.TakenBack || phase is PaneController.Phase.Failed) {
-                            Button(onClick = onTakeBack) { Text(stringResource(R.string.take_back)) }
+                            Button(onClick = onTakeBack) {
+                                Text(stringResource(if (phase is PaneController.Phase.Failed) R.string.retry else R.string.take_back))
+                            }
                         }
                         // закончившаяся панель не вернётся, и «Текст» к ней уже не отправить: черновик — только скопировать (iOS PaneView `draftCopy`)
                         if (phase is PaneController.Phase.Gone && compose.text.isNotEmpty()) {
@@ -248,8 +297,8 @@ fun TerminalChrome(
             // пока ведёт мак — терминал притушен: смотреть можно, печатать нельзя
             val dim = !live
             var keyBarHeight by remember { mutableStateOf(0) }
-            var panelHeight by remember { mutableStateOf(0) }
-            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(terminalBackground())) {
+            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(terminalBackground())
+                .onPlaced { composeSlot = it; val at = it.boundsInRoot(); if (at != composeSlotAt0[0]) { composeSlotAt0[0] = at; composePlaced++ } }) {
                 Column(Modifier.fillMaxSize()) {
                     // сверху панель закрывает первые строки — терминал съезжает на место спрятанных клавиш; снизу — уходит
                     // вверх, чтобы строка ввода осталась над панелью (iOS PaneView/TerminalHost.bottomCover)
@@ -266,27 +315,15 @@ fun TerminalChrome(
                     val off = compose.open
                     Box(Modifier.onSizeChanged { keyBarHeight = it.height }.alpha(if (off) 0f else 1f)
                         .then(if (off) Modifier.clearAndSetSemantics {} else Modifier)) {
-                        if (off) KeyBar(ctrl, {}, {}, onPaste = {}, onCompose = {}, onKeyboard = {})
-                        else KeyBar(ctrl, onKey, onCtrl, onPaste = onPaste, onCompose = { compose.open = true }, onKeyboard = onKeyboard,
-                            draftWaiting = compose.text.isNotEmpty())
+                        if (off) KeyBar(ctrl, {}, {}, onPaste = {}, onCompose = {}, onKeyboard = {}, typable = false, composable = false, inputGeneration = inputGeneration)
+                        else KeyBar(ctrl, onKey, onCtrl, onPaste = onPaste, onCompose = { compose.refused = false; compose.open = true }, onKeyboard = onKeyboard,
+                            draftWaiting = compose.text.isNotEmpty(), typable = typable, composable = composable,
+                            inputGeneration = inputGeneration, readInputGeneration = readInputGeneration, onRepeatKey = onRepeatKey)
                     }
                 }
                 // поверх терминала, а не над ним: исчезнув, полоса сменила бы размер панели, и программа печатала бы всё заново
                 if (opening || phase == PaneController.Phase.Opening || phase is PaneController.Phase.Reconnecting) {
                     LinearProgressIndicator(Modifier.fillMaxWidth().testTag("phase-progress"))
-                }
-                if (compose.open) {
-                    // касание терминала под панелью не должно ни печатать, ни прокручивать
-                    Box(Modifier.matchParentSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } })
-                    ComposePanel(
-                        compose, colors = composeColors, sends = composeSends,
-                        reason = if (live) null else stringResource(R.string.compose_paused),
-                        enabled = live && compose.text.isNotEmpty(),
-                        travel = { room -> maxOf(0, room - panelHeight) },
-                        modifier = Modifier.align(if (compose.atBottom) Alignment.BottomCenter else Alignment.TopCenter)
-                            .padding(8.dp).onSizeChanged { panelHeight = it.height },
-                        onSubmit = { onCompose(compose.text, composeSends); compose.text = ""; compose.open = false },
-                    )
                 }
             }
         }
@@ -310,6 +347,55 @@ fun TerminalChrome(
         // WebView в первом кадре закрашивает всё окно: без обрезки экран на миг чернел целиком
         Box(Modifier.fillMaxSize().clipToBounds()) { overlay() }
     }
+    // панель «Текст» поверх HUD (чтобы HUD не закрывал черновик) и ниже диалогов/вопросов (iOS PaneView)
+    if (compose.open) {
+        Box(Modifier.fillMaxSize().layout { m, c ->
+            composePlaced
+            val target = composeSlot?.takeIf { it.isAttached }
+            val size = target?.size ?: androidx.compose.ui.unit.IntSize.Zero
+            val p = m.measure(androidx.compose.ui.unit.Constraints.fixed(size.width, size.height))
+            layout(c.maxWidth, c.maxHeight) {
+                val at = if (target == null) androidx.compose.ui.geometry.Offset.Zero
+                    else coordinates?.localPositionOf(target, androidx.compose.ui.geometry.Offset.Zero) ?: androidx.compose.ui.geometry.Offset.Zero
+                p.place(at.x.toInt(), at.y.toInt())
+            }
+        }.testTag("compose-layer")) {
+            Box(Modifier.fillMaxSize().clipToBounds()) {
+                // касание терминала под панелью не должно ни печатать, ни прокручивать
+                Box(Modifier.matchParentSize().pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } })
+                ComposePanel(
+                    compose, colors = composeColors, sends = composeSends,
+                    reason = when {
+                        compose.queued -> stringResource(R.string.compose_sending_pending)
+                        !typable -> stringResource(R.string.compose_paused)
+                        compose.refused -> stringResource(R.string.paste_refused_body)
+                        compose.deliveryUncertain -> stringResource(R.string.compose_delivery_uncertain)
+                        else -> null
+                    },
+                    enabled = typable && !compose.locked && compose.text.isNotEmpty(),
+                    travel = { room -> maxOf(0, room - panelHeight) },
+                    modifier = Modifier.align(if (compose.atBottom) Alignment.BottomCenter else Alignment.TopCenter)
+                        .padding(8.dp).onSizeChanged { panelHeight = it.height },
+                    onDismissPending = onDismissPendingCompose,
+                    onSubmit = {
+                        val outcome = onCompose(compose.text, composeSends)
+                        if (composeManaged) {
+                            if (outcome == dev.agdroid.core.PasteOutcome.REFUSED) compose.refused = true
+                        } else {
+                            when (outcome) {
+                                dev.agdroid.core.PasteOutcome.SENT -> {
+                                    if (composeSends) compose.markSent()
+                                    else { compose.text = ""; compose.open = false }
+                                }
+                                dev.agdroid.core.PasteOutcome.REFUSED -> compose.refused = true
+                                dev.agdroid.core.PasteOutcome.CLOSED -> {}
+                            }
+                        }
+                    },
+                )
+            }
+        }
+    }
     }
 }
 
@@ -319,12 +405,104 @@ fun TerminalChrome(
  */
 class ComposeState(atBottom: Boolean = false, private val drafts: dev.agdroid.core.ComposeDrafts? = null,
                    private val pane: String = "", private val session: String = "") {
+    private val initialDraft = drafts?.draft(pane)
     var open by mutableStateOf(false)
-    private var typed by mutableStateOf(drafts?.text(pane).orEmpty())
+    /** Начальная вставка стоит в очереди writer: повторная отправка заблокирована, но черновик ещё сохраняется. */
+    var queued by mutableStateOf(initialDraft?.delivery == dev.agdroid.core.ComposeDrafts.Delivery.PENDING)
+    /** Черновик уже локально записан в pty и ждёт своего Enter через [dev.agdroid.core.ComposeSend.GAP_MS]. */
+    var sent by mutableStateOf(false)
+    /** Последняя попытка вставить многострочный текст была отклонена программой без bracketed paste. */
+    var refused by mutableStateOf(false)
+    /** Локальная запись/flush завершилась ошибкой: доставка не подтверждена, черновик сохранён для ручной проверки. */
+    var deliveryUncertain by mutableStateOf(initialDraft?.delivery == dev.agdroid.core.ComposeDrafts.Delivery.UNCERTAIN)
+    val locked: Boolean get() = queued || sent
+    var revision: Long = initialDraft?.revision ?: 0L
+        private set
+    private var typed by mutableStateOf(initialDraft?.text.orEmpty())
     var text: String
         get() = typed
-        set(value) { typed = value; drafts?.keep(pane, session, value) }
+        set(value) {
+            if (typed == value) return
+            refused = false
+            deliveryUncertain = false
+            typed = value
+            if (!sent) revision = drafts?.keep(pane, session, value) ?: (revision + 1)
+        }
     var atBottom by mutableStateOf(atBottom)
+
+    /** Подписка на общее хранилище черновиков, чтобы пересозданный экран узнавал об исходе прошлой отправки. */
+    suspend fun observeDrafts() {
+        val store = drafts ?: return
+        if (pane.isEmpty()) return
+        store.drafts.collect { all -> reconcile(all[pane]) }
+    }
+
+    /** Примиряет локальное состояние с текущим состоянием той же ревизии в [ComposeDrafts] (не трогает новый черновик). */
+    fun reconcile(current: dev.agdroid.core.ComposeDrafts.Draft?) {
+        if (drafts == null || pane.isEmpty() || sent) return
+        if (current == null) {
+            if (revision != 0L) {
+                queued = false
+                refused = false
+                deliveryUncertain = false
+                revision = 0L
+                typed = ""
+                open = false
+            }
+            return
+        }
+        if (current.revision == revision) {
+            queued = current.delivery == dev.agdroid.core.ComposeDrafts.Delivery.PENDING
+            deliveryUncertain = current.delivery == dev.agdroid.core.ComposeDrafts.Delivery.UNCERTAIN
+        }
+    }
+
+    fun markQueued(expectedRevision: Long? = null) {
+        queued = true
+        refused = false
+        deliveryUncertain = false
+        val rev = expectedRevision ?: revision
+        if (rev != 0L) drafts?.setDeliveryIf(pane, rev, dev.agdroid.core.ComposeDrafts.Delivery.PENDING)
+    }
+
+    fun cancelQueued(expectedRevision: Long? = null, restoreUncertain: Boolean = false) {
+        queued = false
+        if (restoreUncertain) deliveryUncertain = true
+        if (expectedRevision != null && expectedRevision != 0L) {
+            val target = if (restoreUncertain) dev.agdroid.core.ComposeDrafts.Delivery.UNCERTAIN else dev.agdroid.core.ComposeDrafts.Delivery.IDLE
+            drafts?.setDeliveryIf(pane, expectedRevision, target)
+        }
+    }
+
+    /** Локальная ошибка I/O: сохраняем текст и черновик, показываем предупреждение и снимаем блокировку. */
+    fun markFailed(expectedRevision: Long? = null) {
+        queued = false
+        sent = false
+        deliveryUncertain = true
+        val rev = expectedRevision ?: revision
+        if (rev != 0L) drafts?.setDeliveryIf(pane, rev, dev.agdroid.core.ComposeDrafts.Delivery.UNCERTAIN)
+    }
+
+    /** Помечает текст локально записанным и убирает именно его ревизию из черновиков (не затирает более новый черновик). */
+    fun markSent(expectedRevision: Long? = null) {
+        queued = false
+        sent = true
+        refused = false
+        deliveryUncertain = false
+        if (expectedRevision != null) drafts?.dropIf(pane, expectedRevision) else drafts?.drop(pane)
+    }
+
+    /** Сбрасывает уже записанный текст после ухода/отмены Enter; в общем хранилище удаляет только свою ревизию. */
+    fun finishSent(expectedRevision: Long? = null) {
+        queued = false
+        sent = false
+        refused = false
+        deliveryUncertain = false
+        revision = 0L
+        typed = ""
+        if (expectedRevision != null) drafts?.dropIf(pane, expectedRevision) else drafts?.drop(pane)
+        open = false
+    }
 }
 
 /** Цвета терминала для панели «Текст»: она выглядит его частью (iOS ComposePanel). */
@@ -355,6 +533,7 @@ private fun ComposePanel(
     enabled: Boolean,
     travel: (room: Int) -> Int,
     modifier: Modifier,
+    onDismissPending: () -> Unit = {},
     onSubmit: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -377,9 +556,13 @@ private fun ComposePanel(
                 val style = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Monospace, color = fg)
                 // вернувшийся черновик дописывают: каретка в конце, а не в начале
                 var value by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(state.text, androidx.compose.ui.text.TextRange(state.text.length))) }
+                LaunchedEffect(state.text) {
+                    if (value.text != state.text) value = androidx.compose.ui.text.input.TextFieldValue(state.text, androidx.compose.ui.text.TextRange(state.text.length))
+                }
                 androidx.compose.foundation.text.BasicTextField(
                     // клавиатура может дописать подчёркнутое слово уже после «Отправить»: оно не должно вернуться черновиком
-                    value, { if (state.open) { value = it; state.text = it.text } },
+                    value, { if (state.open && !state.locked) { value = it; state.text = it.text } },
+                    readOnly = state.locked,
                     textStyle = style,
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(fg),
                     // как клавиатура терминала: ни автозамены, ни заглавной буквы — shell прочитает ровно набранное
@@ -409,8 +592,18 @@ private fun ComposePanel(
                         confirmButton = { TextButton(onClick = { asking = false; state.open = false },
                             modifier = Modifier.testTag("draft-keep")) { Text(stringResource(R.string.draft_keep)) } },
                     )
-                    TextButton(onClick = { if (state.text.isEmpty()) state.open = false else asking = true }, colors = buttons,
-                        modifier = Modifier.testTag("compose-cancel")) { Text(stringResource(R.string.cancel), fontFamily = FontFamily.Monospace) }
+                    TextButton(
+                        onClick = {
+                            when {
+                                state.queued -> { onDismissPending(); state.open = false }
+                                state.text.isEmpty() -> state.open = false
+                                else -> asking = true
+                            }
+                        },
+                        enabled = !state.sent,
+                        colors = buttons,
+                        modifier = Modifier.testTag("compose-cancel"),
+                    ) { Text(stringResource(if (state.queued) R.string.compose_hide else R.string.cancel), fontFamily = FontFamily.Monospace) }
                     // ручка заполняет промежуток между кнопками: перетаскивание не нажмёт ни одну из них
                     val label = stringResource(if (state.atBottom) R.string.compose_move_up else R.string.compose_move_down)
                     Box(Modifier.weight(1f).height(40.dp)
@@ -468,7 +661,31 @@ object ComposePrefs {
  */
 @Composable
 private fun KeyBar(ctrl: Boolean, onKey: (TerminalKey) -> Unit, onCtrl: () -> Unit, onPaste: () -> Unit, onCompose: () -> Unit, onKeyboard: () -> Unit,
-                   draftWaiting: Boolean = false) {
+                   draftWaiting: Boolean = false, typable: Boolean = true, composable: Boolean = true,
+                   inputGeneration: Long = 0L,
+                   readInputGeneration: () -> Long = { inputGeneration },
+                   onRepeatKey: (TerminalKey, Long) -> Unit = { key, _ -> onKey(key) }) {
+    val scope = rememberCoroutineScope()
+    val openRef = androidx.compose.runtime.rememberUpdatedState(typable)
+    val genReaderRef = androidx.compose.runtime.rememberUpdatedState(readInputGeneration)
+    val onRepeatRef = androidx.compose.runtime.rememberUpdatedState(onRepeatKey)
+    val repeater = remember(scope) {
+        dev.agdroid.core.KeyRepeat<TerminalKey>(
+            send = { key, gen -> onRepeatRef.value(key, gen) },
+            isOpen = { openRef.value },
+            generation = { genReaderRef.value() },
+            later = { ms, action -> val job = scope.launch { delay(ms); action() }; { job.cancel() } },
+        )
+    }
+    val lastGen = remember { longArrayOf(inputGeneration) }
+    androidx.compose.runtime.SideEffect {
+        if (!typable || inputGeneration != lastGen[0]) {
+            lastGen[0] = inputGeneration
+            repeater.stop()
+        }
+    }
+    LaunchedEffect(typable, inputGeneration) { if (!typable) repeater.stop() }
+    DisposableEffect(repeater) { onDispose { repeater.stop() } }
     // сетка 7 колонок: стрелки перевёрнутой «Т», как на клавиатуре ноутбука — ↑ ровно над ↓, ← и → по бокам от ↓
     BoxWithConstraints(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(6.dp).testTag("keybar")) {
         val gap = 6.dp
@@ -476,30 +693,30 @@ private fun KeyBar(ctrl: Boolean, onKey: (TerminalKey) -> Unit, onCtrl: () -> Un
         val one = Modifier.width(cell)
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
             Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                KeyCap("Esc", one) { onKey(TerminalKey.ESC) }
-                KeyCap("Tab", one) { onKey(TerminalKey.TAB) }
-                KeyCap("⇧Tab", one) { onKey(TerminalKey.SHIFT_TAB) }
-                KeyCap("^C", one) { onKey(TerminalKey.CTRL_C) }
-                KeyCap("Ctrl", one, selected = ctrl, onClick = onCtrl)
-                KeyCap(null, one, icon = Icons.Outlined.ArrowUpward, description = stringResource(R.string.key_up), repeat = true) { onKey(TerminalKey.UP) }
-                KeyCap(null, one, icon = Icons.Outlined.ContentPaste, description = stringResource(R.string.key_paste), onClick = onPaste)
+                KeyCap("Esc", one, enabled = typable) { onKey(TerminalKey.ESC) }
+                KeyCap("Tab", one, enabled = typable) { onKey(TerminalKey.TAB) }
+                KeyCap("⇧Tab", one, enabled = typable) { onKey(TerminalKey.SHIFT_TAB) }
+                KeyCap("^C", one, enabled = typable) { onKey(TerminalKey.CTRL_C) }
+                KeyCap("Ctrl", one, selected = ctrl, enabled = typable, onClick = onCtrl)
+                KeyCap(null, one, icon = Icons.Outlined.ArrowUpward, description = stringResource(R.string.key_up), enabled = typable, repeatKey = TerminalKey.UP, repeater = repeater) { onKey(TerminalKey.UP) }
+                KeyCap(null, one, icon = Icons.Outlined.ContentPaste, description = stringResource(R.string.key_paste), enabled = typable, onClick = onPaste)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                KeyCap(null, one, icon = Icons.Outlined.Keyboard, description = stringResource(R.string.key_keyboard), onClick = onKeyboard)
+                KeyCap(null, one, icon = Icons.Outlined.Keyboard, description = stringResource(R.string.key_keyboard), enabled = typable, onClick = onKeyboard)
                 // точка — ждёт неотправленный черновик (iOS DraftDot)
-                KeyCap(null, one, icon = Icons.Outlined.EditNote, description = stringResource(R.string.key_compose), onClick = onCompose,
+                KeyCap(null, one, icon = Icons.Outlined.EditNote, description = stringResource(R.string.key_compose), enabled = composable, onClick = onCompose,
                     state = if (draftWaiting) stringResource(R.string.draft_waiting) else null, dot = draftWaiting)
                 // Enter на две колонки вместе с промежутком: следующие клавиши остаются в сетке
-                KeyCap(null, Modifier.width(cell * 2 + gap), icon = Icons.AutoMirrored.Outlined.KeyboardReturn, description = stringResource(R.string.key_enter)) { onKey(TerminalKey.ENTER) }
-                KeyCap(null, one, icon = Icons.AutoMirrored.Outlined.ArrowBack, description = stringResource(R.string.key_left), repeat = true) { onKey(TerminalKey.LEFT) }
-                KeyCap(null, one, icon = Icons.Outlined.ArrowDownward, description = stringResource(R.string.key_down), repeat = true) { onKey(TerminalKey.DOWN) }
-                KeyCap(null, one, icon = Icons.AutoMirrored.Outlined.ArrowForward, description = stringResource(R.string.key_right), repeat = true) { onKey(TerminalKey.RIGHT) }
+                KeyCap(null, Modifier.width(cell * 2 + gap), icon = Icons.AutoMirrored.Outlined.KeyboardReturn, description = stringResource(R.string.key_enter), enabled = typable) { onKey(TerminalKey.ENTER) }
+                KeyCap(null, one, icon = Icons.AutoMirrored.Outlined.ArrowBack, description = stringResource(R.string.key_left), enabled = typable, repeatKey = TerminalKey.LEFT, repeater = repeater) { onKey(TerminalKey.LEFT) }
+                KeyCap(null, one, icon = Icons.Outlined.ArrowDownward, description = stringResource(R.string.key_down), enabled = typable, repeatKey = TerminalKey.DOWN, repeater = repeater) { onKey(TerminalKey.DOWN) }
+                KeyCap(null, one, icon = Icons.AutoMirrored.Outlined.ArrowForward, description = stringResource(R.string.key_right), enabled = typable, repeatKey = TerminalKey.RIGHT, repeater = repeater) { onKey(TerminalKey.RIGHT) }
             }
         }
     }
 }
 
-/** Клавиша-плашка; [repeat] — повтор при удержании: сразу, через 400 мс — каждые 70 мс. */
+/** Клавиша-плашка; [repeatKey] повторяется через [dev.agdroid.core.KeyRepeat] и сразу останавливается при закрытии ввода. */
 @Composable
 private fun KeyCap(
     label: String?,
@@ -507,24 +724,35 @@ private fun KeyCap(
     icon: ImageVector? = null,
     description: String? = null,
     selected: Boolean = false,
-    repeat: Boolean = false,
+    enabled: Boolean = true,
+    repeatKey: TerminalKey? = null,
+    repeater: dev.agdroid.core.KeyRepeat<TerminalKey>? = null,
     state: String? = null,
     dot: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
-    val press = if (repeat) Modifier.pointerInput(Unit) {
-        detectTapGestures(onPress = {
-            val job = scope.launch { onClick(); delay(400); while (true) { onClick(); delay(70) } }
-            tryAwaitRelease()
-            job.cancel()
-        })
-    } else Modifier.clickable(onClick = onClick)
+    val press = if (repeatKey != null && repeater != null) {
+        if (enabled) Modifier.pointerInput(repeatKey, repeater) {
+            detectTapGestures(onPress = {
+                repeater.press(repeatKey)
+                try {
+                    tryAwaitRelease()
+                } finally {
+                    repeater.release(repeatKey)
+                }
+            })
+        } else Modifier
+    } else Modifier.clickable(enabled = enabled, onClick = onClick)
     Surface(
-        modifier = modifier.height(44.dp).clip(RoundedCornerShape(10.dp)).then(press)
-            .semantics { role = Role.Button; if (description != null) contentDescription = description; this.selected = selected
-                if (state != null) stateDescription = state },
+        modifier = modifier.height(44.dp).alpha(if (enabled) 1f else 0.38f).clip(RoundedCornerShape(10.dp)).then(press)
+            .semantics {
+                role = Role.Button
+                if (description != null) contentDescription = description
+                this.selected = selected
+                if (state != null) stateDescription = state
+                if (!enabled) disabled()
+            },
         color = if (selected) colors.primary else colors.secondaryContainer,
         contentColor = if (selected) colors.onPrimary else colors.onSecondaryContainer,
         shape = RoundedCornerShape(10.dp),
@@ -550,6 +778,170 @@ enum class TerminalKey(val label: String, val keyCode: Int = 0, val bytes: Strin
     ENTER("⏎", bytes = "\r"),
 }
 
+internal fun encodeTerminalKey(key: TerminalKey, ctrl: Boolean, session: TerminalSession): ByteArray? {
+    if (key.bytes != null) return key.bytes.toByteArray()
+    val term = session.emulator ?: return null
+    val mod = if (ctrl) com.termux.terminal.KeyHandler.KEYMOD_CTRL else 0
+    val code = com.termux.terminal.KeyHandler.getCode(key.keyCode, mod, term.isCursorKeysApplicationMode(), term.isKeypadApplicationMode())
+        ?: return null
+    return code.toByteArray()
+}
+
+internal fun dispatchTerminalKey(key: TerminalKey, ctrl: Boolean, session: TerminalSession, view: TerminalView?) {
+    when {
+        key.bytes != null -> session.write(key.bytes.toByteArray(), 0, key.bytes.length)
+        view != null && view.mEmulator != null ->
+            view.handleKeyCode(key.keyCode, if (ctrl) com.termux.terminal.KeyHandler.KEYMOD_CTRL else 0)
+    }
+}
+
+/**
+ * Единая точка решений пользовательского ввода терминала (iOS `TerminalInput` + `PaneSession.send`):
+ * залипание Ctrl, безопасная вставка с отказом многострочного текста и отложенный Enter с привязкой к поколению ввода.
+ */
+internal class TerminalInputController(
+    private val session: TerminalSession,
+    private val inputOpen: () -> Boolean,
+    private val inputGeneration: () -> Long,
+    private val writeReturn: (generation: Long) -> Boolean,
+    later: (delayMs: Long, action: () -> Unit) -> () -> Unit,
+    private val compose: ComposeState? = null,
+    private val onUserInput: () -> Unit = {},
+    private val onMain: (() -> Unit) -> Unit = { it() },
+    private val writeKeyIfGeneration: ((generation: Long, bytes: ByteArray) -> Boolean)? = null,
+) {
+    var ctrl by mutableStateOf(false)
+        private set
+    var pasteRefused by mutableStateOf(false)
+        private set
+    var composePhase by mutableStateOf(dev.agdroid.core.ComposePhase.IDLE)
+        private set
+    val sending: Boolean get() = composePhase != dev.agdroid.core.ComposePhase.IDLE
+
+    private var lastGeneration = inputGeneration()
+    private var pendingRevision: Long? = null
+    private var pendingPriorUncertain = false
+
+    val sender = dev.agdroid.core.ComposeSend(
+        paste = { text, onDone ->
+            pasteText(text) { result -> onMain { onDone(result) } }
+        },
+        enter = { gen -> writeReturn(gen) },
+        later = later,
+        canSend = inputOpen,
+        generation = inputGeneration,
+        onStateChanged = { phase ->
+            composePhase = phase
+            when (phase) {
+                dev.agdroid.core.ComposePhase.QUEUED -> compose?.markQueued(pendingRevision)
+                dev.agdroid.core.ComposePhase.IDLE -> compose?.cancelQueued()
+                dev.agdroid.core.ComposePhase.WAITING_RETURN -> {}
+            }
+        },
+        onDraftConsumed = {
+            compose?.markSent(pendingRevision)
+        },
+        onFinished = { result ->
+            val rev = pendingRevision
+            val priorUncertain = pendingPriorUncertain
+            pendingRevision = null
+            pendingPriorUncertain = false
+            when (result) {
+                dev.agdroid.core.SendResult.SENT -> compose?.finishSent(rev)
+                dev.agdroid.core.SendResult.DISCARDED -> compose?.cancelQueued(rev, restoreUncertain = priorUncertain)
+                dev.agdroid.core.SendResult.FAILED -> compose?.markFailed(rev)
+            }
+        },
+    )
+
+    fun sync(open: Boolean, generation: Long) {
+        val changed = generation != lastGeneration
+        lastGeneration = generation
+        if (!open || changed) {
+            sender.drop()
+            ctrl = false
+        }
+    }
+
+    fun dismissPending() {
+        sender.dismissPending()
+    }
+
+    fun dismissPasteRefused() {
+        pasteRefused = false
+    }
+
+    fun toggleCtrl() {
+        if (inputOpen()) ctrl = !ctrl
+    }
+
+    fun readCtrlForView(): Boolean = ctrl.also { if (it) ctrl = false }
+
+    fun pasteText(text: String, onDone: ((dev.agdroid.core.WriteOutcome) -> Unit)? = null): dev.agdroid.core.PasteOutcome {
+        ctrl = false
+        if (!inputOpen()) return dev.agdroid.core.PasteOutcome.CLOSED
+        val em = session.emulator ?: return dev.agdroid.core.PasteOutcome.CLOSED
+        val cb = onDone?.let { done ->
+            com.termux.terminal.RemotePty.WriteCallback { r ->
+                done(
+                    when (r) {
+                        com.termux.terminal.RemotePty.WriteResult.WRITTEN -> dev.agdroid.core.WriteOutcome.WRITTEN
+                        com.termux.terminal.RemotePty.WriteResult.DISCARDED -> dev.agdroid.core.WriteOutcome.DISCARDED
+                        com.termux.terminal.RemotePty.WriteResult.FAILED -> dev.agdroid.core.WriteOutcome.FAILED
+                    },
+                )
+            }
+        }
+        return when (em.pasteWithResult(text, cb)) {
+            com.termux.terminal.TerminalEmulator.PasteResult.SENT -> dev.agdroid.core.PasteOutcome.SENT
+            com.termux.terminal.TerminalEmulator.PasteResult.REFUSED -> dev.agdroid.core.PasteOutcome.REFUSED
+            com.termux.terminal.TerminalEmulator.PasteResult.REJECTED -> dev.agdroid.core.PasteOutcome.CLOSED
+        }
+    }
+
+    fun pasteClipboard(readClipboard: () -> String?) {
+        if (!inputOpen()) return
+        onUserInput()
+        ctrl = false
+        val text = readClipboard() ?: return
+        if (pasteText(text) == dev.agdroid.core.PasteOutcome.REFUSED) pasteRefused = true
+    }
+
+    fun composeSubmit(text: String, send: Boolean): dev.agdroid.core.PasteOutcome {
+        if (!inputOpen()) return dev.agdroid.core.PasteOutcome.CLOSED
+        if (sender.sending || compose?.locked == true) return dev.agdroid.core.PasteOutcome.CLOSED
+        onUserInput()
+        ctrl = false
+        val rev = compose?.revision
+        val priorUncertain = compose?.deliveryUncertain == true
+        pendingRevision = rev
+        pendingPriorUncertain = priorUncertain
+        val outcome = sender.submit(text, pressEnter = send)
+        if (outcome != dev.agdroid.core.PasteOutcome.SENT) {
+            pendingRevision = null
+            pendingPriorUncertain = false
+            compose?.cancelQueued(rev, restoreUncertain = priorUncertain)
+        }
+        return outcome
+    }
+
+    fun pressKey(key: TerminalKey, view: TerminalView?, expectedGeneration: Long? = null) {
+        if (!inputOpen()) return
+        if (expectedGeneration != null && inputGeneration() != expectedGeneration) return
+        onUserInput()
+        val withCtrl = ctrl
+        ctrl = false
+        val versioned = writeKeyIfGeneration
+        if (expectedGeneration != null && versioned != null) {
+            val bytes = encodeTerminalKey(key, withCtrl, session) ?: return
+            session.emulator?.setCursorBlinkState(true)
+            versioned(expectedGeneration, bytes)
+        } else {
+            dispatchTerminalKey(key, withCtrl, session, view)
+        }
+    }
+}
+
 /** Экран терминала одной сессии: эмулятор Termux поверх [PaneController]. */
 @Composable
 fun TerminalScreen(title: String, controller: PaneController, subtitle: String? = null, side: String? = null, onBack: (() -> Unit)? = null, stream: dev.agdroid.ssh.PresentStream? = null,
@@ -562,17 +954,20 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
     val original = androidx.compose.runtime.rememberUpdatedState(openOriginal)
     val context = LocalContext.current
     val phase by controller.state.collectAsState()
-    var ctrl by remember { mutableStateOf(false) }
+    val presenceOk by controller.presence.collectAsState()
+    val sessionReady by controller.sessionReady.collectAsState()
+    val inputGen by controller.inputGeneration.collectAsState()
     val holder = remember { arrayOfNulls<TerminalView>(1) }
     val hold = remember(controller) { ReplayHold { holder[0] } }
+    val pasteClipboardAction = remember(controller) { arrayOf<() -> Unit>({}) }
     val session = remember(controller) {
-        TerminalSession(controller, 5000, SessionClient(context, hold::output) { holder[0] }).also { s ->
+        TerminalSession(controller, 5000, SessionClient(context, hold::output, onPaste = { pasteClipboardAction[0]() }) { holder[0] }).also { s ->
             s.setRoleListener { controller.onRoleReport(it) }
         }
     }
     DisposableEffect(controller) {
         controller.onRedraw = { holder[0]?.post { hold.reprint() } }
-        onDispose { controller.onRedraw = null; hold.stop(); controller.close() }
+        onDispose { controller.onRedraw = null; controller.covered = false; hold.stop(); controller.close() }
     }
     LaunchedEffect(hold, phase) {
         when (phase) {
@@ -625,8 +1020,11 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
     }
     DisposableEffect(Unit) { onDispose { TerminalLook.background = null } }
 
-    // страница поверх терминала: клавиатура не должна печатать в скрытую под ней строку
-    val covered = stream?.pages?.shown?.collectAsState()?.value?.isNotEmpty() == true
+    // видимая страница или вопрос поверх терминала: скрытые страницы терминал не закрывают (iOS PaneSession.typable)
+    val shownPages = stream?.pages?.shown?.collectAsState()?.value.orEmpty()
+    val pageCovered = shownPages.any { !it.state.hidden }
+    val covered = pageCovered || askShown
+    androidx.compose.runtime.SideEffect { controller.covered = covered }
     LaunchedEffect(covered) {
         val view = holder[0] ?: return@LaunchedEffect
         if (covered && view.hasFocus()) {
@@ -635,18 +1033,30 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
         }
     }
 
+    val inputOpen = phase == PaneController.Phase.Live && presenceOk && sessionReady && !covered
+    val inputOpenRef = androidx.compose.runtime.rememberUpdatedState(inputOpen)
     val compose = remember(controller) { ComposeState(atBottom = ComposePrefs.atBottom(context), drafts, draftPane.orEmpty(), draftSession.orEmpty()) }
     val bars = remember(controller) { PageBars() }
     val scope = rememberCoroutineScope()
-    val sender = remember(session) {
-        dev.agdroid.core.ComposeSend(
-            paste = { session.emulator?.paste(it) }, // с bracketed paste, если программа его включила
-            enter = { session.write("\r".toByteArray(), 0, 1) },
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    val input = remember(session) {
+        TerminalInputController(
+            session = session,
+            inputOpen = { inputOpenRef.value },
+            inputGeneration = { controller.inputGeneration.value },
+            writeReturn = { gen -> controller.writeIfGeneration(gen, "\r".toByteArray()) },
             later = { ms, action -> val job = scope.launch { delay(ms); action() }; { job.cancel() } },
+            compose = compose,
+            onUserInput = hold::release,
+            onMain = { r -> if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) r() else mainHandler.post(r) },
+            writeKeyIfGeneration = { gen, bytes -> controller.writeIfGeneration(gen, bytes) },
         )
     }
-    // Enter после вставки уходит, только пока панель всё ещё ведёт телефон
-    LaunchedEffect(phase) { if (phase != PaneController.Phase.Live) sender.drop() }
+    fun readClipboard(): String? =
+        context.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+    pasteClipboardAction[0] = { input.pasteClipboard(::readClipboard) }
+    // Enter после вставки и залипший Ctrl сбрасываются при закрытии ввода или смене поколения лидерства/сессии
+    LaunchedEffect(inputOpen, inputGen) { input.sync(inputOpen, inputGen) }
     // курсор терминала прячется, пока каретка — в «Тексте» (iOS #1295)
     LaunchedEffect(compose.open) { holder[0]?.setCursorHidden(compose.open) }
     // схему Termux эффект выше обновит позже этой композиции: цвета мака берём из его темы напрямую
@@ -657,8 +1067,14 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
         ?: com.termux.view.ContrastFloor.raise(palette[com.termux.terminal.TextStyle.COLOR_INDEX_FOREGROUND], background)
 
     TerminalChrome(
-        title = title, phase = phase, ctrl = ctrl, subtitle = subtitle, side = side, onBack = onBack, agentStatus = agentStatus,
-        compose = compose, composeSends = ComposePrefs.sends(context), covered = covered, opening = hold.opening, expandOverlay = covered && bars.hidden,
+        title = title, phase = phase, ctrl = input.ctrl, subtitle = subtitle, side = side, onBack = onBack, agentStatus = agentStatus,
+        compose = compose, composeSends = ComposePrefs.sends(context), presenceOk = presenceOk, sessionReady = sessionReady,
+        inputGeneration = inputGen, readInputGeneration = { controller.inputGeneration.value },
+        onRepeatKey = { key, gen -> input.pressKey(key, holder[0], gen) },
+        onDismissPendingCompose = input::dismissPending,
+        sending = input.sending, composeManaged = true,
+        pasteRefused = input.pasteRefused, onDismissPasteRefused = input::dismissPasteRefused,
+        covered = covered, opening = hold.opening, expandOverlay = pageCovered && bars.hidden,
         composeColors = ComposeColors(Color(background), Color(foreground)),
         overlay = {
             if (stream != null) {
@@ -671,23 +1087,17 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
         onTakeBack = { controller.takeBack() },
         onRetrySize = { controller.retrySize() },
         onPhoneSize = { controller.openAtPhoneSize() },
-        onPaste = { hold.release(); SessionClient(context) { holder[0] }.onPasteTextFromClipboard(session) },
+        onPaste = { input.pasteClipboard(::readClipboard) },
         onKeyboard = {
+            if (!inputOpenRef.value) return@TerminalChrome
             val view = holder[0] ?: return@TerminalChrome
             val imm = context.getSystemService(InputMethodManager::class.java)
             val shown = androidx.core.view.ViewCompat.getRootWindowInsets(view)?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
             if (shown) imm.hideSoftInputFromWindow(view.windowToken, 0) else { view.requestFocus(); imm.showSoftInput(view, 0) }
         },
-        onCtrl = { ctrl = !ctrl },
-        onCompose = { text, send -> hold.release(); if (send) sender.send(text) else session.emulator?.paste(text) },
-        onKey = { key ->
-            hold.release()
-            val view = holder[0]
-            when {
-                key.bytes != null -> session.write(key.bytes.toByteArray(), 0, key.bytes.length)
-                view != null -> view.handleKeyCode(key.keyCode, 0)
-            }
-        },
+        onCtrl = input::toggleCtrl,
+        onCompose = input::composeSubmit,
+        onKey = { key -> input.pressKey(key, holder[0]) },
     ) { modifier ->
         AndroidView(
             // поле только у текста: страница поверх терминала занимает его место целиком, как на iPhone
@@ -699,7 +1109,7 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
                     setSmoothScroll(ComposePrefs.smoothScroll(ctx))
                     // Nerd Font: значки приглашений (git, папки) вместо квадратов
                     setTypeface(Typeface.createFromAsset(ctx.assets, "fonts/JetBrainsMonoNerdFontMono-Regular.ttf"))
-                    setTerminalViewClient(ViewClient(this, readCtrl = { ctrl.also { if (it) ctrl = false } }, zoomable = { zoomable.value }, onImage = { viewed = it }, onLink = { asked = it }, openOriginal = { original.value }))
+                    setTerminalViewClient(ViewClient(this, readCtrl = input::readCtrlForView, zoomable = { zoomable.value }, onImage = { viewed = it }, onLink = { asked = it }, openOriginal = { original.value }))
                     isFocusable = true
                     isFocusableInTouchMode = true
                     // мак ведёт — размер телефона ему не уходит, и повтора не будет
@@ -744,7 +1154,12 @@ private fun openLink(context: Context, url: String, stream: dev.agdroid.ssh.Pres
     }
 }
 
-private class SessionClient(private val context: Context, private val output: () -> Unit = {}, private val view: () -> TerminalView?) : TerminalSessionClient {
+private class SessionClient(
+    private val context: Context,
+    private val output: () -> Unit = {},
+    private val onPaste: () -> Unit = {},
+    private val view: () -> TerminalView?,
+) : TerminalSessionClient {
     override fun onTextChanged(changedSession: TerminalSession) { output(); view()?.onScreenUpdated() }
     override fun onTitleChanged(changedSession: TerminalSession) {}
     override fun onSessionFinished(finishedSession: TerminalSession) { view()?.onScreenUpdated() }
@@ -752,8 +1167,7 @@ private class SessionClient(private val context: Context, private val output: ()
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("terminal", text))
     }
     override fun onPasteTextFromClipboard(session: TerminalSession) {
-        val text = context.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(context)?.toString() ?: return
-        session.emulator?.paste(text)
+        onPaste()
     }
     override fun onBell(session: TerminalSession) {}
     override fun onColorsChanged(session: TerminalSession) {}

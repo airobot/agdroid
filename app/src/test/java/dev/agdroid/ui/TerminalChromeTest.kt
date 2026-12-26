@@ -6,6 +6,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 
 import androidx.compose.ui.test.getBoundsInRoot
 
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.down
+import androidx.compose.ui.test.up
+import dev.agdroid.core.PasteOutcome
+import org.junit.Assert.assertFalse
 import org.robolectric.annotation.Config
 import dev.agdroid.core.UiText
 import dev.agdroid.R
@@ -48,7 +57,7 @@ class TerminalChromeTest {
         rule.setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 TerminalChrome("agdroid-test", phase, ctrl, onTakeBack = { takes++ }, onKey = { keys += it }, onCtrl = { ctrlTaps++ },
-                    onCompose = { t, send -> composed += t to send }) { Box(it.testTag("term")) }
+                    onCompose = { t, send -> composed += t to send; PasteOutcome.SENT }) { Box(it.testTag("term")) }
             }
         }
     }
@@ -97,7 +106,8 @@ class TerminalChromeTest {
     @Test fun failedOffersRetry() {
         show(PaneController.Phase.Failed(UiText.of(R.string.open_timeout)))
         rule.onNodeWithText("Не получилось: Сессия не открылась вовремя").assertExists()
-        rule.onNodeWithText("Забрать").performClick()
+        rule.onNodeWithText("Забрать").assertDoesNotExist()
+        rule.onNodeWithText("Повторить").performClick()
         assertEquals(1, takes)
     }
 
@@ -106,7 +116,7 @@ class TerminalChromeTest {
         rule.setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 TerminalChrome("agdroid-test", PaneController.Phase.Live, false, onTakeBack = {}, onKey = { keys += it }, onCtrl = {},
-                    onCompose = { t, send -> composed += t to send }, composeSends = sends) { Box(it.testTag("term")) }
+                    onCompose = { t, send -> composed += t to send; PasteOutcome.SENT }, composeSends = sends) { Box(it.testTag("term")) }
             }
         }
         rule.onNodeWithContentDescription("Текст").performClick()
@@ -133,7 +143,7 @@ class TerminalChromeTest {
             back = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
             MaterialTheme(colorScheme = darkColorScheme()) {
                 TerminalChrome("agdroid-test", phase, false, onTakeBack = {}, onKey = { keys += it }, onCtrl = {},
-                    onCompose = { t, send -> composed += t to send }, compose = compose, covered = covered) { Box(it.testTag("term")) }
+                    onCompose = { t, send -> composed += t to send; PasteOutcome.SENT }, compose = compose, covered = covered) { Box(it.testTag("term")) }
             }
         }
         rule.onNodeWithContentDescription("Текст").performClick()
@@ -164,7 +174,7 @@ class TerminalChromeTest {
                 androidx.compose.runtime.key(screen) {
                     val compose = androidx.compose.runtime.remember { ComposeState(drafts = drafts, pane = "P", session = "S") }
                     TerminalChrome("agdroid-test", PaneController.Phase.Live, false, onTakeBack = {}, onKey = { keys += it }, onCtrl = {},
-                        onCompose = { t, send -> composed += t to send }, compose = compose) { Box(it.testTag("term")) }
+                        onCompose = { t, send -> composed += t to send; PasteOutcome.SENT }, compose = compose) { Box(it.testTag("term")) }
                 }
             }
         }
@@ -218,7 +228,7 @@ class TerminalChromeTest {
         rule.setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 TerminalChrome("agdroid-test", PaneController.Phase.Live, false, onTakeBack = {}, onKey = { keys += it }, onCtrl = {},
-                    onCompose = { t, send -> composed += t to send }, compose = compose) { Box(it.testTag("term")) }
+                    onCompose = { t, send -> composed += t to send; PasteOutcome.SENT }, compose = compose) { Box(it.testTag("term")) }
             }
         }
         rule.onNodeWithContentDescription("Текст").performClick()
@@ -272,5 +282,142 @@ class TerminalChromeTest {
         assertEquals(left.center.y, down.center.y, 1f)
         assertEquals(right.center.y, down.center.y, 1f)
         assertTrue(left.right <= down.left && down.right <= right.left)
+    }
+
+    @Test fun refusedComposePreservesDraftAndShowsReasonUntilEdited() {
+        val compose = ComposeState()
+        var outcome by mutableStateOf(PasteOutcome.REFUSED)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                TerminalChrome("agdroid-test", PaneController.Phase.Live, false, onTakeBack = {}, onKey = {}, onCtrl = {},
+                    onCompose = { t, send -> composed += t to send; outcome }, compose = compose) { Box(it.testTag("term")) }
+            }
+        }
+        rule.onNodeWithContentDescription("Текст").performClick()
+        rule.onNodeWithTag("compose-field").performTextInput("строка 1\nстрока 2")
+        rule.onNodeWithTag("compose-send").performClick()
+        // черновик не стёрся, панель открыта, показана причина отказа
+        rule.onNodeWithTag("compose-panel").assertExists()
+        rule.onNodeWithTag("compose-reason").assertExists()
+        assertEquals("строка 1\nстрока 2", compose.text)
+        // правка текста снимает предупреждение
+        rule.onNodeWithTag("compose-field").performTextInput("!")
+        rule.onNodeWithTag("compose-reason").assertDoesNotExist()
+    }
+
+    @Test fun composeLocksDuringReturnGapAndClosesWhenSettled() {
+        val compose = ComposeState()
+        var sending by mutableStateOf(false)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                TerminalChrome("agdroid-test", PaneController.Phase.Live, false, onTakeBack = {}, onKey = {}, onCtrl = {},
+                    sending = sending,
+                    onCompose = { t, send ->
+                        composed += t to send
+                        sending = true
+                        PasteOutcome.SENT
+                    },
+                    compose = compose) { Box(it.testTag("term")) }
+            }
+        }
+        rule.onNodeWithContentDescription("Текст").performClick()
+        rule.onNodeWithTag("compose-field").performTextInput("ls")
+        rule.onNodeWithTag("compose-send").performClick()
+        // пока ждём Enter, кнопки заблокированы и повторное нажатие не отправляет дважды
+        rule.onNodeWithTag("compose-panel").assertExists()
+        rule.onNodeWithTag("compose-send").assertIsNotEnabled()
+        rule.onNodeWithTag("compose-cancel").assertIsNotEnabled()
+        rule.onNodeWithTag("compose-send").performClick()
+        assertEquals(listOf("ls" to true), composed)
+        // Enter ушёл — панель закрылась и черновик очистился
+        sending = false
+        rule.onNodeWithTag("compose-panel").assertDoesNotExist()
+        assertEquals("", compose.text)
+    }
+
+    @Test fun pasteRefusedShowsAlertDialog() {
+        var refused by mutableStateOf(true)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                TerminalChrome("agdroid-test", PaneController.Phase.Live, false, onTakeBack = {}, onKey = {}, onCtrl = {},
+                    pasteRefused = refused, onDismissPasteRefused = { refused = false }) { Box(it.testTag("term")) }
+            }
+        }
+        rule.onNodeWithTag("paste-refused-dialog").assertExists()
+        rule.onNodeWithTag("paste-refused-ok").performClick()
+        assertFalse(refused)
+        rule.onNodeWithTag("paste-refused-dialog").assertDoesNotExist()
+    }
+
+    @Test fun keyBarDisablesTypingWhenNotLiveNoPresenceOrCoveredAndStopsRepeat() {
+        var phase by mutableStateOf<PaneController.Phase>(PaneController.Phase.Live)
+        var presenceOk by mutableStateOf(true)
+        var covered by mutableStateOf(false)
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                TerminalChrome("agdroid-test", phase, false, onTakeBack = {}, onKey = { keys += it }, onCtrl = { ctrlTaps++ },
+                    presenceOk = presenceOk, covered = covered) { Box(it.testTag("term")) }
+            }
+        }
+        // удерживаем стрелку и теряем аренду — повтор сразу замолкает и не шлёт скрытых байтов
+        rule.mainClock.autoAdvance = false
+        rule.onNodeWithContentDescription("Вверх").performTouchInput { down(center) }
+        rule.mainClock.advanceTimeBy(520)
+        val beforeDrop = keys.size
+        assertTrue("expected repeat while open, got $beforeDrop", beforeDrop >= 2)
+        presenceOk = false
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        rule.mainClock.advanceTimeByFrame()
+        assertEquals(beforeDrop, keys.size)
+        rule.mainClock.advanceTimeBy(500)
+        assertEquals(beforeDrop, keys.size)
+        // даже если аренда вернулась, пока палец не подняли — повтор не продолжается
+        presenceOk = true
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeBy(500)
+        assertEquals(beforeDrop, keys.size)
+        rule.onNodeWithContentDescription("Вверх").performTouchInput { up() }
+        rule.mainClock.autoAdvance = true
+
+        // без аренды клавиши ввода отключены, а «Текст» ещё открывается (с подсказкой о паузе)
+        presenceOk = false
+        rule.onNodeWithText("Esc").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Вставить").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Вверх").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Текст").assertIsEnabled()
+
+        // под страницей или при TakenBack отключено всё, включая «Текст»
+        presenceOk = true
+        covered = true
+        rule.onNodeWithText("Esc").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Текст").assertIsNotEnabled()
+
+        covered = false
+        phase = PaneController.Phase.TakenBack
+        rule.onNodeWithText("Esc").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Текст").assertIsNotEnabled()
+    }
+
+    @Test fun composePanelSitsAboveHudOverlay() {
+        var hudClicks = 0
+        rule.setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                TerminalChrome("agdroid-test", PaneController.Phase.Live, false, onTakeBack = {}, onKey = {}, onCtrl = {},
+                    onCompose = { t, send -> composed += t to send; PasteOutcome.SENT },
+                    overlay = { Box(Modifier.fillMaxSize().testTag("hud-overlay").clickable { hudClicks++ }) }) {
+                    Box(it.testTag("term"))
+                }
+            }
+        }
+        rule.onNodeWithContentDescription("Текст").performClick()
+        rule.onNodeWithTag("compose-field").performTextInput("над HUD")
+        val sendRect = rule.onNodeWithTag("compose-send").fetchSemanticsNode().boundsInRoot
+        val hudRect = rule.onNodeWithTag("hud-overlay").fetchSemanticsNode().boundsInRoot
+        assertTrue("compose-send $sendRect must overlap hud $hudRect", sendRect.overlaps(hudRect))
+        // физическое касание по координатам корня в области перекрытия: побеждает кнопка «Отправить», а не HUD
+        rule.onRoot().performTouchInput { click(sendRect.center) }
+        assertEquals(0, hudClicks)
+        assertEquals(listOf("над HUD" to true), composed)
     }
 }

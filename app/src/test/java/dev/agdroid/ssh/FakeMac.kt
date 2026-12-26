@@ -69,6 +69,8 @@ class FakeMac : AutoCloseable {
     val attachInput = LinkedBlockingQueue<Int>()
     val typed = CopyOnWriteArrayList<String>()
     @Volatile var attachRole = "leader"
+    @Volatile var attachNonce: String? = null
+    @Volatile var attachWrite: ((ByteArray) -> Unit)? = null
     @Volatile var attachDrop: (() -> Unit)? = null
     @Volatile var attachExit: ((Int) -> Unit)? = null
     /** question presence / answer: строки команд, ответы мака, что пришло на stdin. */
@@ -201,6 +203,8 @@ class FakeMac : AutoCloseable {
             attachSizes += "${env.env["COLUMNS"]}x${env.env["LINES"]}"
             env.addSignalListener({ _, _ -> attachSizes += "${env.env["COLUMNS"]}x${env.env["LINES"]}" }, org.apache.sshd.server.Signal.WINCH)
             val nonce = Regex("'ZMX_MANAGED=([0-9a-f]+)'").find(command)!!.groupValues[1]
+            attachNonce = nonce
+            attachWrite = { bytes -> synchronized(output) { output.write(bytes); output.flush() } }
             attachDrop = { channel.session.close(true) } // обрыв = соединение пропало
             attachExit = { code -> exit.onExit(code) }
             synchronized(output) { output.write("hello\u001b]2;zmx-role;$nonce:$attachRole:${attaches.size}\u001b\\".toByteArray()); output.flush() }

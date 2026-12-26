@@ -162,6 +162,11 @@
     <string name="compose_hint">Наберите или надиктуйте</string>
     <string name="compose_insert">Вставить</string>
     <string name="compose_paused">Печать на этой панели приостановлена.</string>
+    <string name="paste_refused_title">Не вставлено</string>
+    <string name="paste_refused_body">В тексте есть переводы строк, а программа не просила режим вставки: каждая строка выполнилась бы как набранная.</string>
+    <string name="compose_delivery_uncertain">Не удалось подтвердить отправку. Проверьте терминал перед повтором.</string>
+    <string name="compose_hide">Скрыть</string>
+    <string name="compose_sending_pending">Отправка… «Скрыть» закроет панель без нажатия Enter, но вставка всё ещё может завершиться.</string>
     <string name="compose_move_down">Перенести панель текста вниз</string>
     <string name="compose_move_up">Перенести панель текста вверх</string>
     <string name="compose_sends">«Отправить» нажимает Enter</string>
