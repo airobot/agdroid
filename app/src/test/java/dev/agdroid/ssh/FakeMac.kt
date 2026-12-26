@@ -71,9 +71,14 @@ class FakeMac : AutoCloseable {
     @Volatile var attachRole = "leader"
     @Volatile var attachDrop: (() -> Unit)? = null
     @Volatile var attachExit: ((Int) -> Unit)? = null
+    @Volatile var attachOut: ((String) -> Unit)? = null
+    /** Сбой exec на `version --json` (без разрыва SSH-сессии), для проверки пробы `isAlive()`. */
+    @Volatile var failVersionExec = false
     /** question presence / answer: строки команд, ответы мака, что пришло на stdin. */
     val presences = CopyOnWriteArrayList<String>()
     @Volatile var presenceReply = """{"ok":true}"""
+    /** Произвольный обработчик `question presence` (null — пустой ответ и exit 1); если не задан, берётся [presenceReply]. */
+    @Volatile var presenceHandler: ((String) -> String?)? = null
     val answers = CopyOnWriteArrayList<String>()
     @Volatile var answerReply = """{"ok":true}"""
     /** Действия из меню строки (`agtermctl session …`): команды без кавычек оболочки и ответ мака; null — оборвал, не ответив. */
@@ -151,13 +156,21 @@ class FakeMac : AutoCloseable {
         override fun destroy(channel: ChannelSession) {}
 
         override fun start(channel: ChannelSession, env: Environment) {
+            if (command.contains("version --json") && failVersionExec) {
+                throw java.io.IOException("transient version probe failure")
+            }
             thread(isDaemon = true) {
                 try {
                     when {
                         command.contains("version --json") -> { write(version); exit.onExit(0) }
                         command.contains("zmx tree --json") -> { write(tree); exit.onExit(0) }
                         command.contains("agdroid-away") -> { awayProbes.incrementAndGet(); write(awayReply); exit.onExit(0) }
-                        command.contains("question presence") -> { presences += command; write(presenceReply); exit.onExit(if (presenceReply.contains("\"ok\":true")) 0 else 1) }
+                        command.contains("question presence") -> {
+                            presences += command
+                            val handler = presenceHandler
+                            val reply = if (handler != null) handler(command) else presenceReply
+                            if (reply == null) exit.onExit(1) else { write(reply); exit.onExit(if (reply.contains("\"ok\":true")) 0 else 1) }
+                        }
                         command.contains("question answer") -> {
                             answers += input.bufferedReader().readLine()
                             write(answerReply); exit.onExit(if (answerReply.contains("\"ok\":true")) 0 else 1)
@@ -203,6 +216,7 @@ class FakeMac : AutoCloseable {
             val nonce = Regex("'ZMX_MANAGED=([0-9a-f]+)'").find(command)!!.groupValues[1]
             attachDrop = { channel.session.close(true) } // обрыв = соединение пропало
             attachExit = { code -> exit.onExit(code) }
+            attachOut = { text -> synchronized(output) { output.write(text.toByteArray()); output.flush() } }
             synchronized(output) { output.write("hello\u001b]2;zmx-role;$nonce:$attachRole:${attaches.size}\u001b\\".toByteArray()); output.flush() }
             while (true) {
                 val b = input.read()
