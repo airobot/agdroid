@@ -53,6 +53,30 @@ class HostsJourneyTest {
         }
     }
 
+    // Android 17 без разрешения молча не пускает к маку в своей сети: сопряжение кончалось таймаутом
+    @Test fun pairingOnAndroid17AsksForTheLocalNetworkFirst() {
+        Welcome.done(ctx)
+        val before = LocalNetwork.sdk
+        LocalNetwork.sdk = 37
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                text(R.string.hosts_add).performClick()
+                val seed = java.util.Base64.getEncoder().encodeToString(ByteArray(32)).replace("=", "%3D")
+                rule.onNode(hasSetTextAction() and hasText(ctx.getString(R.string.add_code_field)))
+                    .performTextInput("agterm://host?h=127.0.0.1&p=1&u=me&fp=SHA256%3A${"A".repeat(43)}&k=$seed")
+                rule.onNodeWithTag("add-by-text").performClick()
+                rule.waitForIdle()
+                scenario.onActivity {
+                    val asked = org.robolectric.Shadows.shadowOf(it).lastRequestedPermission?.requestedPermissions?.toList()
+                    assertEquals(listOf(LocalNetwork.PERMISSION), asked)
+                }
+                // необъявленное разрешение система отклоняет без вопроса
+                val declared = ctx.packageManager.getPackageInfo(ctx.packageName, android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions
+                assertTrue(LocalNetwork.PERMISSION in declared!!)
+            }
+        } finally { LocalNetwork.sdk = before }
+    }
+
     // сессия осталась открытой, а приложение свернули: о ней надо уведомлять, на неё никто не смотрит
     @Test fun anOpenSessionIsNotWatchedOnceTheAppIsInTheBackground() {
         Welcome.done(ctx)

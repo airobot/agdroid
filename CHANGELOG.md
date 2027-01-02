@@ -23,6 +23,8 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 ### Fixed
 
 - In a review, Ctrl+Enter on a hardware keyboard saves the open note even when the cursor is outside it. It used to send the whole review.
+- On Android 17 the app connects to a host on the same Wi-Fi again: it now asks for access to local network devices. Without it pairing
+  ended with "timed out".
 - An HTML page that offers its functions with `agterm.expose()` no longer stops with an error when it opens on the phone.
 
 ## [0.15.3] - 2026-12-30

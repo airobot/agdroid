@@ -170,6 +170,25 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         if (!granted) Toast.makeText(this, getString(R.string.notifications_denied), Toast.LENGTH_LONG).show()
     }
 
+    private var afterLocalNetwork: (() -> Unit)? = null
+    private val askLocalNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        // после onResume: до него ключу негде спросить отпечаток
+        afterLocalNetwork?.let { window.decorView.post(it) }
+        afterLocalNetwork = null
+    }
+
+    /** Отказ не останавливает [then]: хосту за VPN это разрешение не нужно. */
+    private fun withLocalNetwork(then: () -> Unit) {
+        if (!LocalNetwork.missing(this)) return then()
+        afterLocalNetwork = then
+        askLocalNetwork.launch(LocalNetwork.PERMISSION)
+    }
+
+    /** Причина обрыва; без доступа к локальной сети Android 17 отвечает тем же таймаутом, что и пропавший хост. */
+    private fun reason(e: Throwable): UiText = UiText.from(e).let {
+        if (it.id == R.string.net_timeout && LocalNetwork.missing(this)) UiText.of(R.string.net_local_denied) else it
+    }
+
     private fun enableNotifications(on: Boolean) {
         if (on && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -469,8 +488,9 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         val s = stream.state.value.status
         // хосту с другим ключом повтор не поможет: его можно только удалить
         if (s !is CatalogStream.Status.Retrying && !(s is CatalogStream.Status.Refused && s.keyChanged == null)) return
-        DeviceKey.gate.reset()
-        stream.retryNow()
+        val timedOut = s is CatalogStream.Status.Retrying && s.reason.id == R.string.net_timeout
+        val retry = { DeviceKey.gate.reset(); stream.retryNow() }
+        if (timedOut) withLocalNetwork(retry) else retry()
     }
 
     /** Отметка «был на связи», пока поток живой: и при входе, и раз в минуту, чтобы после обрыва время было верным. */
@@ -545,11 +565,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         var pairer by remember { mutableStateOf<Pairer?>(null) }
         DisposableEffect(Unit) { onDispose { pairer?.cancel() } }
         val focus = androidx.compose.ui.platform.LocalFocusManager.current
-        fun start(text: String) {
-            focus.clearFocus() // ответ — под полем, клавиатура закрыла бы его
-            val parsed = try { PairingCode.parse(text) } catch (e: PairingCode.Error) { status = e.text.get(this@MainActivity); return }
-            busy = true
-            status = ""
+        fun pair(parsed: PairingCode) {
             val attempt = Pairer(store, name.ifEmpty { pairingName() }.ifEmpty { "android" }, last = lastPairing).also { pairer = it }
             thread {
                 try {
@@ -564,9 +580,17 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                     }
                     runOnUiThread { busy = false; if (!attempt.cancelled) onDone(host) }
                 } catch (e: Exception) {
-                    runOnUiThread { busy = false; status = getString(R.string.failed_with, UiText.from(e).get(this@MainActivity)) }
+                    runOnUiThread { busy = false; status = getString(R.string.failed_with, reason(e).get(this@MainActivity)) }
                 }
             }
+        }
+
+        fun start(text: String) {
+            focus.clearFocus() // ответ — под полем, клавиатура закрыла бы его
+            val parsed = try { PairingCode.parse(text) } catch (e: PairingCode.Error) { status = e.text.get(this@MainActivity); return }
+            busy = true
+            status = ""
+            withLocalNetwork { pair(parsed) }
         }
 
         var scanning by remember { mutableStateOf(false) }

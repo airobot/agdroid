@@ -112,6 +112,7 @@
     <string name="net_unknown_host">адрес не найден</string>
     <string name="net_refused">в соединении отказано</string>
     <string name="net_timeout">время ожидания вышло</string>
+    <string name="net_local_denied">время ожидания вышло. Если хост в вашей локальной сети, разрешите agdroid доступ к устройствам в ней в настройках приложения</string>
     <string name="net_no_route">нет пути до хоста: проверьте сеть или VPN</string>
     <string name="net_lost">соединение оборвалось</string>
     <string name="agtermctl_missing">на хосте не найден agtermctl</string>

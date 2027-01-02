@@ -113,6 +113,7 @@
     <string name="net_unknown_host">could not find this address</string>
     <string name="net_refused">connection refused</string>
     <string name="net_timeout">timed out</string>
+    <string name="net_local_denied">timed out. If the host is on your local network, allow agdroid to access local network devices in the app\'s settings</string>
     <string name="net_no_route">no route to the host: check the network or VPN</string>
     <string name="net_lost">the connection was lost</string>
     <string name="agtermctl_missing">agtermctl was not found on the host</string>
