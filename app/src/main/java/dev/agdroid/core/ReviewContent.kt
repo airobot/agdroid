@@ -5,12 +5,15 @@ sealed interface ReviewContent {
     /** [blocks] — markdown и HTML: на пустой строке там нечему быть. */
     class Document(val lines: List<String>, val blocks: Boolean) : ReviewContent
     class Diff(val patch: ReviewPatch) : ReviewContent
+    /** Файлы папки: есть ли в них такие строки, проверяет только ведущий. */
+    data object Folder : ReviewContent
 
     /** Есть ли такое место в тексте. */
     fun holds(anchor: ReviewAnchor): Boolean {
         val lines = anchor.lines
         if (lines != null && (lines.first < 1 || lines.first > lines.last)) return false
         return when (this) {
+            Folder -> anchor.path != null && anchor.side == null
             is Document -> when {
                 anchor.path != null || anchor.side != null -> false
                 lines == null -> true
@@ -35,6 +38,7 @@ sealed interface ReviewContent {
         fun of(text: String, review: Review): ReviewContent = when (review.kind) {
             ReviewKind.DIFF -> Diff(ReviewPatch(text))
             ReviewKind.HTML -> document(text, blocks = true)
+            ReviewKind.FOLDER -> Folder
             ReviewKind.DOCUMENT -> document(text, blocks = MarkdownPage.isMarkdown(review.path))
         }
 

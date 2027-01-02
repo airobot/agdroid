@@ -21,7 +21,7 @@ import kotlinx.serialization.json.put
  * написал. Черновик живёт у ведущего, телефон держит копию.
  */
 @Serializable
-enum class ReviewKind { @SerialName("document") DOCUMENT, @SerialName("diff") DIFF, @SerialName("html") HTML }
+enum class ReviewKind { @SerialName("document") DOCUMENT, @SerialName("diff") DIFF, @SerialName("html") HTML, @SerialName("folder") FOLDER }
 
 /** Сторона diff, по которой считаются номера строк. */
 @Serializable
@@ -33,7 +33,7 @@ data class ReviewLines(val first: Int, val last: Int) {
     val label get() = if (first == last) "$first" else "$first-$last"
 }
 
-/** Место карточки или заметки. Без [lines] — весь документ или весь файл [path]; [path] и [side] бывают только у diff. */
+/** Место карточки или заметки. Без [lines] — весь документ или весь файл [path]; [path] бывает у diff и папки, [side] — только у diff. */
 @Serializable
 data class ReviewAnchor(val path: String? = null, val side: ReviewSide? = null, val lines: ReviewLines? = null)
 
@@ -73,13 +73,16 @@ data class ReviewCard(
 data class Review(
     val id: String,
     val title: String,
-    /** Имя документа в ответе: файл или команда git, которой сделан diff. */
+    /** Имя документа в ответе: файл, папка или команда git, которой сделан diff. */
     val path: String,
     val kind: ReviewKind,
     val cards: List<ReviewCard> = emptyList(),
     val tag: String? = null,
 ) {
     fun card(id: String) = cards.firstOrNull { it.id == id }
+
+    /** Первая карточка проверки папки в порядке её дерева. */
+    val firstCard get() = cards.minWithOrNull(compareBy<ReviewCard, String>(FileTree.order) { it.anchor.path.orEmpty() }.thenBy { it.anchor.lines?.first ?: -1 })
 }
 
 @Serializable
@@ -104,12 +107,18 @@ sealed interface ReviewEdit {
 
     /** Что правка задаёт: новая правка того же места заменяет ту, что ещё ждёт отправки. */
     val item: Any get() = when (this) { is Note -> anchor; is Reply -> card }
+
+    /** Убирает заметку. */
+    val isBlankNote get() = this is Note && text.isBlank()
 }
 
 /** Черновик человека. [revision] растёт с каждой правкой: экран со старым черновиком узнаёт об этом. */
 @Serializable
 data class ReviewDraft(val revision: Int = 0, val notes: List<ReviewNote> = emptyList(), val replies: Map<String, ReviewReply> = emptyMap()) {
     fun note(anchor: ReviewAnchor) = notes.firstOrNull { it.anchor == anchor }?.text
+
+    /** Файлы diff или папки, о которых есть карточки и заметки. */
+    fun paths(review: Review): Set<String> = (review.cards.map { it.anchor } + notes.map { it.anchor }).mapNotNullTo(HashSet()) { it.path }
 
     fun isAnswered(card: ReviewCard) = replies[card.id]?.isAnswer == true
 
@@ -192,6 +201,8 @@ data class ReviewView(
     val saving: Boolean = false,
     /** Показана над чужой сессией. */
     val away: Boolean = false,
+    /** Заметки, в которых ведущий отказал уже после [ReviewHolder.apply]: текст ждёт, пока экран снова его покажет. */
+    val returned: List<ReviewNote> = emptyList(),
 ) {
     enum class Pause { ENDING, MOVING }
     sealed interface Problem {
@@ -203,6 +214,13 @@ data class ReviewView(
 /** Чем человек заканчивает с проверкой на этом экране. */
 enum class ReviewExit { SUBMIT, CANCEL, LATER }
 
+/** Файл проверки папки на экране — в той версии, которую человек видит: на ней и делаются заметки. [refusal] — почему на ней нельзя. */
+data class ReviewShownFile(val path: String, val version: Int, val refusal: String? = null) {
+    fun version(edit: ReviewEdit) = version.takeIf { edit is ReviewEdit.Note && edit.anchor.path == path }
+    /** Убрать заметку можно и тогда, когда новую не принять. */
+    fun refusal(edit: ReviewEdit) = refusal.takeIf { version(edit) != null && !edit.isBlankNote }
+}
+
 /** Кто держит черновик для экрана (agterm `ReviewHolder`). */
 interface ReviewHolder {
     /** null — ещё не прочитан. */
@@ -210,6 +228,18 @@ interface ReviewHolder {
     /** Есть ли в открытом редакторе текст, которого [apply] ещё не брал. */
     var typing: Boolean
     fun apply(edit: ReviewEdit): ReviewFailure?
+    /** Вернуть место к тому, что в [edit], если его раньше не изменит кто-то ещё. */
+    fun undo(edit: ReviewEdit): ReviewFailure?
+    /** Экран показал текст вернувшейся заметки ([ReviewView.returned]). */
+    fun reclaimed(note: ReviewNote)
+    /** Файл проверки папки на экране. */
+    var file: ReviewShownFile?
+    /** Версии, на которых сделаны ещё не подтверждённые правки. */
+    val versions: Set<Int>
+    /** Дождаться ответа на каждую отправленную правку или обрыва. */
+    suspend fun settled()
+    /** Кто-то ещё изменил место, правка которого отсюда ещё в пути; говорит, что там теперь. */
+    var onOvertaken: ((ReviewEdit) -> Unit)?
     /** Редактор с текстом, который не удалось сохранить, закрыт: остановленный им переход может продолжиться. */
     fun refusedTextIsGone()
 }
@@ -228,7 +258,8 @@ sealed interface ReviewReceipt {
 }
 
 sealed interface ReviewRequest {
-    data class Edit(val edit: ReviewEdit, val revision: Int) : ReviewRequest
+    /** [version] — версия файла папки, на которой сделана заметка. */
+    data class Edit(val edit: ReviewEdit, val revision: Int, val version: Int? = null) : ReviewRequest
     data class Submit(val revision: Int) : ReviewRequest
     data object Cancel : ReviewRequest
     /** Вернуть проверку, показанную над чужой сессией, в свою: ответят позже. */
@@ -264,8 +295,12 @@ object ReviewJson {
         return ReviewPictures(part("document"), part("cards"))
     }
 
+    /** Картинки одного файла папки по ссылкам из его текста. */
+    fun filePictures(data: ByteArray): Map<String, ByteArray> =
+        json.parseToJsonElement(data.toString(Charsets.UTF_8)).jsonObject.mapValues { java.util.Base64.getDecoder().decode(it.value.jsonPrimitive.content) }
+
     fun request(r: ReviewRequest): String = when (r) {
-        is ReviewRequest.Edit -> case("edit") { put("_0", edit(r.edit)); put("revision", r.revision) }
+        is ReviewRequest.Edit -> case("edit") { put("_0", edit(r.edit)); put("revision", r.revision); r.version?.let { put("version", it) } }
         is ReviewRequest.Submit -> case("submit") { put("revision", r.revision) }
         ReviewRequest.Cancel -> case("cancel")
         ReviewRequest.Later -> case("later")

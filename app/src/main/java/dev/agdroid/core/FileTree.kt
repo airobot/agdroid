@@ -203,6 +203,14 @@ class FileTree private constructor(
             return buildString { name.codePoints().forEach { if (hides(it)) append("\\u{${it.toString(16)}}") else appendCodePoint(it) } }
         }
 
+        /** Порядок путей, каким их показывает дерево: содержимое папки раньше файлов рядом с ней. */
+        val order = Comparator<String> { a, b ->
+            val left = a.split('/'); val right = b.split('/')
+            val at = left.zip(right).indexOfFirst { (l, r) -> l != r }
+            if (at < 0) left.size.compareTo(right.size)
+            else compareValuesBy(left to at, right to at, { (path, i) -> i + 1 == path.size }, { (path, i) -> path[i].lowercase() }, { (path, i) -> path[i] })
+        }
+
         fun parent(path: String) = path.substringBeforeLast('/', "")
 
         /** Папки над [path], ближайшая первой. */

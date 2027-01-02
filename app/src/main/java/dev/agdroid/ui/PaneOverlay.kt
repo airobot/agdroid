@@ -74,7 +74,7 @@ fun BoxScope.PaneOverlay(pages: PanePages, bars: PageBars = remember { PageBars(
         pages.commands.collect { c ->
             if (c.isText) {
                 val s = pages.shown.value.firstOrNull { it.page.page == c.page }
-                if (s?.page?.source is PageSource.Review) {
+                if ((s?.page?.source as? PageSource.Review)?.isFolder == false) {
                     pages.result(c.page, c.seq, false, null, "a review on a phone has no text controls", null)
                     return@collect
                 }
@@ -85,7 +85,7 @@ fun BoxScope.PaneOverlay(pages: PanePages, bars: PageBars = remember { PageBars(
                     pages.result(c.page, c.seq, ok, text, error, texts[c.page]?.state?.value)
                     return@collect
                 }
-                val (ok, text, error) = t.run(c, s?.page?.source is PageSource.Text || s?.page?.source is PageSource.Folder)
+                val (ok, text, error) = t.run(c, s?.page?.source.let { it is PageSource.Text || it is PageSource.Folder || it is PageSource.Review })
                 pages.result(c.page, c.seq, ok, text, error, t?.state?.value)
                 return@collect
             }
@@ -138,13 +138,17 @@ fun BoxScope.PaneOverlay(pages: PanePages, bars: PageBars = remember { PageBars(
                             canGoBack = l.canGoBack, canGoForward = l.canGoForward)
                     }
                 }
-                if (s.page.source is PageSource.Review) {
+                if (s.page.source is PageSource.Review && !s.page.source.isFolder) {
                     ReviewPane(s.page.page, s.page.source.title, s.review, ctl, active = !isHidden, onLoad = { onLoad(it, null) }, onLeave = { pages.closeByUser(s.page.page) },
                         modifier = Modifier.weight(1f), onScreen = { if (it == null) reviews.remove(s.page.page) else reviews[s.page.page] = it })
-                } else if (s.page.source is PageSource.Folder) {
+                } else if (s.page.source is PageSource.Review && s.review == null) {
+                    // канал поднимается: до него у страницы нет ни списка, ни проверки
+                    Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { androidx.compose.material3.CircularProgressIndicator(Modifier.testTag("page-loading")) }
+                } else if (s.page.source is PageSource.Folder || s.page.source is PageSource.Review) {
                     FilesPane(s.page, pages, ctl, active = !isHidden, interactive = interactive, modifier = Modifier.weight(1f),
                         onModel = { if (it == null) folders.remove(s.page.page) else folders[s.page.page] = it },
-                        onText = { if (it == null) texts.remove(s.page.page) else texts[s.page.page] = it })
+                        onText = { if (it == null) texts.remove(s.page.page) else texts[s.page.page] = it },
+                        review = s.review, onScreen = { if (it == null) reviews.remove(s.page.page) else reviews[s.page.page] = it }, onLeave = { pages.closeByUser(s.page.page) })
                 } else if (s.page.source is PageSource.Text) {
                     val t = texts.getOrPut(s.page.page) {
                         TextController(s.page.textLog != null, s.page.textLog?.follow == true, s.page.textSeed, (s.page.source as PageSource.Text).path).also { t ->
@@ -205,8 +209,8 @@ private fun PageBar(s: PanePages.Shown, ctl: PageControl, folder: dev.agdroid.co
         // заголовок пишет сама страница: под ним — чей это сайт на самом деле (iOS #1443)
         val site = if (s.page.source is PageSource.Url) dev.agdroid.core.PageRules.site(s.state.address) ?: s.page.identity else null
         val heading = s.state.title?.takeIf { it.isNotBlank() }
-        val file = folder?.view?.collectAsState()?.value?.front?.path
-        if (file != null) FileTitle(file, Modifier.weight(1f)) else Column(Modifier.weight(1f)) {
+        val file = folder?.view?.collectAsState()?.value?.front
+        if (file != null) FileTitle(file.path, Modifier.weight(1f), file.isCopy) else Column(Modifier.weight(1f)) {
             if ((s.page.source as? PageSource.Review)?.isUntitledDiff != true) Text(heading ?: site ?: s.page.identity, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
             if (heading != null && site != null && !dev.agdroid.core.PageRules.isLocal(site)) Text(site, Modifier.testTag("page-site"), maxLines = 1,
                 overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

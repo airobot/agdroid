@@ -32,6 +32,8 @@ sealed interface PageSource {
     data class Review(val id: String, val title: String, val format: String) : PageSource {
         /** Diff без своего названия: ведущий зовёт его «git diff», в шапке это лишнее (agterm `isUntitledDiff`). */
         val isUntitledDiff get() = format == "diff" && title == "git diff"
+        /** Проверка папки: страница файлов, на которых пишут заметки. */
+        val isFolder get() = format == "folder"
     }
     /** Папка на маке: список файлов и выбранный файл (agterm #1497). */
     data class Folder(val root: String) : PageSource

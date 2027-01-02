@@ -26,6 +26,7 @@ formats.html = async () => {
   frame.srcdoc = content.text;
   await new Promise((done) => frame.addEventListener('load', done, {once: true}));
   const doc = frame.contentDocument, win = frame.contentWindow;
+  const selection = win.getSelection();
 
   // an element the page names like a built-in shadows it on the page's document and forms, so both are read
   // through the prototypes
@@ -36,7 +37,7 @@ formats.html = async () => {
       'getClientRects', 'hasAttribute', 'localName', 'removeAttribute', 'scrollBy', 'scrollHeight', 'scrollIntoView', 'scrollLeft', 'scrollTop',
       'setAttribute', 'tagName']],
     [HTMLElement.prototype, ['offsetHeight', 'offsetWidth']],
-    [Document.prototype, ['body', 'createElement', 'createTreeWalker', 'documentElement', 'elementFromPoint', 'fonts', 'head', 'querySelector',
+    [Document.prototype, ['body', 'caretRangeFromPoint', 'createElement', 'createTreeWalker', 'documentElement', 'elementFromPoint', 'fonts', 'head', 'querySelector',
       'querySelectorAll']],
   ]) {
     for (const name of names) {
@@ -124,8 +125,8 @@ formats.html = async () => {
 
   // MARK: the look
 
-  const outlines = new win.CSSStyleSheet();
-  Object.getOwnPropertyDescriptor(Document.prototype, 'adoptedStyleSheets').set.call(doc, [outlines]);
+  const outlines = new win.CSSStyleSheet(), heights = new win.CSSStyleSheet();
+  Object.getOwnPropertyDescriptor(Document.prototype, 'adoptedStyleSheets').set.call(doc, [outlines, heights]);
   const themed = dom.createElement(doc, 'style');
   const canvas = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
   // a canvas resolves any css color; null for a transparent one
@@ -187,15 +188,21 @@ formats.html = async () => {
   // a box behind shows a line of each card, so the click that opens it only does that, unless nothing was hidden
   const hides = (s) => !!s.querySelector('.choice, .place:not(:empty), .k-question > .mine:not(:empty), .k-remark > .mine:not(:empty), .k-change > .mine:not(:empty), .text :is(a, img, br, li, pre, tr), .text > * + *')
     || Array.from(s.querySelectorAll('.text, .k-note > .mine')).some((t) => t.scrollWidth > t.clientWidth || t.textContent.trim().includes('\n'));
+  // the box that was in front folds, and that must not move the pressed one from under the pointer
+  const press = (s) => {
+    raise(s);
+    if (s && s !== fileSlot) place(keyEl(s.dataset.key));
+  };
   let opening = false;
   floats.addEventListener('pointerdown', (ev) => {
     const s = ev.target.closest('#slots .slot');
-    opening = ev.button === 0 && !!s && !s.classList.contains('front') && !s.querySelector('.editor') && hides(s);
-    // a finger may be starting a swipe, so a touch opens the box on its tap instead
-    if (ev.pointerType !== 'touch') raise(ev.target.closest('.slot'));
+    const behind = ev.button === 0 && !!s && !s.classList.contains('front') && !s.querySelector('.editor');
+    opening = behind && hides(s);
+    // a touch may be starting a swipe, and a box that hides nothing could move away from its own click
+    if (ev.pointerType !== 'touch' && (!behind || opening)) press(ev.target.closest('.slot'));
   });
   floats.addEventListener('click', (ev) => {
-    raise(ev.target.closest('.slot'));
+    press(ev.target.closest('.slot'));
     // a press can end without a click, and a keyboard click (detail 0) opens nothing
     if (opening && ev.detail) ev.stopPropagation();
     opening = false;
@@ -232,13 +239,58 @@ formats.html = async () => {
     return isCut(left, right, whole.width) || isCut(top, bottom, whole.height) ? null : {left, right, top, bottom, height: bottom - top};
   };
   const canScroll = (overflow) => /(auto|scroll)/.test(overflow);
-  const place = () => {
+  // the top of an element with a noted one inside says nothing about the text being read, since the room is below it
+  const firstShown = (all) => Array.from(rangeOf.keys()).find((el) =>
+    visible(el) && isElementShown(el) && !isPinned(el) && !all.some((o) => o !== el && dom.contains(el, o)));
+  // vertical margins on inline text leave no room, so the block that shares its lines makes it
+  const blockOf = (el) => {
+    let e = el;
+    while (win.getComputedStyle(e).display === 'inline' && keyOf(dom.parentElement(e)) === keyOf(el)) e = dom.parentElement(e);
+    return e;
+  };
+  // the blocks whose margin the page changes for a note: a box goes under the whole block there, not under a word of it
+  const roomy = new Set();
+  const placeEl = (key) => {
+    const el = keyEl(key), block = el && blockOf(el);
+    return roomy.has(block) ? block : el;
+  };
+  // measure the box independently of placement to avoid a layout loop
+  let noted = new Map();
+  const tellHeights = (pressed) => {
+    const now = new Map();
+    for (const s of slots.children) {
+      const el = keyEl(s.dataset.key);
+      if (el && !isOff(s)) now.set(blockOf(el), s.offsetHeight);
+    }
+    if (now.size === noted.size && Array.from(now).every(([el, height]) => noted.get(el) === height)) return;
+    // older WebKit does not keep the text in view in place by itself
+    const held = pressed || firstShown([...noted.keys(), ...now.keys()]), top = held && dom.getBoundingClientRect(held).top;
+    const margin = (el) => win.getComputedStyle(el).marginBottom;
+    const added = Array.from(now.keys()).filter((el) => !noted.has(el)), before = added.map(margin);
+    for (const el of noted.keys()) {
+      if (now.has(el)) continue;
+      setAttr(el, 'data-agterm-noted', false);
+      roomy.delete(el);
+    }
+    for (const el of now.keys()) setAttr(el, 'data-agterm-noted', true);
+    heights.replaceSync(Array.from(now, ([el, height]) => `[data-agterm-anchor="${rangeOf.get(el).i}"]{--agterm-note-height:${height}px}`).join(''));
+    noted = now;
+    added.forEach((el, i) => { if (margin(el) !== before[i]) roomy.add(el); });
+    const by = held ? dom.getBoundingClientRect(held).top - top : 0;
+    if (by) scrollAt(dom.parentElement(held), 0, by);
+  };
+  const place = (pressed) => {
     const w = floats.clientWidth, h = floats.clientHeight;
-    const below = dom.scrollHeight(dom.documentElement(doc)) - win.scrollY;
     const setTall = (s) => {
       const tall = s.classList.contains('tall');
       s.classList.toggle('tall', s.scrollHeight - (tall ? 6 : 0) > h - 16);
     };
+    for (const s of slots.children) {
+      s.classList.toggle('loose', !keyEl(s.dataset.key));
+      setTall(s);
+    }
+    tellHeights(pressed);
+    const below = dom.scrollHeight(dom.documentElement(doc)) - win.scrollY;
     topEl.style.top = `${8 - win.scrollY}px`;
     setTall(fileSlot);
     const fileTop = topEl.offsetTop + fileSlot.offsetTop;
@@ -247,9 +299,7 @@ formats.html = async () => {
     let y = fileShown ? topEl.offsetTop + topEl.offsetHeight + 6 : 8;
     // every size and rect is read before any place is written
     const rows = Array.from(slots.children, (s) => {
-      const el = keyEl(s.dataset.key);
-      s.classList.toggle('loose', !el);
-      setTall(s);
+      const el = placeEl(s.dataset.key);
       // scrolling brings nothing below a pinned element into view
       const floor = el && isPinned(el) ? h : Math.max(h, below);
       const left = el && through(el, canScroll);
@@ -357,7 +407,8 @@ formats.html = async () => {
       // the box shows which element it is for, so the outline stands in only while the box is hidden
       const off = isOff(s);
       m.classList.toggle('off', off);
-      if (dom.hasAttribute(el, 'data-agterm-hidden') !== off) setAttr(el, 'data-agterm-hidden', off);
+      const own = keyEl(s.dataset.key);
+      if (dom.hasAttribute(own, 'data-agterm-hidden') !== off) setAttr(own, 'data-agterm-hidden', off);
       seen.add(s);
     }
     for (const [s, m] of marks) {
@@ -421,7 +472,9 @@ formats.html = async () => {
     const s = node.closest('.slot');
     if (!s) return;
     raise(s);
-    const el = s.dataset.key && keyEl(s.dataset.key);
+    // the box that was in front folds, and where the page leaves room that moves the element
+    place();
+    const el = s.dataset.key && placeEl(s.dataset.key);
     if (!el) {
       if (s === fileSlot) win.scrollTo({top: 0, behavior: 'instant'});
       return scrollBox(s, node);
@@ -487,12 +540,68 @@ formats.html = async () => {
     hover = el;
     if (hover) setAttr(hover, 'data-agterm-hover', true);
   };
+  let drag = null, edge = 0;
+  const caretAt = (ev) => {
+    const r = frame.getBoundingClientRect();
+    const inside = (at, size) => Math.max(0, Math.min(at, size - 1));
+    return dom.caretRangeFromPoint(doc, inside(ev.clientX - r.left, r.width), inside(ev.clientY - r.top, r.height));
+  };
+  const extend = () => {
+    const {from} = drag, to = from && caretAt(drag.at);
+    if (to) selection.setBaseAndExtent(from.startContainer, from.startOffset, to.startContainer, to.startOffset);
+  };
+  // a drag held past the top or the bottom scrolls what it began in, as the browser does for its own
+  const follow = () => {
+    edge = 0;
+    if (!drag?.held) return;
+    const r = frame.getBoundingClientRect(), y = drag.at.clientY;
+    // the last pixels count as past the bottom, since in full screen the pointer gets no further
+    const past = Math.min(0, y - r.top) + Math.max(0, y - r.bottom + 4);
+    if (past && scrollAt(drag.el, 0, Math.sign(past) * Math.min(5 + Math.abs(past) / 4, 20))) edge = requestAnimationFrame(follow);
+    extend();
+  };
   if (!touch) {
-    cap.addEventListener('mousemove', (ev) => setHover(hitAt(ev)));
+    cap.addEventListener('mousemove', (ev) => setHover(drag?.held && drag.moved ? null : hitAt(ev)));
     cap.addEventListener('mouseleave', () => setHover(null));
+    // the drag selects in the frame, so none starts here; a press still takes the keyboard from an open editor
+    cap.addEventListener('mousedown', (ev) => {
+      ev.preventDefault();
+      document.activeElement.blur();
+    });
+    document.addEventListener('pointerdown', (ev) => {
+      drag = null;
+      if (ev.button !== 0 || ev.ctrlKey) return;
+      selection.removeAllRanges();
+      if (ev.target !== cap) return;
+      getSelection().removeAllRanges();
+      drag = {x: ev.clientX, y: ev.clientY, at: ev, from: caretAt(ev), el: under(ev), held: true, moved: false};
+      cap.setPointerCapture(ev.pointerId);
+    });
+    cap.addEventListener('pointermove', (ev) => {
+      if (!drag?.held) return;
+      drag.moved ||= Math.hypot(ev.clientX - drag.x, ev.clientY - drag.y) > 3;
+      drag.at = ev;
+      if (!drag.moved) return;
+      if (edge) extend(); else follow();
+    });
+    cap.addEventListener('lostpointercapture', () => {
+      if (!drag) return;
+      drag.held = false;
+      const text = drag.moved && String(selection);
+      if (text) send('selected', {text});
+    });
+    // the keyboard stays out of the frame, so the browser has nothing of its own to copy;
+    // a taken beforecopy is what enables Copy in the menu
+    for (const type of ['beforecopy', 'copy']) document.addEventListener(type, (ev) => {
+      const text = String(selection);
+      if (!text || String(getSelection()) || document.activeElement.matches('textarea, input')) return;
+      if (type === 'copy') ev.clipboardData.setData('text/plain', text);
+      ev.preventDefault();
+    });
   }
   const target = (el) => ({lines: [rangeOf.get(el).first, rangeOf.get(el).last]});
   cap.addEventListener('click', (ev) => {
+    if (drag?.moved) return;
     if (command(ev)) {
       const url = linkAt(ev);
       if (url) send('open', {url});
@@ -725,7 +834,7 @@ formats.html = async () => {
     revealEditor(ed) {
       place();
       const s = ed.closest('.slot');
-      const el = s.dataset.key && keyEl(s.dataset.key);
+      const el = s.dataset.key && placeEl(s.dataset.key);
       if (lifted?.ed !== ed) showAt(ed);
       const past = ed.getBoundingClientRect().bottom - s.getBoundingClientRect().bottom + 3;
       if (past > 0) {

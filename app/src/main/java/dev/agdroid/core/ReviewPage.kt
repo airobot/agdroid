@@ -30,7 +30,25 @@ class ReviewPage(val model: ReviewModel, private val wholeFits: Boolean = false)
         data class Open(val url: String) : Step
         /** Разложить diff заново: [whole] поменялся. */
         data object Whole : Step
+        /** Место в другом файле папки; [writes] — открыть там его текст. */
+        data class Go(val target: Target, val writes: Boolean) : Step
     }
+
+    /**
+     * Файл проверки папки на странице. [path] null — карточек и заметок нет: файл не выбран или показаны его изменения.
+     * false в [hasText] — сам файл показывает другой просмотрщик, а страница — только карточки над ним.
+     */
+    data class File(val path: String? = null, val hasText: Boolean = false)
+
+    private val isFolder get() = model.review.kind == ReviewKind.FOLDER
+    /** Что из папки страница уже показала. */
+    var file = File(); private set
+    /** Сколько места нужно кнопкам и карточкам, в px страницы; 0 — ещё не разложены. */
+    var height = 0.0; private set
+    /** Спрашивается перед новой заметкой. */
+    var canWrite: (ReviewAnchor) -> Boolean = { true }
+    /** Ждут ли заметки на файле его текста. */
+    var hides: (String?) -> Boolean = { false }
 
     /** Файлы diff показаны целиком. */
     var whole = false
@@ -52,6 +70,8 @@ class ReviewPage(val model: ReviewModel, private val wholeFits: Boolean = false)
     /** Страница показала [diff], разложенный вокруг [around]: теперь её строки — его. */
     fun show(diff: ReviewDiff, around: Set<ReviewAnchor>) { this.diff = diff; laidAround = around }
 
+    fun show(file: File) { this.file = file }
+
     /** На странице открыт список: «назад» сначала закрывает его. */
     var listing = false; private set
     private var leave: Int? = null
@@ -66,7 +86,8 @@ class ReviewPage(val model: ReviewModel, private val wholeFits: Boolean = false)
         fun b(k: String) = (message[k] as? JsonPrimitive)?.booleanOrNull ?: false
         val open = i("editor") != null && model.editor?.id == i("editor")
         when (s("do")) {
-            "write" -> target(message)?.let(model::open)
+            "write" -> target(message)?.let { if (it !is Target.Note || model.editor != null || canWrite(it.anchor)) model.open(it) }
+            "go" -> s("key")?.let(targets::get)?.let { return Step.Go(it, b("writes")) }
             "typed" -> hear(i("editor"), s("text"))
             "save" -> {
                 val heard = hear(i("editor"), s("text"))
@@ -81,10 +102,14 @@ class ReviewPage(val model: ReviewModel, private val wholeFits: Boolean = false)
                 return Step.Unanswered(model.review.cards.filter { it.id in model.missing }.map { key(Target.Card(it.id)) })
             "cancel" -> model.cancel()
             "later" -> model.later()
-            "again" -> model.saveAgain(file(0) ?: ReviewAnchor())
+            // заметке в папке нужен файл, а пустая ни на каком ничего не меняет
+            "again" -> model.saveAgain(if (isFolder) ReviewAnchor(path = "") else file(0) ?: ReviewAnchor())
             "whole" -> if (wholeFits) { whole = !whole; return Step.Whole }
             "key" -> model.disarm()
-            "shown" -> listing = b("listing")
+            "shown" -> {
+                listing = b("listing")
+                height = (message["height"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull() ?: 0.0
+            }
             "open" -> s("url")?.takeIf { url -> runCatching { java.net.URI(url) }.getOrNull()?.let { it.scheme?.lowercase() in WEB && it.host != null } == true }
                 ?.let { return Step.Open(it) }
         }
@@ -104,10 +129,10 @@ class ReviewPage(val model: ReviewModel, private val wholeFits: Boolean = false)
         i("file")?.let { return file(it)?.let(Target::Note) }
         i("row")?.let { row -> return (if ((message["change"] as? JsonPrimitive)?.booleanOrNull == true) diff?.changeAnchor(row) else diff?.anchor(row))?.let(Target::Note) }
         val lines = (message["lines"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.intOrNull } ?: return null
-        return if (lines.size == 2) Target.Note(ReviewAnchor(lines = ReviewLines(lines[0], lines[1]))) else null
+        return if (lines.size == 2) Target.Note(ReviewAnchor(path = file.path, lines = ReviewLines(lines[0], lines[1]))) else null
     }
 
-    private fun file(index: Int): ReviewAnchor? = diff.let { d -> if (d == null) ReviewAnchor() else d.files.getOrNull(index)?.let { ReviewAnchor(path = it.path) } }
+    private fun file(index: Int): ReviewAnchor? = if (isFolder) file.path?.let { ReviewAnchor(path = it) } else diff.let { d -> if (d == null) ReviewAnchor() else d.files.getOrNull(index)?.let { ReviewAnchor(path = it.path) } }
 
     // ---- на страницу
 
@@ -126,8 +151,8 @@ class ReviewPage(val model: ReviewModel, private val wholeFits: Boolean = false)
         return buildJsonObject {
             // под последней из своих строк, на HTML — у своего элемента; то, что про весь файл, — сверху
             putJsonArray("items") {
-                items.sortedWith(compareBy({ diff?.file(it.anchor) ?: 0 }, { (if (diff != null) diff?.row(it.anchor) else if (isHtml) it.anchor.lines?.first else it.anchor.lines?.last) ?: -1 },
-                    { if (isHtml) it.anchor.lines?.last ?: -1 else 0 }))
+                items.sortedWith(compareBy<Item, String>(FileTree.order) { it.anchor.path.orEmpty().takeIf { isFolder }.orEmpty() }.then(compareBy({ diff?.file(it.anchor) ?: 0 }, { (if (diff != null) diff?.row(it.anchor) else if (isHtml) it.anchor.lines?.first else it.anchor.lines?.last) ?: -1 },
+                    { if (isHtml) it.anchor.lines?.last ?: -1 else 0 })))
                     .forEach { add(json(it, say)) }
             }
             putJsonObject("bar") {
@@ -144,6 +169,7 @@ class ReviewPage(val model: ReviewModel, private val wholeFits: Boolean = false)
                 put("away", model.isAway)
                 put("whole", whole)
                 put("wholeFits", wholeFits)
+                put("fileNote", file(0) != null)
             }
             model.pause?.let { put("pause", it.name) }
             put("flushes", flushes)
@@ -168,6 +194,10 @@ class ReviewPage(val model: ReviewModel, private val wholeFits: Boolean = false)
         put("short", when { lines == null -> say(UiText.of(R.string.review_file)); old -> say(UiText.of(R.string.review_old, lines.label)); else -> lines.label })
         // без своей строки на странице одно место не говорит, в каком оно файле
         (if (place != null && diff != null && row == null) "${item.anchor.path}, $place" else place)?.let { put("place", it) }
+        if (isFolder) {
+            item.anchor.path?.let { put("path", it) }
+            put("elsewhere", item.anchor.path != file.path || hides(file.path))
+        }
         diff?.let { d ->
             item.anchor.path?.let { put("path", it) }
             put("file", d.file(item.anchor) ?: 0)
@@ -199,7 +229,7 @@ class ReviewPage(val model: ReviewModel, private val wholeFits: Boolean = false)
         /** Больше этого не подсвечиваем (agterm `TextPage.maxHighlightBytes`). */
         const val MAX_HIGHLIGHT_BYTES = 256 shl 10
 
-        private fun key(target: Target) = when (target) {
+        fun key(target: Target) = when (target) {
             is Target.Card -> "card ${target.id}"
             is Target.Note -> target.anchor.let { "note ${it.side?.name.orEmpty()} ${it.lines?.label.orEmpty()} ${it.path.orEmpty()}" }
         }
@@ -210,11 +240,23 @@ class ReviewPage(val model: ReviewModel, private val wholeFits: Boolean = false)
         /** Документ, каким страница его раскладывает. */
         fun content(review: Review, document: ReviewContent.Document, pictures: ReviewPictures): String = content(review, pictures) {
             if (review.kind == ReviewKind.HTML) return@content html(document)
-            val markdown = MarkdownPage.isMarkdown(review.path)
             val text = document.lines.joinToString("\n")
+            text(text, review.path)
+        }
+
+        /** Файл папки: [document] — его текст, если страница рисует его сама. */
+        fun content(review: Review, file: File, document: ReviewContent.Document?, pictures: ReviewPictures): String = content(review, pictures) {
+            file.path?.let { put("path", it) }
+            if (file.path != null && file.hasText && document != null) return@content text(document.lines.joinToString("\n"), file.path)
+            put("format", "cards")
+            put("text", "")
+        }
+
+        private fun JsonObjectBuilder.text(text: String, path: String) {
+            val markdown = MarkdownPage.isMarkdown(path)
             put("format", if (markdown) "markdown" else "text")
             put("text", text)
-            if (!markdown && text.toByteArray().size <= MAX_HIGHLIGHT_BYTES) TextPage.grammar(review.path)?.let { put("language", it) }
+            if (!markdown && text.toByteArray().size <= MAX_HIGHLIGHT_BYTES) TextPage.grammar(path)?.let { put("language", it) }
         }
 
         private fun JsonObjectBuilder.html(document: ReviewContent.Document) {

@@ -76,7 +76,9 @@ class ReviewModel(val review: Review, private val holder: ReviewHolder, private 
     /** Закрыть страницу здесь, а проверку, чей ведущий молчит, оставить открытой. */
     var onLeave: () -> Unit = {}
 
-    private val watching = scope.launch { holder.view.collect { readDraft(); onChange() } }
+    private val watching = scope.launch { holder.view.collect { readDraft(); takeBack(); onChange() } }
+
+    init { holder.onOvertaken = ::overtaken }
 
     /** Сохранить набранное и больше не следить за проверкой. */
     fun close() {
@@ -112,18 +114,48 @@ class ReviewModel(val review: Review, private val holder: ReviewHolder, private 
         missing = if (draft.blocking(review).isEmpty()) emptySet() else missing intersect draft.unanswered(review).map { it.id }.toSet()
     }
 
+    /** Заметку, в которой ведущий отказал после «Сохранить», снова открыть в редакторе: её текста больше нигде нет. */
+    private fun takeBack() {
+        val note = holder.view.value?.returned?.firstOrNull() ?: return
+        if (closed) return
+        val target = Target.Note(note.anchor)
+        if (editor == null && open(target)) editor!!.text = note.text
+        val e = editor?.takeIf { it.target == target } ?: return
+        e.stored = saved(target).text
+        holder.typing = true
+        wasRefused = true
+        holder.reclaimed(note)
+    }
+
+    /** Отмена открытого редактора вернёт то, что написал кто-то ещё, пока текст был в пути. */
+    private fun overtaken(edit: ReviewEdit) {
+        val e = editor ?: return
+        when (edit) {
+            is ReviewEdit.Note -> if (e.target == Target.Note(edit.anchor)) e.original = ReviewReply(text = edit.text)
+            is ReviewEdit.Reply -> if (e.target == Target.Card(edit.card)) e.original = edit.reply
+        }
+    }
+
     /** false — черновик правку не взял; ту, которую не принял диск ведущего, он взял. */
-    private fun send(edit: ReviewEdit): Boolean {
+    private fun send(edit: ReviewEdit, isUndo: Boolean = false): Boolean {
         refusal = null
         report = null
         if (pause != null) return false
-        refusal = holder.apply(edit).takeIf { it !is ReviewFailure.NotSaved }
+        refusal = (if (isUndo) holder.undo(edit) else holder.apply(edit)).takeIf { it !is ReviewFailure.NotSaved }
         readDraft()
         return refusal == null
     }
 
     fun report(problem: UiText) {
         report = problem
+        onChange()
+    }
+
+    /** Снять показанную причину, которой больше нет. */
+    fun retract(problem: UiText) {
+        if (report != problem && refusal?.text() != problem) return
+        report = null
+        refusal = null
         onChange()
     }
 
@@ -146,17 +178,17 @@ class ReviewModel(val review: Review, private val holder: ReviewHolder, private 
 
     private fun replacesPick(e: Editor) = e.target is Target.Card && review.card(e.target.id)?.multi == false && e.text.isNotBlank()
 
-    private fun put(reply: ReviewReply, target: Target) = send(when (target) {
+    private fun put(reply: ReviewReply, target: Target, isUndo: Boolean = false) = send(when (target) {
         is Target.Card -> ReviewEdit.Reply(target.id, reply)
         is Target.Note -> ReviewEdit.Note(target.anchor, reply.text)
-    })
+    }, isUndo)
 
     // ---- редактор
 
     /** Карточка открывается вместо другого редактора, сохранив его текст; заметка ждёт, пока он закроется. */
     fun open(target: Target): Boolean {
         if (pause != null) return false
-        editor?.let { if (it.target == target || target is Target.Note || !leave()) return false }
+        editor?.let { if (it.target == target || target is Target.Note || !leave() || editor != null) return false }
         disarm()
         editor = Editor(++editors, target, saved(target))
         return true
@@ -192,6 +224,8 @@ class ReviewModel(val review: Review, private val holder: ReviewHolder, private 
     private fun write(overCommand: Boolean): Boolean {
         val e = editor
         if (closed || e == null || (!overCommand && e.text == e.stored)) return true
+        // и правка, о которой подписка ещё не сказала
+        readDraft()
         val held = saved(e.target)
         if (e.text == held.text) { e.stored = e.text; return true }
         if (!put(held.copy(picks = if (replacesPick(e)) emptyList() else held.picks, text = e.text), e.target)) return false
@@ -213,6 +247,7 @@ class ReviewModel(val review: Review, private val holder: ReviewHolder, private 
             refusal = null
             holder.refusedTextIsGone()
         }
+        takeBack()
     }
 
     /** «Сохранить»: закрывает редактор; непринятый текст остаётся в открытом, и ответ — false. */
@@ -236,7 +271,8 @@ class ReviewModel(val review: Review, private val holder: ReviewHolder, private 
     /** Вернуть, что было до редактора, если после него этого не менял кто-то ещё. */
     fun cancelEditor() {
         val e = editor ?: return
-        if (e.written != null && saved(e.target) == e.written) put(e.original, e.target)
+        readDraft()
+        if (e.written != null && saved(e.target) == e.written) put(e.original, e.target, isUndo = true)
         closeEditor()
     }
 
@@ -266,7 +302,7 @@ class ReviewModel(val review: Review, private val holder: ReviewHolder, private 
             else -> old.copy(picks = if (old.picks.size == labels.size) emptyList() else labels, none = false)
         }
         put(reply, target)
-        editor?.let { e ->
+        editor?.takeIf { it.target == target }?.let { e ->
             val now = saved(target)
             fun ReviewReply.choiceOf(r: ReviewReply) = copy(picks = r.picks, none = r.none, seeded = r.seeded)
             e.original = e.original.choiceOf(now)
@@ -279,7 +315,7 @@ class ReviewModel(val review: Review, private val holder: ReviewHolder, private 
 
     /** [asks] — если есть что отправлять, просит нажать ещё раз (с клавиатуры). */
     fun submit(asks: Boolean = false): Submitted {
-        if (!save()) return Submitted.UNSAVED
+        if (!save() || editor != null) return Submitted.UNSAVED
         val blocking = draft.blocking(review)
         if (blocking.isNotEmpty()) {
             missing = blocking.map { it.id }.toSet()

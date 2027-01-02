@@ -36,6 +36,18 @@ class FolderTest {
         assertEquals("no such folder: /etc", (ask(FolderRequest.Open("/etc")) as FolderAnswer.Failed).reason.toString())
     }
 
+    @Test fun aReviewedFileComesAsTheCopyTheMacKeeps() {
+        val lines = File("../docs/protocol/fixtures/folder-review.ndjson").readLines().map { Json.parseToJsonElement(it).jsonObject }
+        fun told(r: FolderRequest) = FolderAnswer.parse(lines.single { it["ask"] == Json.parseToJsonElement(r.json()) }.getValue("answer").toString())
+        fun copy(path: String, number: Int, vararg kept: Int) = told(FolderRequest.Copy(path, ReviewReading(number, kept.toSet()))) as FolderAnswer.Copied
+        copy("README.md", 1).let { assertTrue(it.isCopy && it.stamp == null && it.problem == null); assertTrue(it.content.endsWith("/files/2/content.md")) }
+        copy("src/main.go", 2, 1).let { assertEquals(4, it.version); assertTrue(!it.isCopy && it.stamp != null) }
+        assertNotNull(copy("img/bin.dat", 3, 1).problem)
+        fun keeps(number: Int, version: Int) = (told(FolderRequest.Keeps(ReviewReading(number, setOf(version), editing = version))) as FolderAnswer.Kept).refusal
+        assertNull(keeps(4, 1))
+        assertNotNull(keeps(5, 99))
+    }
+
     @Test fun aPageComesBackToWhereThePhoneSaidItWas() {
         val state = talk.values.mapNotNull { (FolderAnswer.parse(it) as? FolderAnswer.Opened)?.start?.state }.single()
         assertEquals(setOf("src", "src/core") to "src/core/Main.kt", state.open to state.selected)

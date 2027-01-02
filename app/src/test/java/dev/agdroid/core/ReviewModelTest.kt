@@ -5,7 +5,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -29,17 +28,7 @@ class ReviewModelTest {
     private val scope = CoroutineScope(Job() + Dispatchers.Unconfined)
     private var ended: ReviewExit? = null
 
-    private val holder = object : ReviewHolder {
-        override val view = MutableStateFlow<ReviewView?>(ReviewView(ReviewDraft(replies = mapOf("A1" to ReviewReply(listOf("a"), seeded = true)))))
-        override var typing = false
-        var given = 0
-        override fun apply(edit: ReviewEdit): ReviewFailure? {
-            val checked = content.check(edit, review) ?: return ReviewFailure.Local(ReviewFailure.Why.TOO_LONG)
-            view.value = view.value!!.let { it.copy(draft = it.draft.applying(checked)) }
-            return null
-        }
-        override fun refusedTextIsGone() { given++ }
-    }
+    private val holder = HeldReview(ReviewDraft(replies = mapOf("A1" to ReviewReply(listOf("a"), seeded = true)))) { content.check(it, review) }
     private val model = ReviewModel(review, holder, scope).also { it.onEnd = { exit -> ended = exit; null } }
     private val page = ReviewPage(model)
 

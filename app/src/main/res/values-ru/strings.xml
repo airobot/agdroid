@@ -519,5 +519,9 @@
     <string name="files_too_broad">Панель работает в домашней папке или в корне диска, их «Файлы» не открывают. Сначала перейдите в папку проекта.</string>
     <string name="files_not_leading">Этой панелью сейчас управляет другое устройство, здесь папку не открыть.</string>
     <string name="files_not_opened">Хост не смог открыть здесь папку. Возможно, в этой сессии уже открыта другая страница или панель.</string>
+    <string name="files_unsaved">Открытую заметку не удалось сохранить</string>
+    <string name="files_missing">Файла %1$s в папке нет</string>
+    <string name="files_copy">копия</string>
+    <plurals name="files_notes"><item quantity="one">%d заметка</item><item quantity="few">%d заметки</item><item quantity="many">%d заметок</item><item quantity="other">%d заметки</item></plurals>
     <string name="files_pick">Выберите файл</string>
 </resources>

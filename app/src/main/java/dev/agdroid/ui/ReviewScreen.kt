@@ -11,6 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,6 +40,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import dev.agdroid.R
+import dev.agdroid.core.FolderAnswer
+import dev.agdroid.core.FolderModel
+import dev.agdroid.core.FolderReview
 import dev.agdroid.core.PageOrigin
 import dev.agdroid.core.ReviewAnchor
 import dev.agdroid.core.ReviewContent
@@ -46,6 +50,7 @@ import dev.agdroid.core.ReviewDiff
 import dev.agdroid.core.ReviewFailure
 import dev.agdroid.core.ReviewModel
 import dev.agdroid.core.ReviewPage
+import dev.agdroid.core.ReviewPictures
 import dev.agdroid.core.UiText
 import dev.agdroid.ssh.ReviewReplica
 import kotlinx.coroutines.CompletableDeferred
@@ -55,6 +60,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -68,7 +75,7 @@ import kotlinx.serialization.json.intOrNull
  * сделанное там несёт в [ReviewModel]. WebView принадлежит ей, а не композиции: после ухода с экрана страница ещё
  * отдаёт последнее набранное. Всё — на главном потоке.
  */
-class ReviewScreen(private val ctx: Context, private val pageId: String, private val replica: ReviewReplica, private var colors: PageColors) {
+class ReviewScreen(private val ctx: Context, private val pageId: String, private val replica: ReviewReplica, private var colors: PageColors) : FolderReview {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** null — загружать нечего или процесс страницы убит. */
@@ -82,6 +89,10 @@ class ReviewScreen(private val ctx: Context, private val pageId: String, private
     var link by mutableStateOf<Uri?>(null)
     var onLoad: (WebLoad) -> Unit = {}
     var onLeave: () -> Unit = {}
+    /** Страница файлов, которые здесь проверяют. */
+    var folder: FolderModel? = null
+    /** Сколько места нужно кнопкам и карточкам, в dp: остальное — списку или файлу под ними. */
+    var height by mutableStateOf(0f); private set
 
     private var model: ReviewModel? = null
     private var page: ReviewPage? = null
@@ -101,6 +112,14 @@ class ReviewScreen(private val ctx: Context, private val pageId: String, private
     private var widened: Set<ReviewAnchor> = emptySet()
     /** Раскладка, которую странице уже отдали, но она её ещё не нарисовала. */
     private var given: ReviewDiff? = null
+    /** Файл папки, который держит страница. */
+    private var file: Pair<ReviewPage.File, FolderReview.Text?> = ReviewPage.File() to null
+    private var filling: CompletableDeferred<Boolean>? = null
+    private val waits = mutableListOf<CompletableDeferred<Unit>>()
+    private var shows = 0
+    private val turns = Mutex()
+    override var isMoving = false
+    override val hasFailed get() = failure != null
     /** Последняя сдача набранного: экран закрыт. */
     private var parting: Deferred<ReviewFailure?>? = null
 
@@ -109,8 +128,9 @@ class ReviewScreen(private val ctx: Context, private val pageId: String, private
     // ---- загрузка
 
     /** Прочитать проверку, если её ещё нет, и начать страницу заново. */
-    fun load() {
+    override fun load() {
         val load = ++loads
+        filling?.complete(false)
         filled = false
         showing = false
         layingOut = false
@@ -131,6 +151,8 @@ class ReviewScreen(private val ctx: Context, private val pageId: String, private
     private fun fail(why: UiText) {
         failure = why
         loading = false
+        filling?.complete(false)
+        endWaits()
         changed()
         onLoad(WebLoad("failed", error = why.get(ctx)))
     }
@@ -146,10 +168,14 @@ class ReviewScreen(private val ctx: Context, private val pageId: String, private
             it.onChange = ::changed
             it.onEnd = { exit -> hideKeyboard(); replica.exit(exit) }
             it.onLeave = { onLeave() }
+            folder?.reviewRead(it, replica)
         }
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return UiText.of(R.string.review_old_webview)
         val content = replica.source?.content ?: return UiText.of(R.string.review_unreadable)
-        page = ReviewPage(model, wholeFits = content is ReviewContent.Diff && state.wholeFits)
+        page = ReviewPage(model, wholeFits = content is ReviewContent.Diff && state.wholeFits).also {
+            it.canWrite = { at -> folder?.canWrite(at) != false }
+            it.hides = { path -> folder?.hidesNotes(path) == true }
+        }
         return null
     }
 
@@ -208,6 +234,8 @@ class ReviewScreen(private val ctx: Context, private val pageId: String, private
     private fun changed() {
         inner = model?.editor != null || page?.listing == true
         notice = model?.let { it.alert?.label ?: it.problem }
+        height = page?.height?.toFloat() ?: 0f
+        folder?.reviewChanged()
         push()
         if (page?.let { it.isNarrow && it.anchors != widened } == true) layOut()
     }
@@ -225,21 +253,23 @@ class ReviewScreen(private val ctx: Context, private val pageId: String, private
 
     private fun take(message: JsonObject) {
         when (val what = (message["do"] as? JsonPrimitive)?.contentOrNull) {
-            "ready" -> scope.launch { fill() }
+            "ready" -> scope.launch { if (folder == null) fill() else if (fill(file)) page?.show(file.first) }
             "filled" -> {
                 given?.let { page?.show(it, widened) }
                 given = null
                 layingOut = false
-                filled = true;
+                filled = true
                 showing = true
                 loading = false
-                onLoad(WebLoad("loaded"))
+                if (folder == null) onLoad(WebLoad("loaded"))
+                filling?.complete(true)
+                endWaits()
                 changed()
             }
             "failed" -> fail(UiText.raw((message["text"] as? JsonPrimitive)?.contentOrNull.orEmpty()))
             else -> {
                 val page = page ?: return
-                if (parting != null) return
+                if (parting != null || isMoving && what == "write") return
                 val step = page.take(message)
                 // набранное страница уже показывает
                 if (what != "typed") changed() else inner = model?.editor != null
@@ -250,6 +280,7 @@ class ReviewScreen(private val ctx: Context, private val pageId: String, private
                     }
                     is ReviewPage.Step.Open -> link = Uri.parse(step.url)
                     ReviewPage.Step.Whole -> layOut()
+                    is ReviewPage.Step.Go -> folder?.jump(step.target, step.writes)
                 }
             }
         }
@@ -265,15 +296,69 @@ class ReviewScreen(private val ctx: Context, private val pageId: String, private
         val around = page.anchors
         val (diff, content) = withContext(Dispatchers.Default) {
             when (val c = source.content) {
+                ReviewContent.Folder -> return@withContext null to null
                 is ReviewContent.Document -> null to ReviewPage.content(review, c, source.pictures)
                 is ReviewContent.Diff -> ReviewDiff(if (whole) c.patch else c.patch.view(around)).let { it to ReviewPage.content(review, it, source.pictures) { t -> t.get(ctx) } }
             }
         }
-        if (load != loads || closed) return
+        if (content == null || load != loads || closed) return
         widened = around
         given = diff
         filled = false
         web?.evaluateJavascript("agdroidLoad($content)", null)
+    }
+
+    // ---- файлы папки
+
+    private fun endWaits() { waits.forEach { it.complete(Unit) }; waits.clear() }
+
+    override suspend fun ready(): Boolean {
+        while (!filled && !closed && !hasFailed) CompletableDeferred<Unit>().also { waits += it }.await()
+        return filled && !closed
+    }
+
+    override suspend fun read(copied: FolderAnswer.Copied) = replica.fileText(copied)
+
+    /** false — страница упала или началась заново. */
+    private suspend fun fill(next: Pair<ReviewPage.File, FolderReview.Text?>): Boolean {
+        val source = replica.source ?: return false
+        val review = page?.model?.review ?: return false
+        val load = loads
+        // нажатие, которое ещё в пути, говорит о прежней раскладке
+        filled = false
+        val content = withContext(Dispatchers.Default) {
+            ReviewPage.content(review, next.first, next.second?.document, ReviewPictures(next.second?.pictures.orEmpty(), source.pictures.cards))
+        }
+        if (load != loads || closed) return false
+        val done = CompletableDeferred<Boolean>().also { filling = it }
+        web?.evaluateJavascript("agdroidLoad($content)", null) ?: return false
+        return done.await() && load == loads && !closed
+    }
+
+    // в своём scope: снятый вопрос о файле не должен бросить страницу на полпути
+    override suspend fun show(file: ReviewPage.File, text: FolderReview.Text?, isWanted: () -> Boolean, shown: () -> Unit): Boolean {
+        val turn = ++shows
+        return scope.async {
+            turns.withLock {
+                while (turn == shows && ready() && turn == shows && isWanted()) {
+                    if (!fill(file to text)) continue
+                    this@ReviewScreen.file = file to text
+                    page?.show(file)
+                    shown()
+                    changed()
+                    return@withLock true
+                }
+                false
+            }
+        }.await()
+    }
+
+    override fun go(target: ReviewModel.Target, writes: Boolean) = tell("agtermReview.show(${JsonPrimitive(ReviewPage.key(target))}, $writes)")
+
+    override suspend fun leaveFile(): Boolean {
+        if (catchUp()) return model?.leave() != false
+        model?.report(UiText.of(R.string.review_may_be_lost))
+        return false
     }
 
     /** Показать diff с другими строками; набранное и место на странице остаются. */
@@ -346,6 +431,8 @@ class ReviewScreen(private val ctx: Context, private val pageId: String, private
     fun close() {
         if (closed) return
         closed = true
+        filling?.complete(false)
+        endWaits()
         val last = scope.async { saveEditor() }
         parting = last
         scope.launch {
@@ -394,17 +481,24 @@ fun ReviewPane(page: String, title: String, review: ReviewReplica?, control: Pag
     LaunchedEffect(screen, colors) { screen?.wear(colors) }
     BackHandler(enabled = active && screen?.inner == true) { screen?.back() }
     Box(modifier.fillMaxWidth().background(Color(android.graphics.Color.parseColor(colors.background))), contentAlignment = Alignment.Center) {
-        val web = screen?.web
-        if (web != null) key(web) { AndroidView({ web }, Modifier.fillMaxSize().testTag("review-web")) }
-        val failure = screen?.failure
-        if (failure != null) Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp).testTag("review-error"),
-            verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(stringResource(R.string.page_load_failed), style = MaterialTheme.typography.titleMedium)
-            Text(failure.get(ctx), Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-            // вопрос «удалить заметки?» обычно показывает страница, а её нет
-            screen.notice?.let { Text(it.get(ctx), Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
-            Button(onClick = { screen.load() }, Modifier.padding(top = 16.dp)) { Text(stringResource(R.string.page_reload)) }
-        } else if (screen?.loading != false) CircularProgressIndicator(Modifier.testTag("page-loading"))
+        ReviewWeb(screen, screen?.let { it::load })
     }
     screen?.link?.let { OutsideLink(it) { screen.link = null } }
+}
+
+/** Страница проверки или почему её нет. */
+@Composable
+internal fun BoxScope.ReviewWeb(screen: ReviewScreen?, reload: (() -> Unit)?, showsLoading: Boolean = true) {
+    val web = screen?.web
+    if (web != null) key(web) { AndroidView({ web }, Modifier.fillMaxSize().testTag("review-web")) }
+    val failure = screen?.failure
+    if (failure != null) Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp).testTag("review-error"),
+        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        val ctx = LocalContext.current
+        Text(stringResource(R.string.page_load_failed), style = MaterialTheme.typography.titleMedium)
+        Text(failure.get(ctx), Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        // вопрос «удалить заметки?» обычно показывает страница, а её нет
+        screen.notice?.let { Text(it.get(ctx), Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
+        Button(onClick = { reload?.invoke() }, Modifier.padding(top = 16.dp)) { Text(stringResource(R.string.page_reload)) }
+    } else if (showsLoading && screen?.loading != false) CircularProgressIndicator(Modifier.align(Alignment.Center).testTag("page-loading"))
 }

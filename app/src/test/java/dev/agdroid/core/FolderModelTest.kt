@@ -44,6 +44,7 @@ class FolderModelTest {
             is FolderRequest.Find -> FolderAnswer.Found(entries.firstOrNull { it.path == r.path })
             is FolderRequest.File -> { held[r.path]?.await(); val e = entries.firstOrNull { it.path == r.path }
                 FolderAnswer.File("/r/${r.path}", stamp(r.path), if (r.showsDiff) FolderAnswer.Changes("@@ -1 +1 @@\n-x\n+y\n", emptyList()) else null, e, base) }
+            is FolderRequest.Copy, is FolderRequest.Keeps -> error("только в проверке папки")
         }
     }, onReport = { s, c -> reports += s to c }, work = kotlin.coroutines.EmptyCoroutineContext, now = { 0 },
         pause = { CompletableDeferred<Unit>().also { ticks += it }.await() })

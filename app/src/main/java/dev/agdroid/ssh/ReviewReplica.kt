@@ -1,5 +1,9 @@
 package dev.agdroid.ssh
 
+import dev.agdroid.R
+import dev.agdroid.core.FolderAnswer
+import dev.agdroid.core.FolderReview
+import dev.agdroid.core.MarkdownPage
 import dev.agdroid.core.Review
 import dev.agdroid.core.ReviewContent
 import dev.agdroid.core.ReviewDraft
@@ -10,6 +14,9 @@ import dev.agdroid.core.ReviewFailure.Why
 import dev.agdroid.core.ReviewFlush
 import dev.agdroid.core.ReviewHolder
 import dev.agdroid.core.ReviewJson
+import dev.agdroid.core.ReviewNote
+import dev.agdroid.core.ReviewReply
+import dev.agdroid.core.ReviewShownFile
 import dev.agdroid.core.ReviewPictures
 import dev.agdroid.core.ReviewPush
 import dev.agdroid.core.ReviewReceipt
@@ -18,6 +25,8 @@ import dev.agdroid.core.ReviewState
 import dev.agdroid.core.ReviewView
 import dev.agdroid.core.ReviewView.Pause
 import dev.agdroid.core.ReviewView.Problem
+import dev.agdroid.core.TextPage
+import dev.agdroid.core.UiText
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -70,8 +79,15 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
     private var closing = false
     /** Сколько раз черновик на экране менял кто-то ещё. */
     private var outsideChanges = 0
-    private val waiting = ArrayDeque<ReviewEdit>()
-    private var sending: ReviewEdit? = null
+    /** Неподтверждённая правка и версия файла, на которой она сделана. [isGivenUp] — если ведущий её не взял, снова не слать. */
+    private data class Pending(val edit: ReviewEdit, val version: Int?, val isUndo: Boolean, val isGivenUp: Boolean = false)
+    private val waiting = ArrayDeque<Pending>()
+    private var sending: Pending? = null
+    private val pending get() = listOfNotNull(sending) + waiting
+    private var returned = emptyList<ReviewNote>()
+    override var file: ReviewShownFile? = null
+    override var onOvertaken: ((ReviewEdit) -> Unit)? = null
+    override val versions get() = pending.mapNotNullTo(HashSet()) { it.version }
     private var pumping = false
     private var told = false
     private var telling = false
@@ -84,11 +100,10 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
     private fun publish() {
         val s = state ?: return
         var draft = s.draft
-        sending?.let { draft = draft.applying(it) }
-        waiting.forEach { draft = draft.applying(it) }
+        pending.forEach { if (!it.isGivenUp) draft = draft.applying(it.edit) }
         val problem = refusal?.let(Problem::Refused) ?: Problem.MayBeLost.takeIf { lossy || s.review.id in ReviewLosses.ids.value }
         // номера правок считает ведущий: показываем последний подтверждённый
-        _view.value = ReviewView(draft.copy(revision = s.draft.revision), s.unsaved, problem, pause, sending != null || waiting.isNotEmpty(), s.away)
+        _view.value = ReviewView(draft.copy(revision = s.draft.revision), s.unsaved, problem, pause, sending != null || waiting.isNotEmpty(), s.away, returned)
     }
 
     // ---- чтение
@@ -114,6 +129,18 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
         Source(text, ReviewContent.of(text, review), pictures)
     }
 
+    /** Текст версии файла папки; картинки markdown лежат у мака рядом с ним. */
+    suspend fun fileText(copied: FolderAnswer.Copied): FolderReview.Text = withContext(Dispatchers.IO) {
+        try {
+            val text = TextPage.validate(client.fetch(copied.content).body) ?: return@withContext FolderReview.Text(null, problem = UiText.of(R.string.text_binary))
+            val markdown = MarkdownPage.isMarkdown(copied.path)
+            val pictures = if (!markdown) emptyMap() else try {
+                ReviewJson.filePictures(client.fetch(copied.content.substringBeforeLast('/') + "/pictures.json").body)
+            } catch (e: IOException) { if (client.closed) throw e; emptyMap() } catch (_: IllegalArgumentException) { emptyMap() }
+            FolderReview.Text(ReviewContent.document(text, blocks = markdown), pictures)
+        } catch (e: IOException) { FolderReview.Text(null, problem = UiText.from(e)) }
+    }
+
     private suspend fun readState() {
         val fresh = withContext(Dispatchers.IO) {
             val body = client.fetch("state").body
@@ -124,7 +151,25 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
         if (known != null && fresh.draft.revision < known.revision) return
         if (known != null && known != fresh.draft) outsideChanges++
         state = fresh
+        if (known != null) overtake(known, fresh.draft)
         publish()
+    }
+
+    /** Места, которые изменил кто-то ещё, пока правка отсюда в пути: отмену такого места бросаем, а с ней и текст, который она отменяла. */
+    private fun overtake(before: ReviewDraft, fresh: ReviewDraft) {
+        val landed = sending?.let { before.applying(it.edit) } ?: before
+        for (item in pending.mapTo(LinkedHashSet()) { it.edit.item }) {
+            val edit = pending.first { it.edit.item == item }.edit
+            fun held(draft: ReviewDraft): ReviewEdit = when (edit) {
+                is ReviewEdit.Note -> ReviewEdit.Note(edit.anchor, draft.note(edit.anchor).orEmpty())
+                is ReviewEdit.Reply -> ReviewEdit.Reply(edit.card, draft.replies[edit.card] ?: ReviewReply())
+            }
+            val now = held(fresh)
+            if (now == held(before) || now == held(landed)) continue
+            val undone = waiting.removeAll { it.isUndo && it.edit.item == item }
+            sending?.let { if (it.edit.item == item && (it.isUndo || undone)) sending = it.copy(isGivenUp = true) }
+            onOvertaken?.invoke(now)
+        }
     }
 
     private suspend fun receive(push: ReviewPush) {
@@ -153,7 +198,11 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
     // ---- правки
 
     /** Взять правку: на экране она сразу, к ведущему уходит следом. Отказ — правка не принята. */
-    override fun apply(edit: ReviewEdit): ReviewFailure? {
+    override fun apply(edit: ReviewEdit) = queue(edit, isUndo = false)
+
+    override fun undo(edit: ReviewEdit) = queue(edit, isUndo = true)
+
+    private fun queue(edit: ReviewEdit, isUndo: Boolean): ReviewFailure? {
         val review = state?.review ?: return ReviewFailure.Local(Why.GONE)
         if (client.closed) {
             if (!ended) ReviewLosses.note(review.id)
@@ -161,6 +210,7 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
             return ReviewFailure.Local(Why.GONE)
         }
         if (pause != null) return ReviewFailure.Local(Why.PAUSED)
+        file?.refusal(edit)?.let { return ReviewFailure.Refused(it) }
         val content = source?.content ?: return ReviewFailure.Local(Why.UNREADABLE)
         val checked = content.check(edit, review) ?: return when (edit) {
             is ReviewEdit.Note -> ReviewFailure.Local(if (content.holds(edit.anchor)) Why.TOO_LONG else Why.UNREADABLE)
@@ -169,15 +219,21 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
         refusal = null
         lossy = false
         ReviewLosses.clear(review.id)
-        waiting.removeAll { it.item == checked.item }
-        waiting += checked
+        waiting.removeAll { it.edit.item == checked.item }
+        waiting += Pending(checked, file?.version(checked), isUndo)
         publish()
         tellUnsent()
         send()
         return null
     }
 
-    override fun refusedTextIsGone() { scope.launch { ask(ReviewRequest.RefusedTextGone) } }
+    override fun reclaimed(note: ReviewNote) { returned = returned - note; publish() }
+
+    override fun refusedTextIsGone() {
+        // текст вернувшейся заметки ушёл вместе с редактором
+        if (returned.isEmpty() && (refusal as? ReviewFailure.Refused)?.let { it.reason == file?.refusal } == true) { refusal = null; publish() }
+        scope.launch { ask(ReviewRequest.RefusedTextGone) }
+    }
 
     private fun flushAnswer(): ReviewFlush {
         (refusal ?: unsaved)?.let { return ReviewFlush.Refused(words(it)) }
@@ -292,12 +348,14 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
         pumping = true
         scope.launch {
             while (waiting.isNotEmpty()) {
-                val edit = waiting.removeFirst()
-                sending = edit
-                val receipt = ask(ReviewRequest.Edit(edit, state!!.draft.revision))
+                var next = waiting.removeFirst()
+                sending = next
+                val receipt = ask(ReviewRequest.Edit(next.edit, state!!.draft.revision, next.version))
+                // пока ждали, правку могли бросить
+                next = sending ?: next
                 sending = null
-                if (receipt == null) { putBack(edit); break }
-                val goesOn = take(receipt, edit)
+                if (receipt == null) { putBack(next); break }
+                val goesOn = take(receipt, next)
                 publish()
                 if (!goesOn) break
             }
@@ -310,7 +368,8 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
     }
 
     /** false — дальше отправлять некому. */
-    private suspend fun take(receipt: ReviewReceipt, edit: ReviewEdit): Boolean {
+    private suspend fun take(receipt: ReviewReceipt, sent: Pending): Boolean {
+        val edit = sent.edit
         when (receipt) {
             is ReviewReceipt.Done -> {
                 // состояние новее этой правки мы уже прочитали: в нём она есть, а поверх могла лечь чужая
@@ -321,10 +380,16 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
             is ReviewReceipt.Failed -> when (val f = receipt.failure) {
                 is ReviewFailure.NotSaved -> confirm(edit, unsaved = true)
                 is ReviewFailure.Stale -> {
-                    putBack(edit)
+                    putBack(sent)
                     try { readState() } catch (_: IOException) { return false }
                 }
                 else -> {
+                    if (sent.version != null && edit is ReviewEdit.Note) {
+                        if (file?.version == sent.version) file = file?.copy(refusal = words(f))
+                        // у более новой правки будет свой ответ, а у убранной заметки нет текста, который можно потерять
+                        if (hasNewer(sent) || edit.isBlankNote) return true
+                        returned = returned.filterNot { it.anchor == edit.anchor } + ReviewNote(edit.anchor, edit.text)
+                    }
                     refusal = f
                     return f is ReviewFailure.Refused || f is ReviewFailure.Local
                 }
@@ -334,7 +399,9 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
     }
 
     // не принятая правка ещё впереди, если за ней не идёт более новая того же места
-    private fun putBack(edit: ReviewEdit) { if (waiting.none { it.item == edit.item }) waiting.addFirst(edit) }
+    private fun putBack(sent: Pending) { if (!hasNewer(sent) && !sent.isGivenUp) waiting.addFirst(sent) }
+
+    private fun hasNewer(sent: Pending) = waiting.any { it.edit.item == sent.edit.item }
 
     private fun confirm(edit: ReviewEdit, unsaved: Boolean) { state = state!!.let { it.copy(draft = it.draft.applying(edit), unsaved = unsaved) } }
 
@@ -352,7 +419,7 @@ class ReviewReplica(private val client: PageServeClient, private val scope: Coro
         }
     }
 
-    private suspend fun settled() {
+    override suspend fun settled() {
         if (pumping) CompletableDeferred<Unit>().also { idle += it }.await()
     }
 

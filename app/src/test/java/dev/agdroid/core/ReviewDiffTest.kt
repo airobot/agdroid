@@ -5,7 +5,6 @@ import dev.agdroid.core.ReviewSide.OLD
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -96,12 +95,7 @@ class ReviewDiffTest {
     // заметка с мака на строке, которой телефон не показывает: иначе она висела бы над файлом без строки
     @Test fun aNoteOnAHiddenLineAsksForAWiderDiff() {
         val review = Review("R", "git diff", "git diff", ReviewKind.DIFF)
-        val holder = object : ReviewHolder {
-            override val view = MutableStateFlow<ReviewView?>(ReviewView(ReviewDraft()))
-            override var typing = false
-            override fun apply(edit: ReviewEdit): ReviewFailure? { view.value = ReviewView(view.value!!.draft.applying(edit)); return null }
-            override fun refusedTextIsGone() {}
-        }
+        val holder = HeldReview()
         val model = ReviewModel(review, holder, CoroutineScope(Job() + Dispatchers.Unconfined))
         val page = ReviewPage(model, wholeFits = true)
         fun lay() = page.anchors.let { page.show(ReviewDiff(long().view(it)), it) }

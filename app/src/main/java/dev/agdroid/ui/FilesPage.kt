@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Difference
@@ -78,11 +79,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -104,40 +109,56 @@ import dev.agdroid.core.TextSeed
 import dev.agdroid.core.TextState
 import dev.agdroid.ssh.PageServeClient
 import dev.agdroid.ssh.PanePages
+import dev.agdroid.ssh.ReviewReplica
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Страница файлов ([PageSource.Folder]): связывает [FolderModel] с маком и рисует список или файл перед ним (iOS `PhoneFilesView`). */
+/**
+ * Страница файлов ([PageSource.Folder]) и проверка папки ([review], iOS `PhoneFilesView`): связывает [FolderModel] с маком и
+ * рисует список или файл перед ним.
+ */
 @Composable
 fun FilesPane(
     page: PresentationPage, pages: PanePages, control: PageControl, active: Boolean, interactive: Boolean, modifier: Modifier = Modifier,
     onModel: (FolderModel?) -> Unit, onText: (TextController?) -> Unit,
+    review: ReviewReplica? = null, onScreen: (ReviewScreen?) -> Unit = {}, onLeave: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     val id = page.page
-    val model = remember(id) {
-        FolderModel((page.source as PageSource.Folder).root, CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext.job)),
+    val colors = pageColors(page.backgroundColor)
+    val screen = remember(review) { review?.let { ReviewScreen(ctx, id, it, colors) } }
+    val model = remember(id, review) {
+        FolderModel((page.source as? PageSource.Folder)?.root.orEmpty(), CoroutineScope(scope.coroutineContext + SupervisorJob(scope.coroutineContext.job)),
             ask = { pages.folder(id, it) },
             onReport = { state, change -> pages.report(id, change) { it.copy(folder = state) } },
             onLoad = { load, error -> pages.report(id) { it.copy(load = load, error = error?.get(ctx)) } },
-            words = { it.get(ctx) })
+            words = { it.get(ctx) }, page = screen)
     }
     DisposableEffect(model) {
         onModel(model)
         control.reloadOriginal = model::reload
+        onScreen(screen)
+        screen?.folder = model
+        // о своей загрузке страница проверки молчит: показан или нет — список
+        screen?.onLoad = { l -> if (l.load == "failed") pages.report(id) { it.copy(load = l.load, error = l.error) } }
+        screen?.onLeave = onLeave
+        screen?.load()
         model.start(pages.folderLeftOff.remove(id))
         onDispose {
             model.leftOff?.let { pages.folderLeftOff[id] = it }
             model.close(); onModel(null); onText(null)
+            onScreen(null); screen?.close()
         }
     }
+    LaunchedEffect(screen, colors) { screen?.wear(colors) }
     LaunchedEffect(model, active) { model.setOnScreen(active) }
-    FilesView(model, page, { path -> pages.fetch(id, path) }, active, interactive, modifier, onText, { pages.shown.value.any { it.page.page == id } }) { text, address ->
+    FilesView(model, page, { path -> pages.fetch(id, path) }, active, interactive, modifier, onText, { pages.shown.value.any { it.page.page == id } }, screen) { text, address ->
         pages.report(id) { it.copy(text = text, address = address) }
     }
+    screen?.link?.let { OutsideLink(it) { screen.link = null } }
 }
 
 /** Команда мака `openFile` или `diff`: итог, ответ, причина отказа. */
@@ -153,7 +174,8 @@ suspend fun FolderModel?.run(c: Presentation.PageCommand): Triple<Boolean, Strin
 @Composable
 internal fun FilesView(
     model: FolderModel, page: PresentationPage, fetch: (String) -> PageServeClient.Response, active: Boolean, interactive: Boolean,
-    modifier: Modifier = Modifier, onText: (TextController?) -> Unit = {}, stillOpen: () -> Boolean = { false }, onShown: (TextState?, String?) -> Unit = { _, _ -> },
+    modifier: Modifier = Modifier, onText: (TextController?) -> Unit = {}, stillOpen: () -> Boolean = { false },
+    review: ReviewScreen? = null, onShown: (TextState?, String?) -> Unit = { _, _ -> },
 ) {
     val v by model.view.collectAsState()
     val colors = pageColors(page.backgroundColor)
@@ -164,39 +186,57 @@ internal fun FilesView(
     // широкая панель (планшет): список и файл рядом, как на маке, и возвращаться от файла не к чему
     var wide by remember { mutableStateOf(false) }
     val density = LocalDensity.current
+    // страница проверки лежит сверху: вся, когда рисует сам текст, список или редактор, иначе только её кнопки и карточки
+    var room by remember { mutableStateOf(0f) }
+    val isOpen = review?.inner == true
+    val isWhole = review != null && (isOpen || front?.inReview == true || review.failure != null)
+    val top = if (review == null) 0f else minOf(review.height, room * 0.6f)
+    // под открытым списком или редактором ничего не сдвигается
+    var under by remember { mutableStateOf(0f) }
+    LaunchedEffect(top, isOpen) { if (!isOpen) under = top }
     BackHandler(enabled = active && interactive && front != null && !wide) { model.back() }
+    BackHandler(enabled = active && interactive && isOpen) { review?.back() }
     // поле фильтра ушло с экрана: набранное дальше — уже не ему
     LaunchedEffect(active, front == null) { if (!active || front != null) focus.clearFocus() }
     LaunchedEffect(v.scroll) {
         val at = v.tree.rows.indexOfFirst { it.path == v.tree.selected }
         if (at >= 0) list.scrollToItem(at, -list.layoutInfo.viewportSize.height / 3)
     }
-    Row(modifier.fillMaxSize().onSizeChanged { wide = with(density) { it.width.toDp() } >= 840.dp }
+    Column(modifier.fillMaxSize().onSizeChanged { wide = with(density) { it.width.toDp() } >= 840.dp }
         .background(Color(android.graphics.Color.parseColor(colors.background))).testTag("files")) {
-        if (wide || front == null) Column(if (wide) Modifier.width(360.dp) else Modifier.weight(1f)) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                val failure = v.failure
-                when {
-                    v.listed -> FilesList(model, v, list, colors, ink)
-                    failure != null -> Column(Modifier.fillMaxSize().padding(24.dp).testTag("page-error"), Arrangement.Center, Alignment.CenterHorizontally) {
-                        Text(failure.get(LocalContext.current), color = ink, textAlign = TextAlign.Center)
-                        Button(onClick = model::reload, Modifier.padding(top = 16.dp)) { Text(stringResource(R.string.page_reload)) }
+        Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { room = with(density) { it.height.toDp().value } }) {
+            Row(Modifier.fillMaxSize()) {
+                if (wide || front == null) Box((if (wide) Modifier.width(LIST_WIDTH.dp) else Modifier.weight(1f).padding(top = under.dp)).fillMaxHeight()) {
+                    val failure = v.failure
+                    when {
+                        v.listed -> FilesList(model, v, list, colors, ink)
+                        failure != null -> Column(Modifier.fillMaxSize().padding(24.dp).testTag("page-error"), Arrangement.Center, Alignment.CenterHorizontally) {
+                            Text(failure.get(LocalContext.current), color = ink, textAlign = TextAlign.Center)
+                            Button(onClick = model::reload, Modifier.padding(top = 16.dp)) { Text(stringResource(R.string.page_reload)) }
+                        }
+                        else -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                     }
-                    else -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                }
+                if (wide) VerticalDivider(color = ink.copy(alpha = 0.15f))
+                // одно место и рядом со списком, и перед ним: при повороте просмотрщик не создаётся заново
+                if (front != null) Box(Modifier.weight(1f).fillMaxHeight().padding(top = under.dp)) {
+                    FileFront(model, v, front, page, fetch, active && interactive && !isWhole, ink, onText, stillOpen, onShown)
+                } else if (wide) Box(Modifier.weight(1f).fillMaxHeight().testTag("files-pick"), Alignment.Center) {
+                    Text(stringResource(R.string.files_pick), color = ink.copy(alpha = 0.6f))
                 }
             }
-            TreeBar(model, v)
+            // одно место для любого размера: иначе WebView переезжал бы и терял редактор
+            if (review != null) Box(Modifier.padding(start = if (wide) (LIST_WIDTH + 1).dp else 0.dp).fillMaxWidth()
+                .then(if (isWhole) Modifier.fillMaxHeight() else Modifier.height(top.dp))) { ReviewWeb(review, model::reload, showsLoading = false) }
         }
-        if (wide) VerticalDivider(color = ink.copy(alpha = 0.15f))
-        // одно место и рядом со списком, и перед ним: при повороте просмотрщик не создаётся заново
-        if (front != null) Column(Modifier.weight(1f)) {
-            Box(Modifier.weight(1f).fillMaxWidth()) { FileFront(model, v, front, page, fetch, active && interactive, ink, onText, stillOpen, onShown) }
-            FileBar(model, v, front, canGoBack = !wide)
-        } else if (wide) Box(Modifier.weight(1f).fillMaxHeight().testTag("files-pick"), Alignment.Center) {
-            Text(stringResource(R.string.files_pick), color = ink.copy(alpha = 0.6f))
+        Row(Modifier.fillMaxWidth()) {
+            if (wide || front == null) Box(if (wide) Modifier.width(LIST_WIDTH.dp) else Modifier.weight(1f)) { TreeBar(model, v) }
+            if (front != null) Box(Modifier.weight(1f)) { FileBar(model, v, front, canGoBack = !wide) }
         }
     }
 }
+
+private const val LIST_WIDTH = 360
 
 /** Файл перед списком: сам или его изменения; под изменениями он остаётся, где был. */
 @Composable
@@ -267,10 +307,10 @@ private fun FileViewer(shown: FolderModel.Shown, page: PresentationPage, fetch: 
 
 /** Имя файла и папка, в которой он лежит, — в шапке страницы. */
 @Composable
-internal fun FileTitle(path: String, modifier: Modifier) = Column(modifier.testTag("files-title")) {
+internal fun FileTitle(path: String, modifier: Modifier, isCopy: Boolean = false) = Column(modifier.testTag("files-title")) {
     Text(FileTree.shown(path.substringAfterLast('/')), maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.titleSmall)
-    FileTree.parent(path).takeIf { it.isNotEmpty() }?.let {
-        Text(FileTree.shown(it), maxLines = 1, overflow = TextOverflow.StartEllipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    listOfNotNull(if (isCopy) stringResource(R.string.files_copy) else null, FileTree.parent(path).takeIf { it.isNotEmpty() }?.let(FileTree::shown)).takeIf { it.isNotEmpty() }?.let {
+        Text(it.joinToString(" · "), maxLines = 1, overflow = TextOverflow.StartEllipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -302,7 +342,7 @@ private fun FilesList(model: FolderModel, v: FolderModel.View, list: LazyListSta
             items(tree.rows, key = { it.path }) { FileRow(model, v, it, colors, ink) }
         }
         val matches = tree.matches
-        val note = listOfNotNull(
+        val note = v.refusal?.get(LocalContext.current) ?: listOfNotNull(
             when { matches == null -> null; matches == 0 -> stringResource(R.string.files_no_match); matches > FileTree.MAX_MATCHES -> stringResource(R.string.files_many, FileTree.MAX_MATCHES)
                 else -> stringResource(R.string.files_matches, matches) },
             if (matches == null && tree.rows.isEmpty()) stringResource(R.string.files_none) else null, v.note?.get(LocalContext.current)).joinToString(", ")
@@ -329,6 +369,13 @@ private fun FileRow(model: FolderModel, v: FolderModel.View, row: FileTree.Row, 
             Icon(FileIcons.of(row), null, Modifier.padding(start = 4.dp).size(20.dp), tint = ink.copy(alpha = 0.6f))
             Text(row.name, Modifier.weight(1f).padding(horizontal = 12.dp), color = ink, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.bodyLarge,
                 textDecoration = if (row.mark == FileListing.Mark.DELETED) TextDecoration.LineThrough else null)
+            v.notes[row.path]?.let { count ->
+                val said = pluralStringResource(R.plurals.files_notes, count, count)
+                Row(Modifier.padding(end = 8.dp).clearAndSetSemantics { contentDescription = said }.testTag("files-notes:${row.path}"), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.ChatBubbleOutline, null, Modifier.size(16.dp), tint = palette(3))
+                    Text("$count", Modifier.padding(start = 4.dp), color = palette(3), style = MaterialTheme.typography.labelLarge)
+                }
+            }
             if (row.mark != null) Text(row.mark.letter, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge, color = palette(when (row.mark) {
                 FileListing.Mark.ADDED, FileListing.Mark.UNTRACKED -> 2; FileListing.Mark.DELETED, FileListing.Mark.CONFLICT -> 1
                 FileListing.Mark.MODIFIED -> 3; FileListing.Mark.RENAMED -> 6 }))
@@ -396,7 +443,7 @@ private fun FileBar(model: FolderModel, v: FolderModel.View, front: FolderModel.
                 v.base?.let { if (it.main != null) stringResource(R.string.files_since_main, it.main) else if (it.commit != null) stringResource(R.string.files_since_commit) else null })
                 .forEach { Text(it, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.labelSmall, color = quiet) }
         }
-        if (v.isGit) FilterChip(v.diff, { model.setDiff(!v.diff) }, { Text(stringResource(R.string.files_diff)) }, Modifier.testTag("files-diff"),
+        if (v.isGit) FilterChip(v.diff, { model.setDiff(!v.diff) }, { Text(stringResource(R.string.files_diff)) }, Modifier.testTag("files-diff"), enabled = !v.isWriting,
             leadingIcon = { Icon(if (v.diff) Icons.Filled.Check else Icons.Outlined.Difference, null, Modifier.size(18.dp)) })
     }
 }

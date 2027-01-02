@@ -30,6 +30,9 @@ sealed interface FolderRequest {
     data class List(val root: String, val open: Set<String>, val whole: Boolean, val ignored: Boolean, val known: Int?, val shown: String?) : FolderRequest
     data class Find(val root: String, val path: String) : FolderRequest
     data class File(val root: String, val path: String, val showsDiff: Boolean) : FolderRequest
+    /** Версия файла, которую показать в проверке папки; [Keeps] — только какие версии нужны странице. */
+    data class Copy(val path: String, val reading: ReviewReading) : FolderRequest
+    data class Keeps(val reading: ReviewReading) : FolderRequest
 
     fun json(): String = buildJsonObject {
         when (val r = this@FolderRequest) {
@@ -42,8 +45,24 @@ sealed interface FolderRequest {
             }
             is Find -> putJsonObject("find") { put("path", r.path); put("root", r.root) }
             is File -> putJsonObject("file") { put("path", r.path); put("root", r.root); put("showsDiff", r.showsDiff) }
+            is Copy -> putJsonObject("copy") { put("path", r.path); put("_1", r.reading.json()) }
+            is Keeps -> putJsonObject("keeps") { put("_0", r.reading.json()) }
         }
     }.toString()
+}
+
+/**
+ * Какие версии файлов нужны странице проверки папки (agtermCore `ReviewReading`); более позднее чтение заменяет прежнее.
+ * [pending] — версии заметок, которых ведущий ещё не взял, [editing] — версия под открытым редактором.
+ */
+data class ReviewReading(val number: Int, val kept: Set<Int>, val pending: Set<Int> = emptySet(), val editing: Int? = null) {
+    fun json(): JsonObject = buildJsonObject {
+        editing?.let { put("editing", it) }
+        fun numbers(key: String, all: Set<Int>) = put(key, json.encodeToJsonElement(ListSerializer(Int.serializer()), all.sorted()))
+        numbers("kept", kept + pending + setOfNotNull(editing))
+        put("number", number)
+        numbers("pending", pending)
+    }
 }
 
 /** Ответ на [FolderRequest] (agtermCore `FolderAnswer`). */
@@ -54,6 +73,12 @@ sealed interface FolderAnswer {
     data class Found(val entry: FileListing.Entry?) : FolderAnswer
     /** [path] null — папка этот файл показать не может. [entry] и [base] — из чего сделаны [changes]. */
     data class File(val path: String?, val stamp: JsonObject?, val changes: Changes?, val entry: FileListing.Entry?, val base: FileListing.Base?) : FolderAnswer
+    /**
+     * Версия файла в проверке папки: [content] — где у мака лежит её текст. [isCopy] — на ней есть карточка или заметка, и
+     * проверка показывает её, что бы ни было в файле. [problem] — показать нечего, [refusal] — почему на ней нет места заметке.
+     */
+    data class Copied(val path: String, val version: Int, val content: String, val problem: String?, val isCopy: Boolean, val refusal: String?, val stamp: JsonObject?) : FolderAnswer
+    data class Kept(val refusal: String?) : FolderAnswer
     data class Failed(val reason: UiText) : FolderAnswer
 
     /** Что файл изменил: патч git, если есть строки, и чего они не говорят — или почему их нет. */
@@ -85,6 +110,12 @@ sealed interface FolderAnswer {
                         o.at("changes") { c -> changes(c.jsonObject) }, o.at("entry") { json.decodeFromJsonElement<FileListing.Entry>(it) },
                         o.at("base") { json.decodeFromJsonElement<FileListing.Base>(it) })
                 }
+                "copied" -> body.getValue("_0").jsonObject.let { o ->
+                    val file = o.getValue("file").jsonObject
+                    fun JsonObject.text(key: String) = at(key) { (it as JsonPrimitive).contentOrNull }
+                    Copied(file.text("path")!!, file.text("version")!!.toInt(), file.text("content")!!, file.text("problem"), o.text("isCopy").toBoolean(), o.text("refusal"), o.at("stamp") { it.jsonObject })
+                }
+                "kept" -> Kept(body.at("refusal") { (it as JsonPrimitive).contentOrNull })
                 "failed" -> Failed(UiText.raw((body.getValue("_0") as JsonPrimitive).content))
                 else -> null
             }

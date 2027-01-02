@@ -5,6 +5,8 @@ import dev.agdroid.core.ReviewEdit
 import dev.agdroid.core.ReviewExit
 import dev.agdroid.core.ReviewFailure
 import dev.agdroid.core.ReviewLines
+import dev.agdroid.core.ReviewModel
+import dev.agdroid.core.ReviewShownFile
 import dev.agdroid.core.ReviewView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -51,6 +53,7 @@ class ReviewReplicaTest {
         val id = "0E7C2B7A-3F0B-4B3B-9B57-000000000001"
         val notes = LinkedHashMap<String, String>()
         var revision = 0
+        var kind = "document"
         val requests = CopyOnWriteArrayList<String>()
         /** Ответить на правку по-своему; null — как обычно. */
         @Volatile var onEdit: ((String) -> String?)? = null
@@ -60,7 +63,7 @@ class ReviewReplicaTest {
 
         fun publish() = synchronized(this) {
             val list = notes.entries.joinToString(",") { """{"anchor":${it.key},"text":"${it.value}"}""" }
-            mac.pageFiles["state"] = "" to """{"draft":{"notes":[$list],"replies":{},"revision":$revision},"fit":false,"lossy":false,"readable":true,"review":{"cards":[],"id":"$id","kind":"document","path":"\/tmp\/plan.txt","title":"plan"},"unsaved":false,"wholeFits":false}""".toByteArray()
+            mac.pageFiles["state"] = "" to """{"draft":{"notes":[$list],"replies":{},"revision":$revision},"fit":false,"lossy":false,"readable":true,"review":{"cards":[],"id":"$id","kind":"$kind","path":"\/tmp\/plan.txt","title":"plan"},"unsaved":false,"wholeFits":false}""".toByteArray()
         }
 
         /** Правка с самого мака: командой или другим экраном. */
@@ -213,5 +216,40 @@ class ReviewReplicaTest {
         origin.say("""{"flush":{"_0":"F-1"}}""")
         until { origin.requests.any { "F-1" in it } }
         assertTrue(origin.requests.single { "F-1" in it }.contains("""{"refused":{"_0":"no such line"}}"""))
+    }
+
+    private val inFile = ReviewAnchor("a.txt", lines = ReviewLines(1, 1))
+    private fun openFolder(): ReviewReplica { origin.kind = "folder"; return open().also { runBlocking(main) { it.file = ReviewShownFile("a.txt", 3) } } }
+
+    // «Сохранить» закрыло редактор раньше, чем мак отказал: текста больше нигде нет
+    @Test fun aNoteRefusedAfterSaveComesBackToItsEditor() {
+        val screen = openFolder()
+        val model = runBlocking(main) { ReviewModel(screen.state!!.review, screen, scope) }
+        val held = CountDownLatch(1)
+        origin.onEdit = { held.await(5, TimeUnit.SECONDS); """{"failed":{"_0":{"refused":{"_0":"the version is gone"}}}}""" }
+        runBlocking(main) { assertTrue(model.open(ReviewModel.Target.Note(inFile))); model.typed("long thought"); assertTrue(model.save()); assertNull(model.editor) }
+        held.countDown()
+        until { model.editor?.text == "long thought" }
+        assertEquals("3", Json.parseToJsonElement(origin.requests.first { "edit" in it }).jsonObject.getValue("edit").jsonObject.getValue("version").jsonPrimitive.content)
+        // на этой версии больше не писать, а сам текст остаётся в редакторе
+        runBlocking(main) { assertFalse(model.save()); assertEquals("long thought", model.editor!!.text); model.cancelEditor() }
+        assertNull(screen.until { it.problem == null && !it.saving }.draft.note(inFile))
+    }
+
+    @Test fun cancellingDoesNotUndoWhatTheMacWroteMeanwhile() {
+        val screen = openFolder()
+        val model = runBlocking(main) { ReviewModel(screen.state!!.review, screen, scope) }
+        val held = CountDownLatch(1)
+        origin.onEdit = { held.await(5, TimeUnit.SECONDS); """{"failed":{"_0":{"stale":{"_0":1}}}}""" }
+        runBlocking(main) { model.open(ReviewModel.Target.Note(inFile)); model.typed("half"); assertTrue(model.store()) }
+        until { origin.requests.any { "half" in it } }
+        runBlocking(main) { model.cancelEditor() } // отмена ждёт за набранным
+        origin.onEdit = null
+        origin.change("""{"lines":{"first":1,"last":1},"path":"a.txt"}""", "the Mac's")
+        until { screen.view.value!!.draft.note(inFile) == "the Mac's" }
+        held.countDown()
+        assertEquals("the Mac's", screen.until { !it.saving }.draft.note(inFile))
+        runBlocking(main) { withTimeout(5000) { screen.settled() } }
+        assertTrue("the Mac's" in origin.texts)
     }
 }
