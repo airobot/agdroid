@@ -19,8 +19,9 @@ over a pane from the phone.
   <img src="docs/readme/terminal.png" width="100%" alt="A Claude Code session on a tablet">
 </p>
 <p>
-  <img src="docs/readme/review.png" width="49%" alt="Reviewing an agent's diff on a tablet: notes and a question">
-  <img src="docs/readme/md.png" width="49%" alt="A markdown page on a tablet">
+  <img src="docs/readme/review.png" width="32%" alt="Reviewing an agent's diff on a tablet: notes and a question">
+  <img src="docs/readme/md.png" width="32%" alt="A markdown page on a tablet">
+  <img src="docs/readme/files.png" width="32%" alt="Files of the project on a tablet, with git marks and Diff">
 </p>
 
 ## How it works
@@ -41,6 +42,8 @@ Download the APK from [Releases](https://github.com/airobot/agdroid/releases).
 - **Pages** from agterm's presentation stream: markdown (with links between `.md` files), HTML, images, PDF, text and
   log files (search, wrap, follow), diffs (step through changes and files), JSON Lines (expand records), and dev servers
   on the Mac's localhost, forwarded over ssh.
+- **Files** (agterm 0.51.0): browse the folder a pane works in from the terminal menu, or one opened on the Mac; filter,
+  git marks, and what changed in each file. On a tablet the list stays next to the file.
 - **Reviews** (agterm 0.50.0): an agent asks you to read a document, a git diff or a rendered HTML page; write notes on its
   lines, answer its questions and submit. What you type is saved on the Mac and follows you between devices.
 - **Notifications**: a background service watches the catalog and tells you when a session is blocked or finished.

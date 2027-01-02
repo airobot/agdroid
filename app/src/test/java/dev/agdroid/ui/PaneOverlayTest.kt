@@ -138,11 +138,12 @@ class PaneOverlayTest {
         org.junit.Assert.assertEquals("readme12", field.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text)
     }
 
-    private fun openFolder(under: @androidx.compose.runtime.Composable () -> Unit = {}) {
+    private fun openFolder(worktrees: String = "[]", under: @androidx.compose.runtime.Composable () -> Unit = {}) {
+        var root = "/r"
         mac.pageTokens += "T"
         mac.folder = { r -> when {
-            "\"open\"" in r && "\"list\"" !in r -> """{"opened":{"_0":{"root":"/r","isGit":true,"worktrees":[],"start":{"place":{"open":[],"ignored":false}}}}}"""
-            "\"list\"" in r -> """{"listed":{"version":1,"listing":{"isGit":true,"branch":"main","entries":[{"path":"gone.txt","kind":"file","mark":"D","isIgnored":false}]}}}"""
+            "\"open\"" in r && "\"list\"" !in r -> { if ("/w" in r) root = "/w"; """{"opened":{"_0":{"root":"$root","isGit":true,"worktrees":$worktrees,"start":{"place":{"open":[],"ignored":false}}}}}""" }
+            "\"list\"" in r -> """{"listed":{"version":1,"listing":{"isGit":true,"branch":"main","entries":[{"path":"${if (root == "/w") "other" else "gone"}.txt","kind":"file","mark":"D","isIgnored":false}]}}}"""
             else -> """{"file":{"_0":{}}}"""
         } }
         show(under)
@@ -164,6 +165,19 @@ class PaneOverlayTest {
         waitGone("files-back")
         rule.onNodeWithTag("file:gone.txt").assertExists()
         org.junit.Assert.assertEquals(0, under)
+    }
+
+    // на планшете список остаётся рядом с открытым файлом: выбор другой рабочей копии при нём ничего не делал бы
+    @Test @Config(qualifiers = "ru-w1280dp-h800dp") fun besideAnOpenFileAnotherWorktreeCanBeChosen() {
+        val trees = """[{"branch":"main","isMain":true,"path":"/r"},{"branch":"feature","isMain":false,"path":"/w"}]"""
+        openFolder(trees)
+        rule.onNodeWithTag("file:gone.txt").performClick()
+        waitGone("files-pick")
+        rule.onNodeWithTag("file:gone.txt").assertExists()
+        rule.onNodeWithTag("files-worktrees").performClick()
+        rule.onNodeWithText("feature").performClick()
+        waitTag("file:other.txt")
+        waitTag("files-pick")
     }
 
     @Test fun noNavigationButtonsWithoutNavigation() {

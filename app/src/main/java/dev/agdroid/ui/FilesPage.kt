@@ -192,7 +192,7 @@ internal fun FilesView(
         if (front != null) Column(Modifier.weight(1f)) {
             Box(Modifier.weight(1f).fillMaxWidth()) { FileFront(model, v, front, page, fetch, active && interactive, ink, onText, stillOpen, onShown) }
             FileBar(model, v, front, canGoBack = !wide)
-        } else if (wide) Box(Modifier.weight(1f).fillMaxHeight(), Alignment.Center) {
+        } else if (wide) Box(Modifier.weight(1f).fillMaxHeight().testTag("files-pick"), Alignment.Center) {
             Text(stringResource(R.string.files_pick), color = ink.copy(alpha = 0.6f))
         }
     }
