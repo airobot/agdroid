@@ -6,6 +6,12 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 
 ## [Unreleased]
 
+### Added
+
+- Review of a folder: an agent can ask about any files of a project in one review. Its questions and remarks sit on their files, pictures
+  included; write notes on the lines, see the count of notes in the list, and send it all at once. A note stays on the text you saw,
+  even if the file changes meanwhile. It needs agterm 0.51.0 or newer.
+
 ## [0.16.0] - 2027-01-02
 
 ### Added

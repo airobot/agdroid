@@ -196,7 +196,7 @@ internal fun FilesView(
     LaunchedEffect(top, isOpen) { if (!isOpen) under = top }
     BackHandler(enabled = active && interactive && front != null && !wide) { model.back() }
     BackHandler(enabled = active && interactive && isOpen) { review?.back() }
-    // поле фильтра ушло с экрана: набранное дальше — уже не ему
+    // поле фильтра ушло с экрана: набранное дальше — уже не ему. Не по isOpen: фокус тогда у редактора в WebView, и он терял бы буквы
     LaunchedEffect(active, front == null) { if (!active || front != null) focus.clearFocus() }
     LaunchedEffect(v.scroll) {
         val at = v.tree.rows.indexOfFirst { it.path == v.tree.selected }
