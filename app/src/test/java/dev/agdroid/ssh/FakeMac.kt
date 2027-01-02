@@ -74,6 +74,9 @@ class FakeMac : AutoCloseable {
     val attaches = CopyOnWriteArrayList<String>()
     val attachSizes = CopyOnWriteArrayList<String>()
     val attachInput = LinkedBlockingQueue<Int>()
+    /** Что пришло на stdin `paste receive`, и ответ хоста; пока функция не вернулась, картинка «копируется». */
+    val pastes = CopyOnWriteArrayList<ByteArray>()
+    @Volatile var pasteReply: () -> String = { """{"paths":["/tmp/a.png"]}""" }
     val typed = CopyOnWriteArrayList<String>()
     @Volatile var attachRole = "leader"
     @Volatile var attachDrop: (() -> Unit)? = null
@@ -194,6 +197,7 @@ class FakeMac : AutoCloseable {
                             write(answerReply); exit.onExit(if (answerReply.contains("\"ok\":true")) 0 else 1)
                         }
                         command.contains("page-attach") || command.contains("sidebar panel attach") -> { pageAttaches += command; write(pageAttachReply); exit.onExit(if (pageAttachReply.contains("\"ok\":true")) 0 else 1) }
+                        command.contains("paste receive") -> { pastes += input.readBytes(); write(pasteReply()); exit.onExit(0) }
                         command.contains("page-serve") -> pageServe()
                         command.contains("zmx present") -> present()
                         command.contains("phone redeem") -> redeem(channel)

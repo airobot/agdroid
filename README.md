@@ -37,7 +37,7 @@ Download the APK from [Releases](https://github.com/airobot/agdroid/releases).
 - **Sessions**: the live catalog (`catalog subscribe`), grouped by workspace, with agent status and a *Needs you*
   section at the top.
 - **Terminal**: a live pane through `zmx attach`. The phone takes the grid while it is open and hands it back when it
-  leaves. A key row has Esc, Tab, Ctrl, arrows and paste; pinch to zoom.
+  leaves. A key row has Esc, Tab, Ctrl, arrows and paste, which also copies an image to the host and types its path; pinch to zoom.
 - **Questions**: Claude Code questions and agterm asks and picks, answered from the phone.
 - **Pages** from agterm's presentation stream: markdown (with links between `.md` files), HTML, images, PDF, text and
   log files (search, wrap, follow), diffs (step through changes and files), JSON Lines (expand records), and dev servers

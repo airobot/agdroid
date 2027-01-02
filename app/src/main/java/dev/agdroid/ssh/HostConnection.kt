@@ -45,13 +45,19 @@ class HostConnection private constructor(private val conn: Connection, private v
     companion object {
         private const val CONNECT_TIMEOUT_MS = 10_000
         private const val OPEN_TIMEOUT_MS = 15_000L
+        private const val SEND_BUFFER = 128 * 1024
+        private const val PIECE = 16 * 1024
         private val timer = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "ssh-deadline").apply { isDaemon = true } }
 
         fun open(host: String, port: Int, user: String, check: HostCheck, auth: Auth): HostConnection {
             val conn = Connection(host, port)
             var socket: java.net.Socket? = null
             // тот же способ соединения, что у sshlib по умолчанию, но сокет остаётся у нас: см. [close]
-            conn.setProxyData { h, p, timeout -> OwnedSocket.open(h, p, timeout).also { socket = it } }
+            conn.setProxyData { h, p, timeout -> OwnedSocket.open(h, p, timeout).also {
+                socket = it
+                // система растит буфер под долгую отправку, и клавиша ждала бы всё, что в нём уже лежит (iOS `SSHParent.sendBuffer`)
+                runCatching { it.sendBufferSize = SEND_BUFFER }
+            } }
             var presented = ""
             var mismatch: String? = null
             var presentedPrint = ""
@@ -130,6 +136,25 @@ class HostConnection private constructor(private val conn: Connection, private v
     fun run(command: String, stdin: String? = null, timeoutMs: Long = 15_000): Result {
         val opened = java.util.concurrent.atomic.AtomicReference<Session>()
         return within(timeoutMs, opened::get) { runIn(conn.openSession().also(opened::set), command, stdin, timeoutMs) }
+    }
+
+    /**
+     * Команда, которой отдают [input] байтами; [opened] получает то, чем её оборвать. Кусками: между ними проходит ввод
+     * других каналов. Хост мог ответить отказом, не дочитав, поэтому ответ читаем и после неудачной записи.
+     */
+    fun send(command: String, input: List<ByteArray>, timeoutMs: Long, opened: (AutoCloseable) -> Unit): Result {
+        val session = java.util.concurrent.atomic.AtomicReference<Session>()
+        return within(timeoutMs, session::get) {
+            val s = conn.openSession().also(session::set)
+            opened(AutoCloseable { s.close() })
+            try {
+                s.execCommand(wire(command))
+                runCatching { s.stdin.use { out -> for (part in input) for (at in part.indices step PIECE) out.write(part, at, minOf(PIECE, part.size - at)) } }
+                val out = s.stdout.readBytes().toString(Charsets.UTF_8)
+                s.waitForCondition(ChannelCondition.EXIT_STATUS, 5_000)
+                Result(s.exitStatus, out, "")
+            } finally { s.close() }
+        }
     }
 
     private fun runIn(s: Session, command: String, stdin: String?, timeoutMs: Long): Result {

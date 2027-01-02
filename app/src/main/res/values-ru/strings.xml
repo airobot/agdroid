@@ -323,6 +323,13 @@
     <string name="clear">Очистить</string>
     <string name="paste_refused_title">Не вставлено</string>
     <string name="paste_refused">В тексте есть переводы строк, а программа не просила вставку: каждая строка выполнилась бы как набранная.</string>
+    <string name="paste_copying">Картинка копируется</string>
+    <string name="paste_unreadable">Картинку не удалось прочитать из буфера обмена.</string>
+    <string name="paste_interrupted">Терминал закрыли, или он перестал принимать ввод раньше, чем картинка скопировалась.</string>
+    <string name="paste_left">Картинка не вставлена: вы ушли из терминала раньше, чем она скопировалась.</string>
+    <string name="paste_too_slow">Картинка копировалась слишком долго: связь медленная.</string>
+    <string name="paste_old_host">agterm на хосте слишком старый и не принимает картинки.</string>
+    <string name="paste_not_copied">Картинку не удалось скопировать на хост.</string>
     <string name="link_open_title">Открыть ссылку?</string>
     <string name="link_open">Открыть</string>
     <string name="link_no_forward">Не удалось открыть порт на телефоне для этой страницы.</string>

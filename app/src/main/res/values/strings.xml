@@ -324,6 +324,13 @@
     <string name="clear">Clear</string>
     <string name="paste_refused_title">Not pasted</string>
     <string name="paste_refused">The text has line breaks, and the program here did not ask for a paste, so each line would run as typed.</string>
+    <string name="paste_copying">Copying image</string>
+    <string name="paste_unreadable">The image could not be read from the clipboard.</string>
+    <string name="paste_interrupted">The terminal was covered or stopped taking input before the image was copied.</string>
+    <string name="paste_left">Image not pasted: you left the terminal before it was copied.</string>
+    <string name="paste_too_slow">Copying the image took too long on this connection.</string>
+    <string name="paste_old_host">The agterm on the host is too old to receive pasted images.</string>
+    <string name="paste_not_copied">The image could not be copied to the host.</string>
     <string name="link_open_title">Open link?</string>
     <string name="link_open">Open</string>
     <string name="link_no_forward">Could not open a port on the phone for this page.</string>

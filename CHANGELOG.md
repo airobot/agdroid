@@ -11,6 +11,8 @@ Every line also goes into CHANGELOG.ru.md: the release carries both, and the app
 - Files page: a folder opened on the Mac with `agtermctl session overlay open --folder` or File ▸ Files shows on the phone. Browse and
   filter its files, see git marks, open text, markdown, images and PDF, and turn on Diff to see what changed. Files in
   the terminal menu opens the folder the pane works in. On a tablet the list and the file are side by side. It needs agterm 0.51.0 or newer.
+- Paste an image into the terminal: with a screenshot or a photo on the clipboard, the paste key copies it to the host and types its path
+  at the cursor, ready for Claude Code. Text on the clipboard still goes first.
 - HTML pages opened with `--js` can send events with `agterm.emit()`, as they do on the Mac. It needs an agterm newer than 0.50.0.
 - Pages can use the color of the Mac's sidebar, `--agterm-sidebar-background`. A Mac with agterm 0.50.0 does not send it, and the page gets
   the background of the terminal.

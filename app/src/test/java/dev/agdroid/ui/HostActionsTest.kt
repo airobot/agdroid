@@ -407,6 +407,47 @@ class HostActionsTest {
         sends("\u001b[200~a\rb\u001b[201~") { keyboard.commitText("a\nb", 1) }
     }
 
+    // путь, напечатанный после того как терминал закрыли, ушёл бы в строку, которую человек не видит
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun aPastedImageIsCopiedAndItsPathTypedUnlessTheTerminalWasCoveredMeanwhile() = onMac { mac, _ ->
+        rule.onNodeWithTag("session:$id").performClick()
+        rule.waitUntil(10_000) { rule.waitForIdle(); rule.onAllNodes(hasTestTag("terminal-more") and androidx.compose.ui.test.isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(10_000) { rule.waitForIdle(); mac.presentReceived.any { "lead.report" in it && "\"leaders\":[]" !in it } }
+        val image = ByteArray(300_000) { (it * 31).toByte() } // больше окна канала, и не текст
+        val uri = android.net.Uri.parse("content://test/shot")
+        val clipboard = ctx.getSystemService(android.content.ClipboardManager::class.java)
+        fun copy(vararg items: android.content.ClipData.Item) {
+            org.robolectric.Shadows.shadowOf(ctx.contentResolver).registerInputStream(uri, image.inputStream())
+            clipboard.setPrimaryClip(android.content.ClipData("x", arrayOf("image/png"), items[0]).apply { items.drop(1).forEach(::addItem) })
+        }
+        val typed = StringBuilder()
+        fun arrives(text: String) { rule.waitUntil(10_000) { rule.waitForIdle(); while (true) typed.append((mac.attachInput.poll() ?: break).toChar()); typed.length >= text.length }; assertEquals(text, typed.toString()) }
+        fun paste() = rule.onNodeWithContentDescription(ctx.getString(R.string.key_paste)).performClick()
+
+        mac.pasteReply = { """{"paths":["/tmp/my shot.png"]}""" }
+        copy(android.content.ClipData.Item(uri))
+        paste()
+        arrives("/tmp/my\\ shot.png")
+        val sent = mac.pastes.single()
+        assertTrue("the image was changed on its way", sent.copyOfRange(sent.size - image.size, sent.size).contentEquals(image))
+
+        val held = java.util.concurrent.CountDownLatch(1)
+        mac.pasteReply = { held.await(10, java.util.concurrent.TimeUnit.SECONDS); """{"paths":["/tmp/late.png"]}""" }
+        copy(android.content.ClipData.Item(uri))
+        paste()
+        rule.waitUntil(10_000) { rule.waitForIdle(); mac.pastes.size == 2 }
+        rule.onNodeWithContentDescription(ctx.getString(R.string.key_compose)).performClick()
+        rule.waitUntil(10_000) { rule.waitForIdle(); rule.onAllNodes(androidx.compose.ui.test.hasText(ctx.getString(R.string.paste_interrupted))).fetchSemanticsNodes().isNotEmpty() }
+        held.countDown()
+        rule.onNodeWithText(ctx.getString(R.string.ok)).performClick()
+        rule.onNodeWithTag("compose-cancel").performClick()
+
+        copy(android.content.ClipData.Item(uri), android.content.ClipData.Item("words"))
+        paste()
+        arrives("/tmp/my\\ shot.pngwords")
+        assertEquals(2, mac.pastes.size)
+    }
+
     // открытая в терминале клавиатура оставалась поверх списка сессий
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun leavingATerminalClosesItsKeyboard() = onMac { _, _ ->

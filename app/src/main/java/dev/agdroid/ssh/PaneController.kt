@@ -49,6 +49,17 @@ class PaneController(
     private val _state = MutableStateFlow<Phase>(Phase.Opening)
     val state: StateFlow<Phase> = _state
 
+    // меняем только здесь: ввод, закрывшийся и открытый снова, считается
+    private var phase: Phase
+        get() = _state.value
+        set(v) { _state.value = v; if (v != Phase.Live) closings.incrementAndGet() }
+    private var present: Boolean
+        get() = _presence.value
+        set(v) { _presence.value = v; if (!v) closings.incrementAndGet() }
+    private val closings = java.util.concurrent.atomic.AtomicInteger()
+    /** Сколько раз ввод закрывался: [state] и [presence] промежуточное могли не показать. */
+    val timesClosed: Int get() = closings.get()
+
     private val lock = Object()
     @Volatile private var conn: HostConnection? = null
     @Volatile private var session: Session? = null
@@ -99,7 +110,7 @@ class PaneController(
     private fun begin(claim: Boolean, reclaim: String?) {
         renewPresence()
         val refused = refusal
-        if (refused != null) _state.value = Phase.Failed(refused) else attach(claim, reclaim, failures = 0)
+        if (refused != null) phase = Phase.Failed(refused) else attach(claim, reclaim, failures = 0)
     }
 
     /**
@@ -114,10 +125,10 @@ class PaneController(
             tracker?.takeIf { it.role != null }?.let { asked = false to it.reclaimAfterDrop(asked.first, asked.second) }
             session.also { session = null }
         }
-        if (_state.value == Phase.Live || _state.value == Phase.TakenBack) _state.value = Phase.Reconnecting(UiText.of(R.string.link_dropped))
+        if (_state.value == Phase.Live || _state.value == Phase.TakenBack) phase = Phase.Reconnecting(UiText.of(R.string.link_dropped))
         release(s, conn)
         synchronized(lock) { runCatching { conn?.close() }; conn = null }
-        _presence.value = false
+        present = false
     }
 
     /** Приложение снова на экране: панель возвращается, если на маке ею не занялись (`reclaim`). */
@@ -139,16 +150,16 @@ class PaneController(
         val change = t.accept(report) ?: return
         if (paused) return
         // размер прежний, перерисовывать нечего: Ctrl+L заново напечатал бы агенту весь разговор
-        if (change == LeadTracker.Change.REGAINED) { onRegained?.invoke(); return }
+        if (change == LeadTracker.Change.REGAINED) { closings.incrementAndGet(); onRegained?.invoke(); return }
         when (report.role) {
             ZmxLead.Role.LEADER -> {
-                _state.value = Phase.Live
+                phase = Phase.Live
                 thread(isDaemon = true) {
                     Thread.sleep(redrawDelayMs)
                     if (agentNow(conn)) { onRedraw?.invoke(); writeRaw(byteArrayOf(0x0c)) }
                 }
             }
-            else -> _state.value = Phase.TakenBack
+            else -> phase = Phase.TakenBack
         }
     }
 
@@ -212,6 +223,26 @@ class PaneController(
         }
     }
 
+    /** Картинка на хост по соединению панели; ответ — её путь там. Отмена корутины обрывает и передачу. */
+    suspend fun stage(image: dev.agdroid.core.PastedImage): dev.agdroid.core.PasteReply {
+        fun refused(reason: UiText) = dev.agdroid.core.PasteReply.Refused(reason)
+        val c = conn ?: return refused(UiText.of(R.string.paste_interrupted))
+        val channel = java.util.concurrent.atomic.AtomicReference<AutoCloseable>()
+        return kotlinx.coroutines.suspendCancellableCoroutine { done ->
+            fun stop() { channel.get()?.let { thread(name = "paste-stop", isDaemon = true) { runCatching { it.close() } } } }
+            done.invokeOnCancellation { stop() }
+            thread(name = "paste", isDaemon = true) {
+                val reply = try {
+                    val parts = listOf(image.header(), image.data)
+                    // хватит мобильной сети с отдачей около 1 Мбит/с (iOS `HostSessions`)
+                    val r = c.send(Remote.agtermctl("paste receive"), parts, 15_000L + image.data.size / 100) { channel.set(it); if (!done.isActive) stop() }
+                    dev.agdroid.core.PasteReply.of(r.status, r.stdout)
+                } catch (_: NoAnswer) { refused(UiText.of(R.string.paste_too_slow)) } catch (e: Exception) { refused(UiText.from(e)) }
+                done.resumeWith(Result.success(reply))
+            }
+        }
+    }
+
     override fun resize(columns: Int, rows: Int) {
         // у панели в размере хоста размер вида на хост не уходит
         if (fixed != null) return
@@ -243,7 +274,7 @@ class PaneController(
 
     private fun renewPresence() {
         // как iOS (QuestionPresence/PaneSession.acknowledged): ввод открыт, пока последний ответ мака держит метку
-        _presence.value = runCatching { connection().questionPresence(pane.identity, viewer) }
+        present = runCatching { connection().questionPresence(pane.identity, viewer) }
             .getOrElse { if (it.waitsForUser) refusal = UiText.from(it); false }
     }
 
@@ -276,12 +307,12 @@ class PaneController(
         val nonce = ZmxLead.newNonce()
         val t = LeadTracker(nonce)
         tracker = t
-        if (_state.value !is Phase.Reconnecting) _state.value = Phase.Opening
+        if (_state.value !is Phase.Reconnecting) phase = Phase.Opening
         if (!grid(claim, reclaim)) return
         val s = try {
             connection().open(ZmxLead.attachCommand(pane, nonce, claim, reclaim), HostConnection.Pty(cols, rows))
         } catch (e: Exception) {
-            if (e.waitsForUser) { refusal = UiText.from(e); _state.value = Phase.Failed(UiText.from(e)); return }
+            if (e.waitsForUser) { refusal = UiText.from(e); phase = Phase.Failed(UiText.from(e)); return }
             // attach даже не открылся: повторяем с теми же параметрами
             return retry(serial, UiText.from(e), claim, reclaim, failures)
         }
@@ -291,7 +322,7 @@ class PaneController(
         thread(isDaemon = true) {
             Thread.sleep(openDeadlineMs)
             if (t.role == null && session === s && !closing) {
-                _state.value = Phase.Failed(UiText.of(R.string.open_timeout))
+                phase = Phase.Failed(UiText.of(R.string.open_timeout))
                 runCatching { s.close() }
             }
         }
@@ -335,7 +366,7 @@ class PaneController(
         val host = runCatching { ZmxLead.screenGrid(connection().run(ZmxLead.screenCommand(pane), timeoutMs = 5000).stdout) }.getOrNull()
         if (host == null) {
             pending = claim to reclaim
-            _state.value = Phase.SizeUnread
+            phase = Phase.SizeUnread
             return false
         }
         fixed = host
@@ -349,7 +380,7 @@ class PaneController(
         if (_state.value != Phase.SizeUnread) return
         val (claim, reclaim) = pending ?: (true to null)
         pending = null
-        _state.value = Phase.Opening
+        phase = Phase.Opening
         thread(name = "pane-open") { attach(claim = claim, reclaim = reclaim, failures = 0) }
     }
 
@@ -362,7 +393,7 @@ class PaneController(
     private fun retry(serial: Int, reason: UiText, claim: Boolean, reclaim: String?, failures: Int) {
         fun replaced() = closing || serial != synchronized(lock) { attachSerial }
         if (replaced()) return
-        _state.value = Phase.Reconnecting(reason)
+        phase = Phase.Reconnecting(reason)
         runCatching { conn?.close() }; conn = null
         Thread.sleep(backoffMs(failures + 1))
         if (replaced()) return // «Забрать» или уход в фон
@@ -370,7 +401,7 @@ class PaneController(
     }
 
     private fun finish(phase: Phase) {
-        _state.value = phase
+        this.phase = phase
         sink?.onExit(0)
     }
 }

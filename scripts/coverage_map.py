@@ -47,7 +47,7 @@ SCREENS = [
     dict(id="terminal", name="Терминал", what="Панель сессии: ввод, ряды клавиш, половины, HUD, размер хоста",
          shots=["docs/readme/terminal.png"],
          files=["ui/TerminalScreen.kt", "ui/ReplayHold.kt", "ui/PaneSwitcher.kt", "ui/HudPanel.kt", "ui/ImageViewer.kt", "core/Hud.kt", "core/TerminalFontSize.kt",
-                "core/ComposeSend.kt", "core/ComposeDrafts.kt", "core/ImagePath.kt", "core/ZmxLead.kt", "core/PaneSides.kt", "core/TextSymbols.kt", "core/Presentation.kt",
+                "ui/ImagePaste.kt", "core/PastedImage.kt", "core/ComposeSend.kt", "core/ComposeDrafts.kt", "core/ImagePath.kt", "core/ZmxLead.kt", "core/PaneSides.kt", "core/TextSymbols.kt", "core/Presentation.kt",
                 "ssh/PaneController.kt", "ssh/PresentStream.kt"],
          main=["PaneScreen", "PaneTerminal", "CustomCommandsMenu"],
          tests=["TerminalChromeTest", "ReplayHoldTest", "TerminalLinkTest", "HudPanelTest", "HudMarkdownTest", "PaneSwipeTest", "PaneSwitcherTest", "ComposingDiffTest", "PaneIntegrationTest", "PresentStreamTest",

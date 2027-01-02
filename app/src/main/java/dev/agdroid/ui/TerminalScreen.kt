@@ -169,6 +169,8 @@ fun TerminalChrome(
     agentStatus: Int? = null,
     onBack: (() -> Unit)? = null,
     onPaste: () -> Unit = {},
+    /** Картинка из буфера копируется на хост. */
+    copying: Boolean = false,
     onKeyboard: () -> Unit = {},
     overlay: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {},
     header: @Composable () -> Unit = {},
@@ -280,9 +282,9 @@ fun TerminalChrome(
                     Box {
                     Box(Modifier.onSizeChanged { keyBarHeight = it.height }.alpha(if (compose.open) 0f else if (covered) 0.38f else 1f)
                         .then(if (off) Modifier.clearAndSetSemantics {} else Modifier)) {
-                        if (off) KeyBar(ctrl, {}, {}, onPaste = {}, onCompose = {}, onKeyboard = {}, paused = reconnecting != null)
+                        if (off) KeyBar(ctrl, {}, {}, onPaste = {}, onCompose = {}, onKeyboard = {}, paused = reconnecting != null, copying = copying)
                         else KeyBar(ctrl, onKey, onCtrl, onPaste = onPaste, onCompose = { compose.open = true }, onKeyboard = onKeyboard,
-                            draftWaiting = compose.text.isNotEmpty(), paused = reconnecting != null)
+                            draftWaiting = compose.text.isNotEmpty(), paused = reconnecting != null, copying = copying)
                     }
                     if (reconnecting != null && !compose.open) ReconnectingBar(label.orEmpty(),
                         with(androidx.compose.ui.platform.LocalDensity.current) { (keyBarHeight / 2).toDp() },
@@ -489,7 +491,7 @@ object ComposePrefs {
  */
 @Composable
 private fun KeyBar(ctrl: Boolean, onKey: (TerminalKey) -> Unit, onCtrl: () -> Unit, onPaste: () -> Unit, onCompose: () -> Unit, onKeyboard: () -> Unit,
-                   draftWaiting: Boolean = false, /** Связи нет: печатать некуда, верхний ряд — под [ReconnectingBar]. */ paused: Boolean = false) {
+                   draftWaiting: Boolean = false, /** Связи нет: печатать некуда, верхний ряд — под [ReconnectingBar]. */ paused: Boolean = false, copying: Boolean = false) {
     // сетка 7 колонок: стрелки перевёрнутой «Т», как на клавиатуре ноутбука — ↑ ровно над ↓, ← и → по бокам от ↓
     BoxWithConstraints(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(6.dp).testTag("keybar")) {
         val gap = 6.dp
@@ -503,7 +505,8 @@ private fun KeyBar(ctrl: Boolean, onKey: (TerminalKey) -> Unit, onCtrl: () -> Un
                 KeyCap("^C", one) { onKey(TerminalKey.CTRL_C) }
                 KeyCap("Ctrl", one, selected = ctrl, onClick = onCtrl)
                 KeyCap(null, one, icon = Icons.Outlined.ArrowUpward, description = stringResource(R.string.key_up), repeat = true) { onKey(TerminalKey.UP) }
-                KeyCap(null, one, icon = Icons.Outlined.ContentPaste, description = stringResource(R.string.key_paste), onClick = onPaste)
+                KeyCap(null, one, icon = Icons.Outlined.ContentPaste, description = stringResource(R.string.key_paste), onClick = onPaste,
+                    busy = copying, state = if (copying) stringResource(R.string.paste_copying) else null)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                 KeyCap(null, one, icon = Icons.Outlined.Keyboard, description = stringResource(R.string.key_keyboard), onClick = onKeyboard)
@@ -545,11 +548,13 @@ private fun KeyCap(
     state: String? = null,
     dot: Boolean = false,
     enabled: Boolean = true,
+    /** Вместо значка — ход работы; пока он идёт, клавиша не нажимается. */
+    busy: Boolean = false,
     onClick: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
-    val press = if (!enabled) Modifier.alpha(0.38f) else if (repeat) Modifier.pointerInput(Unit) {
+    val press = if (!enabled) Modifier.alpha(0.38f) else if (busy) Modifier else if (repeat) Modifier.pointerInput(Unit) {
         detectTapGestures(onPress = {
             val job = scope.launch { onClick(); delay(400); while (true) { onClick(); delay(70) } }
             tryAwaitRelease()
@@ -560,14 +565,15 @@ private fun KeyCap(
         modifier = modifier.height(44.dp).clip(RoundedCornerShape(10.dp)).then(press)
             .semantics { role = Role.Button; if (description != null) contentDescription = description; this.selected = selected
                 if (state != null) stateDescription = state
-                if (!enabled) disabled() },
+                if (!enabled || busy) disabled() },
         color = if (selected) colors.primary else colors.secondaryContainer,
         contentColor = if (selected) colors.onPrimary else colors.onSecondaryContainer,
         shape = RoundedCornerShape(10.dp),
     ) {
         Box(contentAlignment = Alignment.Center) {
             if (dot) androidx.compose.material3.Badge(Modifier.align(Alignment.TopEnd).padding(6.dp).testTag("draft-dot"))
-            if (icon != null) Icon(icon, null, Modifier.size(22.dp))
+            if (busy) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = androidx.compose.material3.LocalContentColor.current)
+            else if (icon != null) Icon(icon, null, Modifier.size(22.dp))
             else Text(label.orEmpty(), fontFamily = FontFamily.Monospace, fontSize = 15.sp, maxLines = 1)
         }
     }
@@ -604,9 +610,10 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
     val holder = remember { arrayOfNulls<TerminalView>(1) }
     val hold = remember(controller) { ReplayHold(repair = controller::repair) { holder[0] } }
     var pasteRefused by remember { mutableStateOf(false) }
-    if (pasteRefused) PasteRefusedDialog { pasteRefused = false }
+    if (pasteRefused) NotPastedDialog(stringResource(R.string.paste_refused)) { pasteRefused = false }
+    val pasting = remember(controller) { arrayOfNulls<ImagePaste>(1) }
     val session = remember(controller) {
-        TerminalSession(controller, 5000, SessionClient(context, hold::output, { stream?.look?.value?.cursorStyle }, { pasteRefused = true }) { holder[0] }).also { s ->
+        TerminalSession(controller, 5000, SessionClient(context, hold::output, { stream?.look?.value?.cursorStyle }, { pasteRefused = true }, { ctrl = false; pasting[0]?.start(it) }) { holder[0] }).also { s ->
             // не только по фазе: в фоне экран её не слушает и мог бы пропустить обрыв целиком
             s.setAttachListener { hold.opened() }
             s.setRoleListener {
@@ -697,13 +704,26 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
         } else if (!compose.open) view.requestFocus() // иначе первая клавиша поставит фокус на «Назад»
     }
 
+    val scope = rememberCoroutineScope()
+    val images = remember(controller) {
+        ImagePaste(controller, context, scope) { path -> if (session.emulator?.paste(path) == true) holder[0]?.scrollToBottom() }.also { pasting[0] = it }
+    }
+    images.failure?.let { why -> NotPastedDialog(why.get(context)) { images.failure = null } }
+    DisposableEffect(images) {
+        onDispose {
+            if (!images.copying) return@onDispose
+            images.cancel()
+            // диалог ушёл бы вместе с экраном (iOS: слово над списком)
+            android.widget.Toast.makeText(context, context.getString(R.string.paste_left), android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
     val bars = remember(controller) { PageBars() }
     // без фокуса у терминала первая клавиша аппаратной клавиатуры ставит его на «Назад», и пробел закрывает сессию;
     // ждём разметки: виду без размера Android фокус не даёт
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
         holder[0]?.doOnLayout { v -> if (!covering.value && !compose.open) v.requestFocus() }
     }
-    val scope = rememberCoroutineScope()
     val sender = remember(session) {
         dev.agdroid.core.ComposeSend(
             paste = { text -> (session.emulator?.paste(text) == true).also { if (!it) pasteRefused = true } },
@@ -719,6 +739,8 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
     val questioned = stream?.ask?.collectAsState()?.value != null
     LaunchedEffect(phase, covered, questioned) { if (phase != PaneController.Phase.Live || covered || questioned) sender.drop() }
     val accepts by controller.presence.collectAsState()
+    val open = phase == PaneController.Phase.Live && accepts && !covered && !questioned && !compose.open && asked == null && viewed == null
+    LaunchedEffect(open) { if (!open) images.cancel() }
     // курсор терминала прячется, пока каретка — в «Тексте» (iOS #1295)
     LaunchedEffect(compose.open) { holder[0]?.setCursorHidden(compose.open) }
     // схему Termux эффект выше обновит позже этой композиции: цвета мака берём из его темы напрямую
@@ -744,7 +766,8 @@ fun TerminalScreen(title: String, controller: PaneController, subtitle: String? 
         onUnlock = { dev.agdroid.ssh.DeviceKey.gate.reset(); controller.retryNow() },
         onRetrySize = { controller.retrySize() },
         onPhoneSize = { controller.openAtPhoneSize() },
-        onPaste = { hold.release(); session.onPasteTextFromClipboard() },
+        onPaste = { hold.release(); session.onPasteTextFromClipboard(); ctrl = false },
+        copying = images.copying,
         onKeyboard = {
             val view = holder[0] ?: return@TerminalChrome
             val imm = context.getSystemService(InputMethodManager::class.java)
@@ -827,17 +850,17 @@ private fun openLink(context: Context, url: String, stream: dev.agdroid.ssh.Pres
     }
 }
 
-/** Перевод строки без bracketed paste — это Enter, которого человек не нажимал (iOS `PasteOutcome.refusal`). */
+/** Почему не вставлено. Перевод строки без bracketed paste — это Enter, которого человек не нажимал (iOS `PasteOutcome.refusal`). */
 @Composable
-private fun PasteRefusedDialog(onDismiss: () -> Unit) = AlertDialog(
+private fun NotPastedDialog(why: String, onDismiss: () -> Unit) = AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text(stringResource(R.string.paste_refused_title)) },
-    text = { Text(stringResource(R.string.paste_refused)) },
+    text = { Text(why) },
     confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.ok)) } },
 )
 
 private class SessionClient(private val context: Context, private val output: () -> Unit, private val cursorStyle: () -> String?,
-                            private val onPasteRefused: () -> Unit, private val view: () -> TerminalView?) : TerminalSessionClient {
+                            private val onPasteRefused: () -> Unit, private val onPasteImage: (Clip.Image) -> Unit, private val view: () -> TerminalView?) : TerminalSessionClient {
     override fun onTextChanged(changedSession: TerminalSession) { output(); view()?.onScreenUpdated() }
     override fun onTitleChanged(changedSession: TerminalSession) {}
     override fun onSessionFinished(finishedSession: TerminalSession) { view()?.onScreenUpdated() }
@@ -845,7 +868,11 @@ private class SessionClient(private val context: Context, private val output: ()
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("terminal", text))
     }
     override fun onPasteTextFromClipboard(session: TerminalSession) {
-        val text = context.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(context)?.toString() ?: return
+        val text = when (val clip = Clip.of(context.getSystemService(ClipboardManager::class.java).primaryClip, context)) {
+            null -> return
+            is Clip.Image -> return onPasteImage(clip)
+            is Clip.Text -> clip.text
+        }
         when (session.emulator?.paste(text)) {
             true -> view()?.scrollToBottom()
             false -> onPasteRefused()
