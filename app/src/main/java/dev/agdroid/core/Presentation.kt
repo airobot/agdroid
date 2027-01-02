@@ -54,6 +54,9 @@ object Presentation {
         putJsonObject("status") { pane?.let { put("pane", it) }; put("reason", reason) }
     }
 
+    /** Показать на телефоне папку, в которой работает панель (agtermCore `PresentationFolderOpen`); отказ придёт `link.refused`. */
+    fun folderOpen(gen: Int, pane: String) = frame("folder.open", gen) { putJsonObject("folder") { put("pane", pane) } }
+
     /** Статус агента сессии (`PresentationStatus`): idle, active, completed, blocked; [pane] — `scratch` или id. */
     data class Status(val status: String, val blink: Boolean, val color: String?, val shape: String?, val pane: String?, val changedAt: Double?)
 
@@ -160,6 +163,8 @@ object Presentation {
         /** Тема терминала мака (agtermCore `PresentationAppearance`); null — мак её не делит, рисуем свою. */
         data class LookChanged(override val gen: Int, override val rev: Int, val look: HostLook?) : Frame
         data class StatusShown(override val gen: Int, override val rev: Int, val status: Status?) : Frame
+        /** Мак не открыл папку: ссылок телефон не шлёт, поэтому отказ всегда о ней. */
+        data class FolderRefused(override val gen: Int, override val rev: Int, val reason: String?) : Frame
         /** status, notify… — телефону пока не нужны. */
         data class Other(override val gen: Int, override val rev: Int, val kind: String) : Frame
         /** Кусок пачки уже открытой работы (agterm-server, 02 §1.4): base64 части JSON-массива кадров. */
@@ -198,6 +203,7 @@ object Presentation {
             "snapshot" -> o.o("snapshot").let { s -> Frame.Snapshot(gen, rev, s?.o("hud")?.let(::hud), s?.o("status")?.let(::status), s?.o("appearance")?.let(::look)) }
             "appearance" -> Frame.LookChanged(gen, rev, o.o("appearance")?.let(::look))
             "status" -> Frame.StatusShown(gen, rev, o.o("status")?.let(::status))
+            "link.refused" -> Frame.FolderRefused(gen, rev, o.o("link")?.s("reason"))
             else -> Frame.Other(gen, rev, kind)
         }
     }

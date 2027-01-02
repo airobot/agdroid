@@ -50,6 +50,12 @@ class PresentStream(
     val look: StateFlow<dev.agdroid.core.HostLook?> = _look
     private val _status = MutableStateFlow<Presentation.Status?>(null)
     val status: StateFlow<Presentation.Status?> = _status
+    /** Мак умеет показать папку панели на телефоне. */
+    private val _opensFolder = MutableStateFlow(false)
+    val opensFolder: StateFlow<Boolean> = _opensFolder
+    /** Почему мак не открыл папку; null — отказа нет или его уже прочли. */
+    private val _folderRefusal = MutableStateFlow<dev.agdroid.core.UiText?>(null)
+    val folderRefusal: StateFlow<dev.agdroid.core.UiText?> = _folderRefusal
     /** Причины `status.clear`, уже отправленные за это открытие; новый статус снова разрешает все, кроме select. */
     private val cleared = mutableSetOf<String>()
     /** Страницы панели: слоты, состояние для мака, команды мака. */
@@ -145,6 +151,7 @@ class PresentStream(
                 }
                 pages.enabled = Presentation.PAGE_KINDS.all { it in f.kinds }
                 pages.gen = f.gen
+                _opensFolder.value = pages.enabled && "page.folder" in f.kinds
                 _link.value = Link.LIVE
                 report()
                 if (leading) pages.reopenLink()
@@ -169,6 +176,11 @@ class PresentStream(
             is Frame.PageRequest -> if (!paused && !closing) pages.request(f, pane)
             is Frame.PageClose -> pages.closeFromOrigin(f.page, f.reason)
             is Frame.Command -> pages.command(f.command)
+            is Frame.FolderRefused -> _folderRefusal.value = dev.agdroid.core.UiText.of(when (f.reason) {
+                "folderTooBroad" -> dev.agdroid.R.string.files_too_broad
+                "notPresenter", "paneNotAttached" -> dev.agdroid.R.string.files_not_leading
+                else -> dev.agdroid.R.string.files_not_opened
+            })
             is Frame.PendingChunk -> batch.add(f)
             is Frame.PendingCommit -> batch.commit()?.forEach { if (handle(it)) return true }
             is Frame.Other -> {}
@@ -260,6 +272,10 @@ class PresentStream(
         write(Presentation.askResolve(g, ask, answer))
         _sent.value = true
     }
+
+    /** «Файлы»: папку панели мак покажет на этом телефоне обычной страницей. */
+    fun openFolder() { if (leading) gen?.let { write(Presentation.folderOpen(it, pane)) } }
+    fun folderRefusalSeen() { _folderRefusal.value = null }
 
     /** HUD истёк по `remaining`: мак снимает его у себя сам и кадра может не прислать. */
     fun expireHud(hud: dev.agdroid.core.Hud) { _hud.compareAndSet(hud, null) }

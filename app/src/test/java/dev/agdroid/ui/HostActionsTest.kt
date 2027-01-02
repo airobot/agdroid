@@ -298,6 +298,21 @@ class HostActionsTest {
         assertEquals(listOf("keymap list --json", "keymap run --target $id --window $window --json -- --deploy all"), mac.sessionCommands.toList())
     }
 
+    // без ответа на экране отказ выглядел бы как неработающий пункт
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test fun filesAsksForTheFolderOfThePaneAndSaysWhyItDidNotOpen() = onMac { mac, _ ->
+        mac.presentHello = mac.presentHello.replace("\"page.content\"", "\"page.content\",\"page.folder\"")
+        rule.onNodeWithTag("session:$id").performClick()
+        rule.waitUntil(10_000) { rule.waitForIdle(); mac.presentReceived.any { "lead.report" in it && "\"leaders\":[]" !in it } }
+        rule.waitUntil(10_000) { rule.waitForIdle(); rule.onAllNodes(hasTestTag("terminal-more") and androidx.compose.ui.test.isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        val leader = Regex("\"leaders\":\\[\"([^\"]+)").find(mac.presentReceived.last { "lead.report" in it })!!.groupValues[1]
+        rule.onNodeWithTag("terminal-more").performClick()
+        rule.onNodeWithTag("files-open").performClick()
+        rule.waitUntil(10_000) { rule.waitForIdle(); mac.presentReceived.any { "\"folder.open\"" in it && "{\"pane\":\"$leader\"}" in it } }
+        mac.presentOut!!("""{"gen":7,"kind":"link.refused","link":{"reason":"folderTooBroad"},"rev":10}""")
+        waitFor(ctx.getString(R.string.files_too_broad))
+    }
+
     // ответ на напечатанное внизу: из истории его не увидеть, а «не ушло» и «ушло» выглядели бы одинаково
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test fun aKeyAndTheTextFieldReturnFromTheHistoryAndReachThePane() = onMac { mac, _ ->

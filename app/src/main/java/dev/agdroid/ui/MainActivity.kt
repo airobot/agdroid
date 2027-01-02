@@ -333,7 +333,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
                                 PageLink({ HostLogin.open(s.host) }, s.session.id)
                             }
                             PageScreen(s.session.name, s.host.name, link, onBack = back,
-                                actions = { live -> CustomCommandsMenu(s.host, s.session.id, s.window, null, enabled = live) })
+                                actions = { live -> TerminalMenu(s.host, s.session.id, s.window, null, enabled = live) })
                         }
                     }
                 }
@@ -653,18 +653,22 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         TerminalScreen(session.name, controller, subtitle = host.name, side = shownSide, onBack = onBack, stream = stream, header = header, switchPane = switchPane,
             drafts = drafts, draftPane = pane.identity, draftSession = session.id, openOriginal = openOriginal, askSwitcher = askSwitcher, actions = { covered, usable ->
             // в разделённой сессии — в показанной половине (`--pane-id`, новый мак)
-            CustomCommandsMenu(host, session.id, window, pane.identity.takeIf { session.panes.size > 1 }, enabled = usable, hidden = covered)
+            TerminalMenu(host, session.id, window, pane.identity.takeIf { session.panes.size > 1 }, enabled = usable, hidden = covered, stream = stream)
         })
     }
 
     /**
-     * «⋮ → Свои команды» мака (iOS CustomCommands, #1272) для терминала и страницы: список `keymap list`, запуск
+     * «⋮»: «Файлы» папки панели (на iPhone пункта нет: там страницу открывают командой) и «Свои команды» мака (iOS CustomCommands, #1272) для терминала и страницы: список `keymap list`, запуск
      * `keymap run` в окне сессии. У agterm-server своих команд нет — меню не показываем; [enabled] — канал живой.
      * [hidden] прячет кнопку, а не всё меню: команда может сама открыть страницу, и отказ мака всё равно надо показать.
      */
     @Composable
-    private fun CustomCommandsMenu(host: Host, session: String, window: String?, pane: String?, enabled: Boolean = true, hidden: Boolean = false) {
-        if (window.isNullOrEmpty()) return
+    private fun TerminalMenu(host: Host, session: String, window: String?, pane: String?, enabled: Boolean, hidden: Boolean = false, stream: dev.agdroid.ssh.PresentStream? = null) {
+        val opensFolder = stream?.opensFolder?.collectAsState()?.value == true
+        val folderRefusal = stream?.folderRefusal?.collectAsState()?.value
+        folderRefusal?.let { OutcomeDialog(host.name, it.get(this)) { stream?.folderRefusalSeen() } }
+        val hasCommands = !window.isNullOrEmpty()
+        if (!hasCommands && !opensFolder) return
         var commands by remember { mutableStateOf(false) }
         var names by remember { mutableStateOf<List<String>?>(null) }
         var failure by remember { mutableStateOf<String?>(null) }
@@ -681,7 +685,8 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         if (!hidden) Box {
             IconButton(onClick = { menu = true }, enabled = enabled, modifier = Modifier.testTag("terminal-more")) { Icon(Icons.Outlined.MoreVert, stringResource(R.string.more)) }
             DropdownMenu(menu, { menu = false }) {
-                DropdownMenuItem(text = { Text(stringResource(R.string.custom_commands)) }, modifier = Modifier.testTag("custom-commands-open"), onClick = {
+                if (opensFolder) DropdownMenuItem(text = { Text(stringResource(R.string.files_list)) }, modifier = Modifier.testTag("files-open"), onClick = { menu = false; stream?.openFolder() })
+                if (hasCommands) DropdownMenuItem(text = { Text(stringResource(R.string.custom_commands)) }, modifier = Modifier.testTag("custom-commands-open"), onClick = {
                     menu = false; commands = true; names = null; failure = null
                     request(listOf("keymap", "list")) { r ->
                         when (r) {
@@ -696,7 +701,7 @@ class MainActivity : androidx.fragment.app.FragmentActivity() {
         }
         if (commands) CustomCommandsSheet(host.name, names, failure, onDismiss = { commands = false }, onRun = { name ->
             commands = false
-            request(SessionAction.runArguments(session, window, pane), listOf(name)) { r ->
+            request(SessionAction.runArguments(session, window.orEmpty(), pane), listOf(name)) { r ->
                 commandOutcome = when (r) {
                     is ActionReply.Ok -> null
                     is ActionReply.Refused -> r.reason.get(this@MainActivity)

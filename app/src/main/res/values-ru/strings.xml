@@ -508,4 +508,8 @@
     <string name="files_matches">Совпадений: %1$d</string>
     <string name="files_gone">Удалён</string>
     <string name="text_binary">Это не текстовый файл</string>
+    <string name="files_too_broad">Панель работает в домашней папке или в корне диска, их «Файлы» не открывают. Сначала перейдите в папку проекта.</string>
+    <string name="files_not_leading">Этой панелью сейчас управляет другое устройство, здесь папку не открыть.</string>
+    <string name="files_not_opened">Хост не смог открыть здесь папку. Возможно, в этой сессии уже открыта другая страница или панель.</string>
+    <string name="files_pick">Выберите файл</string>
 </resources>

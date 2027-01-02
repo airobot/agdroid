@@ -58,6 +58,8 @@ class FolderTest {
             Entry("was", mark = Mark.DELETED), Entry("was/now.txt"), Entry("link"), Entry("link/old.txt", mark = Mark.DELETED))
         assertEquals(listOf("repo", "was", "z", "A.txt", "b.txt", "link"), t.names())
         assertEquals(listOf("z"), t.rows.filter { it.holdsMark && it.kind == Kind.FOLDER }.map { it.path })
+        // папка, от которой остались одни удалённые, сама удалена
+        assertEquals(listOf("gone"), tree(Entry("gone/a", mark = Mark.DELETED), Entry("half/a", mark = Mark.DELETED), Entry("half/b")).rows.filter { it.mark == Mark.DELETED }.map { it.path })
     }
 
     @Test fun aRefreshMovesTheSelectionOfAGoneRowToItsNeighbour() {

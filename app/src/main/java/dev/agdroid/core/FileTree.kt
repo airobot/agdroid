@@ -71,12 +71,16 @@ class FileTree private constructor(
         internal val isGit = listing.isGit
 
         init {
-            val folders = HashSet<String>(); val marks = HashSet<String>()
+            val folders = HashSet<String>(); val marks = HashSet<String>(); val live = HashSet<String>()
             for (e in listing.entries) {
                 // дальше вверх папки уже записаны
                 for (f in parents(e.path)) if (!folders.add(f)) break
                 if (e.kind == FileListing.Kind.FOLDER) folders += e.path
                 if (e.mark != null) for (f in parents(e.path)) if (!marks.add(f)) break
+                if (e.mark != FileListing.Mark.DELETED) {
+                    if (e.kind == FileListing.Kind.FOLDER) live += e.path
+                    for (f in parents(e.path)) if (!live.add(f)) break
+                }
             }
             // файл, заменённый папкой, или наоборот, git называет с обеих сторон: остаётся то, что на диске
             val clashes = listing.entries.filter { it.kind != FileListing.Kind.FOLDER && it.mark != FileListing.Mark.DELETED && it.path in folders }.mapTo(HashSet()) { it.path }
@@ -88,7 +92,7 @@ class FileTree private constructor(
                 add(e); files += e
             }
             val ignored = listing.entries.filter { it.kind == FileListing.Kind.FOLDER && it.isIgnored }.mapTo(HashSet()) { it.path }
-            for (f in folders) if (f !in clashes) add(FileListing.Entry(f, FileListing.Kind.FOLDER, isIgnored = f in ignored))
+            for (f in folders) if (f !in clashes) add(FileListing.Entry(f, FileListing.Kind.FOLDER, FileListing.Mark.DELETED.takeIf { f !in live }, isIgnored = f in ignored))
             this.children = children.mapValues { (_, list) ->
                 list.map { Triple(it.kind == FileListing.Kind.FILE, it.path.lowercase(), it) }
                     .sortedWith(compareBy({ it.first }, { it.second }, { it.third.path })).map { it.third }

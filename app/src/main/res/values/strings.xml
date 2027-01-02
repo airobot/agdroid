@@ -507,4 +507,8 @@
     <string name="files_matches">Matches: %1$d</string>
     <string name="files_gone">Deleted</string>
     <string name="text_binary">Not a text file</string>
+    <string name="files_too_broad">The pane works in the home folder or at the root of the disk. Files does not open those: go to the project folder first.</string>
+    <string name="files_not_leading">Another device controls this pane now, so the folder cannot open here.</string>
+    <string name="files_not_opened">The host could not open the folder here. It may have another page or a panel open in this session.</string>
+    <string name="files_pick">Choose a file</string>
 </resources>

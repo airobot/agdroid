@@ -76,6 +76,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
@@ -156,27 +161,40 @@ internal fun FilesView(
     val list = rememberLazyListState()
     val focus = LocalFocusManager.current
     val front = v.front
-    BackHandler(enabled = active && interactive && front != null) { model.back() }
+    // широкая панель (планшет): список и файл рядом, как на маке, и возвращаться от файла не к чему
+    var wide by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+    BackHandler(enabled = active && interactive && front != null && !wide) { model.back() }
     // поле фильтра ушло с экрана: набранное дальше — уже не ему
     LaunchedEffect(active, front == null) { if (!active || front != null) focus.clearFocus() }
     LaunchedEffect(v.scroll) {
         val at = v.tree.rows.indexOfFirst { it.path == v.tree.selected }
         if (at >= 0) list.scrollToItem(at, -list.layoutInfo.viewportSize.height / 3)
     }
-    Column(modifier.fillMaxSize().background(Color(android.graphics.Color.parseColor(colors.background))).testTag("files")) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            val failure = v.failure
-            when {
-                front != null -> FileFront(model, v, front, page, fetch, active && interactive, ink, onText, stillOpen, onShown)
-                v.listed -> FilesList(model, v, list, colors, ink)
-                failure != null -> Column(Modifier.fillMaxSize().padding(24.dp).testTag("page-error"), Arrangement.Center, Alignment.CenterHorizontally) {
-                    Text(failure.get(LocalContext.current), color = ink, textAlign = TextAlign.Center)
-                    Button(onClick = model::reload, Modifier.padding(top = 16.dp)) { Text(stringResource(R.string.page_reload)) }
+    Row(modifier.fillMaxSize().onSizeChanged { wide = with(density) { it.width.toDp() } >= 840.dp }
+        .background(Color(android.graphics.Color.parseColor(colors.background))).testTag("files")) {
+        if (wide || front == null) Column(if (wide) Modifier.width(360.dp) else Modifier.weight(1f)) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                val failure = v.failure
+                when {
+                    v.listed -> FilesList(model, v, list, colors, ink)
+                    failure != null -> Column(Modifier.fillMaxSize().padding(24.dp).testTag("page-error"), Arrangement.Center, Alignment.CenterHorizontally) {
+                        Text(failure.get(LocalContext.current), color = ink, textAlign = TextAlign.Center)
+                        Button(onClick = model::reload, Modifier.padding(top = 16.dp)) { Text(stringResource(R.string.page_reload)) }
+                    }
+                    else -> CircularProgressIndicator(Modifier.align(Alignment.Center))
                 }
-                else -> CircularProgressIndicator(Modifier.align(Alignment.Center))
             }
+            TreeBar(model, v)
         }
-        FilesBar(model, v)
+        if (wide) VerticalDivider(color = ink.copy(alpha = 0.15f))
+        // одно место и рядом со списком, и перед ним: при повороте просмотрщик не создаётся заново
+        if (front != null) Column(Modifier.weight(1f)) {
+            Box(Modifier.weight(1f).fillMaxWidth()) { FileFront(model, v, front, page, fetch, active && interactive, ink, onText, stillOpen, onShown) }
+            FileBar(model, v, front, canGoBack = !wide)
+        } else if (wide) Box(Modifier.weight(1f).fillMaxHeight(), Alignment.Center) {
+            Text(stringResource(R.string.files_pick), color = ink.copy(alpha = 0.6f))
+        }
     }
 }
 
@@ -325,52 +343,61 @@ private fun FileRow(model: FolderModel, v: FolderModel.View, row: FileTree.Row, 
     }
 }
 
-/** Под списком — ветка или выбор рабочей копии, под файлом — возврат к списку и «Diff». */
 @Composable
-private fun FilesBar(model: FolderModel, v: FolderModel.View) {
-    val front = v.front
-    if (front == null && v.branch == null && v.worktrees.size < 2) return
-    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+private fun Bar(content: @Composable RowScope.() -> Unit) =
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).heightIn(min = 48.dp).padding(horizontal = 8.dp).testTag("files-bar"),
-        verticalAlignment = Alignment.CenterVertically) {
-        if (front == null) {
-            val name = v.branch ?: stringResource(R.string.files_detached)
-            if (v.worktrees.size > 1) {
-                var menu by remember { mutableStateOf(false) }
-                Box {
-                    TextButton(onClick = { menu = true }, Modifier.testTag("files-worktrees")) {
-                        Icon(Icons.Outlined.AccountTree, stringResource(R.string.files_worktree), Modifier.size(18.dp))
-                        Text(name, Modifier.weight(1f, fill = false).padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                        Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(18.dp))
-                    }
-                    DropdownMenu(menu, { menu = false }) {
-                        v.worktrees.forEach { tree ->
-                            val folder = tree.path.substringAfterLast('/')
-                            DropdownMenuItem({ Column {
-                                Text(tree.branch ?: stringResource(R.string.files_detached))
-                                if (folder != tree.branch) Text(folder, style = MaterialTheme.typography.bodySmall, color = quiet)
-                            } }, { menu = false; model.show(tree) }, trailingIcon = { if (tree.path == v.root) Icon(Icons.Filled.Check, null) })
-                        }
+        verticalAlignment = Alignment.CenterVertically, content = content)
+
+/** Под списком — ветка или выбор рабочей копии; без git полосы нет. */
+@Composable
+private fun TreeBar(model: FolderModel, v: FolderModel.View) {
+    if (v.branch == null && v.worktrees.size < 2) return
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    Bar {
+        val name = v.branch ?: stringResource(R.string.files_detached)
+        if (v.worktrees.size > 1) {
+            var menu by remember { mutableStateOf(false) }
+            Box {
+                TextButton(onClick = { menu = true }, Modifier.testTag("files-worktrees")) {
+                    Icon(Icons.Outlined.AccountTree, stringResource(R.string.files_worktree), Modifier.size(18.dp))
+                    Text(name, Modifier.weight(1f, fill = false).padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                    Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(18.dp))
+                }
+                DropdownMenu(menu, { menu = false }) {
+                    v.worktrees.forEach { tree ->
+                        val folder = tree.path.substringAfterLast('/')
+                        DropdownMenuItem({ Column {
+                            Text(tree.branch ?: stringResource(R.string.files_detached))
+                            if (folder != tree.branch) Text(folder, style = MaterialTheme.typography.bodySmall, color = quiet)
+                        } }, { menu = false; if (tree.path != v.root) { model.back(); model.show(tree) } }, trailingIcon = { if (tree.path == v.root) Icon(Icons.Filled.Check, null) })
                     }
                 }
-            } else Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.AccountTree, null, Modifier.size(18.dp), tint = quiet)
-                Text(name, Modifier.padding(start = 8.dp), color = quiet, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.labelLarge)
             }
-        } else {
-            TextButton(onClick = model::back, Modifier.testTag("files-back")) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(18.dp))
-                Text(stringResource(R.string.files_list), Modifier.padding(start = 8.dp))
-            }
-            val ctx = LocalContext.current
-            Column(Modifier.weight(1f).padding(horizontal = 8.dp), horizontalAlignment = Alignment.End) {
-                if (v.diff && v.isGit) listOfNotNull(front.notes.joinToString(", ") { it.get(ctx) }.ifEmpty { null },
-                    v.base?.let { if (it.main != null) stringResource(R.string.files_since_main, it.main) else if (it.commit != null) stringResource(R.string.files_since_commit) else null })
-                    .forEach { Text(it, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.labelSmall, color = quiet) }
-            }
-            if (v.isGit) FilterChip(v.diff, { model.setDiff(!v.diff) }, { Text(stringResource(R.string.files_diff)) }, Modifier.testTag("files-diff"),
-                leadingIcon = { Icon(if (v.diff) Icons.Filled.Check else Icons.Outlined.Difference, null, Modifier.size(18.dp)) })
+        } else Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.AccountTree, null, Modifier.size(18.dp), tint = quiet)
+            Text(name, Modifier.padding(start = 8.dp), color = quiet, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.labelLarge)
         }
+    }
+}
+
+/** Под файлом — возврат к списку и «Diff». */
+@Composable
+private fun FileBar(model: FolderModel, v: FolderModel.View, front: FolderModel.Front, canGoBack: Boolean) {
+    if (!v.isGit && !canGoBack) return
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    Bar {
+        if (canGoBack) TextButton(onClick = model::back, Modifier.testTag("files-back")) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(18.dp))
+            Text(stringResource(R.string.files_list), Modifier.padding(start = 8.dp))
+        }
+        val ctx = LocalContext.current
+        Column(Modifier.weight(1f).padding(horizontal = 8.dp), horizontalAlignment = Alignment.End) {
+            if (v.diff && v.isGit) listOfNotNull(front.notes.joinToString(", ") { it.get(ctx) }.ifEmpty { null },
+                v.base?.let { if (it.main != null) stringResource(R.string.files_since_main, it.main) else if (it.commit != null) stringResource(R.string.files_since_commit) else null })
+                .forEach { Text(it, maxLines = 1, overflow = TextOverflow.MiddleEllipsis, style = MaterialTheme.typography.labelSmall, color = quiet) }
+        }
+        if (v.isGit) FilterChip(v.diff, { model.setDiff(!v.diff) }, { Text(stringResource(R.string.files_diff)) }, Modifier.testTag("files-diff"),
+            leadingIcon = { Icon(if (v.diff) Icons.Filled.Check else Icons.Outlined.Difference, null, Modifier.size(18.dp)) })
     }
 }
 
