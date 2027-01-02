@@ -303,9 +303,9 @@ class HostActionsTest {
     @Test fun filesAsksForTheFolderOfThePaneAndSaysWhyItDidNotOpen() = onMac { mac, _ ->
         mac.presentHello = mac.presentHello.replace("\"page.content\"", "\"page.content\",\"page.folder\"")
         rule.onNodeWithTag("session:$id").performClick()
-        rule.waitUntil(10_000) { rule.waitForIdle(); mac.presentReceived.any { "lead.report" in it && "\"leaders\":[]" !in it } }
+        rule.waitUntil(10_000) { rule.waitForIdle(); mac.presentReceived.any { "\"leaders\":[\"" in it } }
         rule.waitUntil(10_000) { rule.waitForIdle(); rule.onAllNodes(hasTestTag("terminal-more") and androidx.compose.ui.test.isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        val leader = Regex("\"leaders\":\\[\"([^\"]+)").find(mac.presentReceived.last { "lead.report" in it })!!.groupValues[1]
+        val leader = Regex("\"leaders\":\\[\"([^\"]+)").find(mac.presentReceived.last { "\"leaders\":[\"" in it })!!.groupValues[1]
         rule.onNodeWithTag("terminal-more").performClick()
         rule.onNodeWithTag("files-open").performClick()
         rule.waitUntil(10_000) { rule.waitForIdle(); mac.presentReceived.any { "\"folder.open\"" in it && "{\"pane\":\"$leader\"}" in it } }
@@ -346,7 +346,7 @@ class HostActionsTest {
     @Test fun customCommandsAreAwayWhileAPageCoversTheTerminal() = onMac { mac, _ ->
         rule.onNodeWithTag("session:$id").performClick()
         rule.waitUntil(10_000) { rule.waitForIdle(); rule.onAllNodes(hasTestTag("terminal-more") and androidx.compose.ui.test.isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        rule.waitUntil(10_000) { rule.waitForIdle(); mac.presentReceived.any { "lead.report" in it && "\"leaders\":[]" !in it } }
+        rule.waitUntil(10_000) { rule.waitForIdle(); mac.presentReceived.any { "\"leaders\":[\"" in it } }
         mac.presentOut!!("""{"gen":7,"kind":"page.request","rev":10,"page":{"page":"11111111-1111-1111-1111-111111111111","offer":9,"token":"T","identity":"x","javascript":false,"navigation":false,"browse":false,"persistent":false,"source":{"url":{"_0":"https://example.com/"}}}}""")
         waitForTag("page-web")
         rule.onNodeWithTag("terminal-more").assertDoesNotExist()
@@ -357,7 +357,7 @@ class HostActionsTest {
     @Test fun typingUnderAPageDoesNotReachTheTerminalAndReturnsToItAfter() = onMac { mac, _ ->
         rule.onNodeWithTag("session:$id").performClick()
         rule.waitUntil(10_000) { rule.waitForIdle(); rule.onAllNodes(hasTestTag("terminal-more") and androidx.compose.ui.test.isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        rule.waitUntil(10_000) { rule.waitForIdle(); mac.presentReceived.any { "lead.report" in it && "\"leaders\":[]" !in it } }
+        rule.waitUntil(10_000) { rule.waitForIdle(); mac.presentReceived.any { "\"leaders\":[\"" in it } }
         val activity = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
             .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).first()
         fun find(v: android.view.View): com.termux.view.TerminalView? = v as? com.termux.view.TerminalView
@@ -385,7 +385,7 @@ class HostActionsTest {
     @Test fun keyboardTextOfSeveralLinesNeverPressesEnterAndASlideOnSpaceSendsArrows() = onMac { mac, _ ->
         rule.onNodeWithTag("session:$id").performClick()
         rule.waitUntil(10_000) { rule.waitForIdle(); rule.onAllNodes(hasTestTag("terminal-more") and androidx.compose.ui.test.isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        rule.waitUntil(10_000) { rule.waitForIdle(); mac.presentReceived.any { "lead.report" in it && "\"leaders\":[]" !in it } }
+        rule.waitUntil(10_000) { rule.waitForIdle(); mac.presentReceived.any { "\"leaders\":[\"" in it } }
         val activity = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
             .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).first()
         fun find(v: android.view.View): com.termux.view.TerminalView? = v as? com.termux.view.TerminalView
@@ -412,7 +412,7 @@ class HostActionsTest {
     @Test fun aPastedImageIsCopiedAndItsPathTypedUnlessTheTerminalWasCoveredMeanwhile() = onMac { mac, _ ->
         rule.onNodeWithTag("session:$id").performClick()
         rule.waitUntil(10_000) { rule.waitForIdle(); rule.onAllNodes(hasTestTag("terminal-more") and androidx.compose.ui.test.isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-        rule.waitUntil(10_000) { rule.waitForIdle(); mac.presentReceived.any { "lead.report" in it && "\"leaders\":[]" !in it } }
+        rule.waitUntil(10_000) { rule.waitForIdle(); mac.presentReceived.any { "\"leaders\":[\"" in it } }
         val image = ByteArray(300_000) { (it * 31).toByte() } // больше окна канала, и не текст
         val uri = android.net.Uri.parse("content://test/shot")
         val clipboard = ctx.getSystemService(android.content.ClipboardManager::class.java)
